@@ -3,6 +3,7 @@ extends Control
 ## 主菜单、开局设置、选项、暂停菜单、结算按钮。
 
 signal start_requested
+signal practice_requested
 signal resume_requested
 signal quit_to_menu
 
@@ -79,8 +80,10 @@ func show_main() -> void:
 	_right.visible = false
 	_heading("赤砂行动", "RED SAND  ·  5 对 5 爆破")
 	_left.add_child(UiKit.button("开始对局", _show_setup, 25))
+	_left.add_child(UiKit.button("训练场", _show_practice))
 	_left.add_child(UiKit.button("操作说明", _show_help))
 	_left.add_child(UiKit.button("设置", _show_settings))
+	_left.add_child(UiKit.button("素材致谢", _show_credits))
 	_left.add_child(UiKit.button("退出游戏", func() -> void: get_tree().quit()))
 	var f := Control.new()
 	f.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -178,18 +181,41 @@ func _slider(mn: float, mx: float, st: float, cur: float, fmt: String, cb: Calla
 	h.add_child(l)
 	return h
 
-func _show_setup() -> void:
-	var v := _panel("开始对局")
-	_row(v, "阵营", _choice(["进攻方", "防守方", "随机"], Settings.team, func(i: int) -> void: Settings.team = i))
-	_row(v, "机器人难度", _choice(["简单", "普通", "困难"], Settings.difficulty, func(i: int) -> void: Settings.difficulty = i))
-	_row(v, "每队人数", _choice(["1", "2", "3", "4", "5"], Settings.bots_per_team - 1, func(i: int) -> void: Settings.bots_per_team = i + 1))
-	v.add_child(UiKit.label("先赢 13 回合获胜，第 12 回合后攻守互换，12:12 进入加时。", 17, UiKit.DIM))
+func _start_button(v: VBoxContainer, text: String, cb: Callable) -> void:
 	v.add_child(_spacer(6))
-	var b := UiKit.button("进入比赛", func() -> void: start_requested.emit(), 25)
+	var b := UiKit.button(text, cb, 25)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.add_theme_stylebox_override("normal", UiKit.box(Color(UiKit.ACC, 0.85), UiKit.ACC, 1, 3, 18))
 	b.add_theme_stylebox_override("hover", UiKit.box(UiKit.ACC.lightened(0.12), Color.WHITE, 1, 3, 18))
 	v.add_child(b)
+
+func _map_row(v: VBoxContainer) -> void:
+	var ids := GameMap.LIST.map(func(m: Dictionary) -> String: return m.id)
+	var cur := maxi(ids.find(Settings.map_id), 0)
+	var d := UiKit.label(GameMap.LIST[cur].desc, 16, UiKit.DIM)
+	_row(v, "地图", _choice(GameMap.LIST.map(func(m: Dictionary) -> String: return m.name), cur, func(i: int) -> void:
+		Settings.map_id = ids[i]
+		d.text = GameMap.LIST[i].desc))
+	v.add_child(d)
+
+func _show_practice() -> void:
+	var v := _panel("训练场")
+	_map_row(v)
+	_row(v, "阵营", _choice(["进攻方", "防守方"], mini(Settings.team, 1), func(i: int) -> void: Settings.team = i))
+	_row(v, "靶子数量", _choice(["1", "2", "4", "6", "8"], maxi([1, 2, 4, 6, 8].find(Settings.practice_count), 0), func(i: int) -> void: Settings.practice_count = [1, 2, 4, 6, 8][i]))
+	_row(v, "靶子动作", _choice(["静止", "移动", "混合"], Settings.practice_mode, func(i: int) -> void: Settings.practice_mode = i))
+	_row(v, "靶子护甲", _choice(["无", "有甲有头盔"], int(Settings.practice_armor), func(i: int) -> void: Settings.practice_armor = i == 1))
+	v.add_child(UiKit.label("弹药和资金无限，全部武器可买，命中会显示伤害数字。靶子不还手。", 17, UiKit.DIM))
+	_start_button(v, "进入训练", func() -> void: practice_requested.emit())
+
+func _show_setup() -> void:
+	var v := _panel("开始对局")
+	_map_row(v)
+	_row(v, "阵营", _choice(["进攻方", "防守方", "随机"], Settings.team, func(i: int) -> void: Settings.team = i))
+	_row(v, "机器人难度", _choice(["简单", "普通", "困难"], Settings.difficulty, func(i: int) -> void: Settings.difficulty = i))
+	_row(v, "每队人数", _choice(["1", "2", "3", "4", "5"], Settings.bots_per_team - 1, func(i: int) -> void: Settings.bots_per_team = i + 1))
+	v.add_child(UiKit.label("先赢 13 回合获胜，第 12 回合后攻守互换，12:12 进入加时。", 17, UiKit.DIM))
+	_start_button(v, "进入比赛", func() -> void: start_requested.emit())
 
 func _show_settings() -> void:
 	var v := _panel("设置")
@@ -212,6 +238,23 @@ func _show_settings() -> void:
 	_row(v, "准星颜色", _choice(["绿", "青", "黄", "粉", "白"], Settings.crosshair_color, func(i: int) -> void: Settings.crosshair_color = i))
 	_row(v, "动态准星", _choice(["关", "开"], int(Settings.crosshair_dynamic), func(i: int) -> void: Settings.crosshair_dynamic = i == 1))
 
+func _show_credits() -> void:
+	var v := _panel("素材致谢")
+	var r := RichTextLabel.new()
+	r.custom_minimum_size = Vector2(760, 520)
+	r.focus_mode = Control.FOCUS_NONE
+	r.add_theme_font_size_override("normal_font_size", 16)
+	var t := ""
+	for f in ["res://CREDITS.md", "res://assets/CREDITS_maps.md"]:
+		for l in FileAccess.get_file_as_string(f).split("\n"):
+			if l.begins_with("|---"):
+				continue
+			if l.begins_with("|"):
+				l = "  ·  ".join(Array(l.trim_prefix("|").trim_suffix("|").split("|")).map(func(x: String) -> String: return x.strip_edges()))
+			t += l.replace("#", "").replace("`", "").strip_edges() + "\n"
+	r.text = t
+	v.add_child(r)
+
 func _show_help() -> void:
 	var v := _panel("操作说明")
 	var g := GridContainer.new()
@@ -219,9 +262,9 @@ func _show_help() -> void:
 	g.add_theme_constant_override("h_separation", 22)
 	g.add_theme_constant_override("v_separation", 11)
 	v.add_child(g)
-	for p: Array in [["W A S D", "移动"], ["空格", "跳跃"], ["Shift", "静步"], ["Ctrl / C", "蹲下"], ["鼠标左键", "开火 / 投掷 / 安放"], ["鼠标右键", "开镜 / 重击 / 轻抛"], ["R", "换弹"], ["E", "拆包 / 捡枪"], ["B", "购买菜单"], ["G", "丢弃"], ["1 - 5 / 滚轮", "切换武器"], ["Q", "上一把武器"], ["Tab", "计分板"], ["Esc", "暂停"]]:
+	for p: Array in [["W A S D", "移动"], ["空格", "跳跃"], ["Shift", "静步"], ["Ctrl / C", "蹲下"], ["鼠标左键", "开火 / 投掷 / 安放"], ["鼠标右键", "开镜 / 重击 / 轻抛"], ["R", "换弹"], ["E", "拆包 / 捡枪"], ["B", "购买菜单"], ["G", "丢弃"], ["1 - 5 / 滚轮", "切换武器"], ["Q", "上一把武器"], ["Tab", "计分板"], ["F1", "队友跟我来"], ["F2 / F3", "队友去 A / B 点"], ["F4 / F5", "原地防守 / 自由行动"], ["阵亡后 E", "接管正在观看的队友"], ["Esc", "暂停"]]:
 		g.add_child(UiKit.label(p[0], 18, UiKit.ACC))
 		g.add_child(UiKit.label(p[1], 18))
 	v.add_child(_spacer(4))
-	for t in ["跑动时射击很不准，松开方向键停稳后再开枪。", "长按扫射时枪口会按固定轨迹上抬，向下拉鼠标压枪。", "跑动有脚步声，按住 Shift 静步可以不被听见。", "木箱和木门可以打穿。"]:
+	for t in ["跑动时射击很不准，松开方向键停稳后再开枪。", "长按扫射时枪口会按固定轨迹上抬，向下拉鼠标压枪。", "跑动有脚步声，按住 Shift 静步可以不被听见。", "木箱和木门可以打穿。", "霰弹枪逐发装填，装到一半也能直接开火。"]:
 		v.add_child(UiKit.label("·  " + t, 17, UiKit.DIM))

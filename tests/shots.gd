@@ -10,6 +10,7 @@ func _ready() -> void:
 		var kv := a.split("=")
 		if kv[0] == "out": out = kv[1]
 		if kv[0] == "set": which = kv[1]
+		if kv[0] == "map": Settings.map_id = kv[1]
 	seed(5)
 	Settings.team = 0
 	Settings.quality = 1
@@ -52,6 +53,12 @@ func set_menu() -> void:
 	main.menu._show_help()
 	await frames(2)
 	await snap("menu_help")
+	main.menu._show_practice()
+	await frames(2)
+	await snap("menu_practice")
+	main.menu._show_credits()
+	await frames(2)
+	await snap("menu_credits")
 
 func set_hold() -> void:
 	var g := await begin()
@@ -177,3 +184,123 @@ func set_views() -> void:
 	main.pc._dead_t = 3.0
 	await frames(14)
 	await snap("spectate")
+
+## 实战视角：沿两条路线各看一眼，前方摆三个敌人
+func set_tour() -> void:
+	var g := await begin(0)
+	g.state = Game.State.LIVE
+	g.time_left = 78.0
+	for c in g.chars:
+		c.controller = null
+		c.cmd = Cmd.new()
+	var n := 0
+	for site in 2:
+		var r: Array = g.map.routes(site)[0]
+		var i := maxi(0, r.size() - 2)
+		var a: Vector3 = r[i]
+		var b: Vector3 = g.map.site_center(site)
+		a.y = g.map.floor_height(a)
+		var f := (b - a) * Vector3(1, 0, 1)
+		f = f.normalized()
+		var foes := g.team_chars(1)
+		var ends := [b, a + f * 9.0 + f.cross(Vector3.UP) * 1.6, a + f * 13.0 - f.cross(Vector3.UP) * 1.2]
+		for k in 5:
+			var e: Character = foes[k]
+			var q: Vector3 = ends[k] if k < 3 else Vector3(0, -30, 0)
+			if k < 3:
+				q.y = g.map.floor_height(q)
+			else:
+				e.set_physics_process(false)
+			e.global_position = q
+			e.give("r4")
+			e.cmd.yaw = atan2(f.x, f.z)
+			e.cmd.crouch = k == 1
+		g.player.give("k47" if site == 0 else "n96")
+		place(g, a, a + f * 12.0 + Vector3.UP * 1.45)
+		await frames(26)
+		await snap("tour_%s_%d" % [Settings.map_id, n])
+		n += 1
+
+## 训练场：伤害数字与靶子
+func set_range() -> void:
+	Settings.team = 0
+	Settings.practice_count = 6
+	main.start_practice()
+	var g: Game = main.game
+	await frames(6)
+	var p := g.player
+	p.give("s12")
+	var best: Character = null
+	for c in g.team_chars(1):
+		if g._clear(p.eye(), c.chest_pos()) and (best == null or c.global_position.distance_to(p.global_position) < best.global_position.distance_to(p.global_position)):
+			best = c
+	if best:
+		var to := best.chest_pos() - p.eye()
+		main.pc.look = Vector2(atan2(-to.x, -to.z), atan2(to.y, Vector2(to.x, to.z).length()))
+		await frames(18)
+		g.damage(best, p, 37, "s12", 1, to.normalized())
+	await frames(3)
+	await snap("range")
+	p.inst().ammo = 3
+	p.next_fire = 0.0
+	p.draw_t = 0.0
+	p.start_reload()
+	await frames(6)
+	await snap("range_reload")
+
+## 人物近景：双方小队在包点摆拍
+func set_cine0() -> void:
+	await _cine(0)
+
+func set_cine1() -> void:
+	await _cine(1)
+
+func _cine(t: int) -> void:
+	var g := await begin(1)
+	main.hud.visible = false
+	main.pc.vm.visible = false
+	g.state = Game.State.LIVE
+	g.time_left = 95.0
+	for c in g.chars:
+		c.controller = null
+		c.cmd = Cmd.new()
+	var sp := g.map.site_center(0)
+	var sun: Vector3 = g.map.sun.global_basis.z
+	var face := Vector3(sun.x, 0, sun.z).normalized().rotated(Vector3.UP, 0.7)      # 侧光
+	var side := face.cross(Vector3.UP)
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.fov = 38
+	cam.cull_mask = 0xFFFFF & ~WeaponModel.FP_LAYER
+	var team := g.team_chars(t)
+	for i in team.size():
+		var c: Character = team[i]
+		var on := i < 3
+		var p := sp + (side * (i - 1) * 1.05 + face * (0.0 if i != 1 else 0.55) if on else Vector3(0, 0, 60 + i)) + face * 1.5
+		p.y = g.map.floor_height(p) if on else -20.0
+		c.global_position = p
+		c.cmd.yaw = atan2(-face.x, -face.z) + [0.35, 0.0, -0.35, 0, 0][i]
+		c.cmd.pitch = 0.0
+		c.cmd.crouch = i == 2 and t == 1
+		c.give([["k47", "k47", "v10"], ["r4", "r4", "n96"]][t][i % 3])
+		c.set_physics_process(on)
+		c.model.visible = on
+	for o in g.team_chars(1 - t):
+		o.global_position = Vector3(0, -30, 0)
+		o.set_physics_process(false)
+	await frames(8)
+	for n in g.team_chars(t):
+		n.model.visible = true
+		for q in n.model.find_children("*", "GeometryInstance3D", true, false):
+			q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var o := sp + face * 1.5
+	o.y = g.map.floor_height(o)
+	cam.global_position = o + face * 4.3 + Vector3.UP * 1.45 + side * 0.4
+	cam.look_at(o + Vector3.UP * 1.08)
+	cam.make_current()
+	await frames(5)
+	await snap("cine_%d" % t)
+	cam.global_position = o + face * 2.1 + Vector3.UP * 1.62 + side * 0.35
+	cam.look_at(o + Vector3.UP * 1.42 + face * 0.55)
+	await frames(3)
+	await snap("cine_%d_close" % t)

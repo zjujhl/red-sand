@@ -5,6 +5,7 @@ var game: Game
 var rounds := 6
 var diff := 1
 var per := 5
+var mapid := "town"
 var t0 := 0
 var idle := {}
 var last := {}
@@ -24,10 +25,11 @@ func _ready() -> void:
 			"diff": diff = int(kv[1])
 			"seed": sd = int(kv[1])
 			"per": per = int(kv[1])
+			"map": mapid = kv[1]
 			"verbose": verbose = true
 	seed(sd)
 	t0 = Time.get_ticks_msec()
-	var map := GameMap.new()
+	var map := GameMap.create(mapid)
 	add_child(map)
 	map.build(0)
 	game = Game.new()

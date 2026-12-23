@@ -1,12 +1,15 @@
 # 赤砂行动（Red Sand）
 
-一款 5v5 爆破模式的单机第一人称射击游戏，对手和队友都是机器人。用 Godot 4.6.1 制作，玩法致敬经典战术射击，地图、模型、音效和名称全部原创。
+一款 5v5 爆破模式的单机第一人称射击游戏，对手和队友都是机器人。用 Godot 4.6.1 制作，玩法致敬经典战术射击，地图、音效和名称为原创；人物、武器和场景材质基于公开授权素材制作，来源见 [CREDITS.md](CREDITS.md)。
 
 ## 玩法
 
 - 进攻方在 A 或 B 包点安放炸药包（40 秒引爆），防守方阻止或拆除。
 - 先赢 13 回合获胜，第 12 回合后攻守互换，12:12 进入加时。
 - 每回合开始可在出生点按 `B` 购买武器、护甲、投掷物。
+- 两张地图：沙漠小镇“赤砂小镇”，晨雾货运码头“北辰港”。
+- 可以用 F1–F5 指挥机器人队友；阵亡后可以接管还活着的队友继续打。
+- 训练场：弹药和资金无限，靶子可静止或移动，命中显示伤害数字。
 - 机器人有简单、普通、困难三档，会选点、集结、扔投掷物、听声、回防、拆包和存钱。
 
 | 按键 | 作用 | 按键 | 作用 |
@@ -18,6 +21,9 @@
 | 鼠标左键 | 开火 / 投掷 / 安放 | 1–5、滚轮 | 切换武器 |
 | 鼠标右键 | 开镜 / 重击 / 轻抛 | Q | 上一把武器 |
 | Tab | 计分板 | Esc | 暂停 |
+| F1 | 队友跟我来 | F2 / F3 | 队友去 A / B 点 |
+| F4 | 队友原地防守 | F5 | 队友自由行动 |
+| 阵亡后 E | 接管正在观看的队友 | | |
 
 ## 从源码运行
 
@@ -38,19 +44,28 @@ godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 | `scripts/cmd.gd` | 每帧操作输入。玩家和机器人都只产生它，以后做联机时同步它 |
 | `scripts/game.gd` | 回合、经济、炸药包、伤害 |
 | `scripts/bot.gd`、`team_brain.gd` | 机器人个体行为、队伍战术 |
-| `scripts/map.gd` | 地图几何、灯光、导航、战术点位 |
+| `scripts/map.gd`、`maps/` | 地图几何、灯光、导航、战术点位（每张图一个子类） |
+| `scripts/human_rig.gd`、`character_model.gd` | 人物骨骼姿势与动作（全部由代码驱动） |
+| `scripts/weapon_model.gd`、`viewmodel.gd` | 武器模型、第一人称手臂 |
+| `scripts/dummy.gd` | 训练场靶子 |
 | `scripts/hud.gd`、`buy_menu.gd`、`menu.gd` | 界面 |
 | `tools/gen_sfx.py` | 音效生成 |
+| `tools/art/` | 人物、武器的减面与烘焙脚本（需要 Blender 的 bpy 模块和原始素材） |
+| `tools/gi/` | 地图间接光烘焙。改了太阳、天空或材质底色后要重跑 `tools/gi/bake.sh` |
 
 ## 测试
 
 ```bash
 godot --headless --path . res://tests/unit.tscn                    # 规则
 godot --headless --fixed-fps 64 --path . res://tests/play.tscn     # 模拟真人按键走完整流程
-tests/sims.sh /tmp/sims 10 "1 1" "1 2" "1 3"                       # 机器人对战统计（回合数、"难度 种子"）
-tests/shots.sh /tmp/shots hold hud fight menu views                # 截图（Linux，需要 xvfb）
+godot --headless --fixed-fps 64 --path . res://tests/coop.tscn -- map=port   # 队友指令与训练场
+godot --headless --path . res://tests/hitbox.tscn                  # 命中盒与模型是否对齐
+MAP=port tests/sims.sh /tmp/sims 10 "1 1" "1 2" "1 3"                       # 机器人对战统计（回合数、"难度 种子"）
+tests/shots.sh /tmp/shots hold hud fight menu range                # 截图（Linux，需要 xvfb）
 ```
 
 ## 许可
+
+第三方素材的作者与许可见 [CREDITS.md](CREDITS.md) 和 [assets/CREDITS_maps.md](assets/CREDITS_maps.md)，游戏内“素材致谢”页面也能看到。
 
 界面字体为 Noto Sans SC 子集，采用 SIL Open Font License，见 `assets/fonts/OFL.txt`。

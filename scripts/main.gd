@@ -11,16 +11,16 @@ var menu_cam := Camera3D.new()
 var ui := CanvasLayer.new()
 var _t := 0.0
 var _args := {}
+var map_id := ""
+var amb := AudioStreamPlayer.new()
+var _loading: Control
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=")
 		_args[kv[0]] = kv[1] if kv.size() > 1 else "1"
-	map = GameMap.new()
-	map.process_mode = Node.PROCESS_MODE_PAUSABLE
-	add_child(map)
-	map.build(Settings.quality)
+	_load_map(Settings.map_id)
 	Settings.changed.connect(func() -> void: map.apply_quality(Settings.quality))
 	menu_cam.fov = 60.0
 	menu_cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -28,12 +28,73 @@ func _ready() -> void:
 	add_child(ui)
 	menu = Menu.new()
 	ui.add_child(menu)
-	menu.start_requested.connect(start_match)
+	menu.start_requested.connect(func() -> void: _begin(start_match))
+	menu.practice_requested.connect(func() -> void: _begin(start_practice))
+	_loading = _make_loading()
+	ui.add_child(_loading)
+	amb.volume_db = -14.0
+	amb.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(amb)
+	_play_ambience()
 	menu.resume_requested.connect(_resume)
 	menu.quit_to_menu.connect(to_menu)
 	to_menu()
 	if _args.has("smoke"):
 		_smoke()
+
+func _load_map(id: String) -> void:
+	if id == map_id:
+		return
+	if map:
+		remove_child(map)
+		map.free()
+	map_id = id
+	map = GameMap.create(id)
+	map.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(map)
+	move_child(map, 0)
+	map.build(Settings.quality)
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		map.environment.tonemap_exposure *= 0.55      # 备用渲染器的光照偏亮
+	_play_ambience()
+
+func _play_ambience() -> void:
+	if not amb.is_inside_tree() or not Sfx.enabled:
+		return
+	amb.stream = Sfx.stream(map.ambience())
+	if amb.stream:
+		amb.play()
+
+func _make_loading() -> Control:
+	var r := ColorRect.new()
+	r.color = Color(0.04, 0.036, 0.032)
+	r.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var l := UiKit.label("正在载入…", 34)
+	l.name = "L"
+	l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	r.add_child(l)
+	r.visible = false
+	return r
+
+## 需要换地图时先显示载入画面，再开始
+func _begin(what: Callable) -> void:
+	if Settings.map_id != map_id:
+		_end_game()
+		for m: Dictionary in GameMap.LIST:
+			if m.id == Settings.map_id:
+				_loading.get_node("L").text = "正在载入 " + m.name + " …"
+		_loading.visible = true
+		ui.move_child(_loading, -1)
+		get_tree().paused = false
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_load_map(Settings.map_id)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		_loading.visible = false
+	what.call()
 
 func to_menu() -> void:
 	_end_game()
@@ -51,7 +112,12 @@ func _end_game() -> void:
 	pc = null
 	game = null
 
-func start_match() -> void:
+func start_practice() -> void:
+	start_match(true)
+
+func start_match(practice := false) -> void:
+	if Settings.map_id != map_id:
+		_load_map(Settings.map_id)
 	_end_game()
 	menu.hide_menu()
 	get_tree().paused = false
@@ -63,7 +129,12 @@ func start_match() -> void:
 	pc = PlayerControl.new()
 	pc.process_mode = Node.PROCESS_MODE_PAUSABLE
 	# 先建立角色再绑定控制器
-	game.start_match(side, Settings.bots_per_team, Settings.difficulty)
+	if practice:
+		Dummy.mode = Settings.practice_mode
+		Dummy.armored = Settings.practice_armor
+		game.start_practice(side, Settings.practice_count)
+	else:
+		game.start_match(side, Settings.bots_per_team, Settings.difficulty)
 	add_child(pc)
 	pc.setup(game.player, game)
 	pc.on_spawn()
@@ -122,10 +193,10 @@ func _process(dt: float) -> void:
 	if game == null:
 		# 菜单背景：缓慢环绕小镇
 		_t += dt
-		var ctr := Vector3(40, 2, 40)
+		var o := map.menu_orbit()
 		var a := _t * 0.025 + 0.7
-		menu_cam.position = ctr + Vector3(cos(a) * 46.0, 21.0 + sin(_t * 0.1) * 1.5, sin(a) * 46.0)
-		menu_cam.look_at(ctr + Vector3(0, 1, 0))
+		menu_cam.position = o.center + Vector3(cos(a) * o.radius, o.height + sin(_t * 0.1) * 0.8, sin(a) * o.radius)
+		menu_cam.look_at(o.center)
 
 ## 导出版自检：自动开一局，截图后退出。 -- --smoke=输出目录
 func _smoke() -> void:

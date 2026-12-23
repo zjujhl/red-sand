@@ -125,11 +125,21 @@ func _ready() -> void:
 	p.give("k47"); p.draw_t = 0.0
 	e.armor = 0
 	var f := p.aim_dir() * Vector3(1, 0, 1)
-	e.global_position = p.global_position + f.normalized() * 6.0
+	f = f.normalized()
+	for k in 24:                # 选一个 6 米内没有遮挡的方向
+		if g._clear(p.eye(), p.eye() + f * 7.0) and g._clear(p.global_position + Vector3.UP * 0.4, p.global_position + Vector3.UP * 0.4 + f * 7.0):
+			break
+		f = f.rotated(Vector3.UP, TAU / 24.0)
+	e.global_position = p.global_position + f * 6.0
 	var to := e.head_pos() - p.eye()
 	pc.look = Vector2(atan2(-to.x, -to.z), atan2(to.y, Vector2(to.x, to.z).length()))
 	await wait(0.25)
+	to = e.head_pos() - p.eye()          # 可能被道具挤开，重新瞄准
+	pc.look = Vector2(atan2(-to.x, -to.z), atan2(to.y, Vector2(to.x, to.z).length()))
+	await wait(0.05)
 	await tap("fire", 0.05)
+	if e.alive:
+		print("DBG hp ", e.hp, " p ", p.global_position, " e ", e.global_position, " clear ", g._clear(p.eye(), e.head_pos()), " ammo ", p.inst().ammo, " spread ", p.spread(), " ang ", rad_to_deg(p.aim_dir().angle_to(e.head_pos() - p.eye())))
 	ok(not e.alive and p.kills == 1, "瞄头单发击杀，击杀数 %d" % p.kills)
 	# 下包
 	for c in g.chars: c.has_bomb = false

@@ -1,0 +1,54 @@
+extends Node3D
+## 模型检查：godot --path . tests/model_view.tscn -- 输出目录 tp|fp 武器...
+class Doll extends Character:
+	func _ready() -> void: pass
+	func _physics_process(_d: float) -> void: pass
+func _ready() -> void:
+	var a := OS.get_cmdline_user_args()
+	var e := WorldEnvironment.new(); e.environment = Environment.new(); add_child(e)
+	var sky := Sky.new(); sky.sky_material = ProceduralSkyMaterial.new()
+	e.environment.background_mode = Environment.BG_SKY; e.environment.sky = sky; e.environment.tonemap_mode = Environment.TONE_MAPPER_AGX
+	e.environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY; e.environment.ssao_enabled = true
+	var l := DirectionalLight3D.new(); l.rotation = Vector3(-0.7, 2.5, 0); l.light_energy = 2.2; l.shadow_enabled = true; add_child(l)
+	var g := MeshInstance3D.new(); g.mesh = PlaneMesh.new(); g.mesh.size = Vector2(40, 40); g.material_override = MeshKit.mat(Color(0.35, 0.33, 0.30), 0.9); add_child(g)
+	var cam := Camera3D.new(); add_child(cam); cam.current = true; cam.cull_mask = 0xFFFFF; cam.near = 0.01
+	await get_tree().process_frame
+	if a[1] == "dead":
+		for i in 6:
+			var m := CharacterModel.new(); add_child(m); m.build(i % 2, i / 2)
+			m.die(Basis(Vector3.UP, i * TAU / 6.0) * Vector3.FORWARD, i * 0.9); m.animate_dead(1.2)
+			m.position += Vector3((i % 3 - 1) * 2.0, 0, (i / 3) * 2.0)
+		cam.fov = 45; cam.position = Vector3(0, 3.2, -4.6); cam.look_at(Vector3(0, 0, 0.8))
+		await _shot(a[0], "dead"); get_tree().quit(); return
+	for id in a.slice(2):
+		var c := Doll.new(); c.cur = id; c.on_ground = true
+		if a[1] == "fp":
+			cam.fov = 74; cam.position = Vector3(0, 1.63, 0); cam.rotation = Vector3.ZERO
+			var vm := ViewModel.new(); cam.add_child(vm); vm.build_arms(1 if id in ["r4", "u45", "n96", "s12"] else 0); vm.set_weapon(id); vm._t_draw = 1.0
+			l.rotation = Vector3(-0.8, 0.6, 0)
+			vm.update(c, 0.015)
+			await _shot(a[0], "fp_" + id)
+			vm.free()
+		else:
+			var i := 0
+			for cfg: Array in [[0, 0.0, 0.0, 0.0], [1, 0.0, 0.0, 0.0], [2, 5.4, 0.0, 0.0], [3, 0.0, 1.0, 0.0], [5, 0.0, 0.0, 9.0]]:
+				var m := CharacterModel.new(); add_child(m); m.build(int(cfg[0]) % 2, int(cfg[0]) / 2); m.set_weapon(id)
+				c.velocity = Vector3(0, 0, -cfg[1]); c.crouch = cfg[2]
+				for k in 47: m.animate(c, 0.0156)
+				if cfg[3] > 0.0:
+					m.die(Vector3(0.3, 0, 1), 0.0); m.animate_dead(1.2)
+				m.position.x = (i - 2) * 1.35; i += 1
+				if i < 5: m.rotation.y = [0.5, -0.4, 1.2, 0.3][i - 1]
+			cam.fov = 40; cam.position = Vector3(0.2, 1.35, -6.6); cam.look_at(Vector3(0, 0.85, 0))
+			await _shot(a[0], "tp_" + id)
+			cam.fov = 26; cam.position = Vector3(0.75, 1.5, -3.6); cam.look_at(Vector3(0.75, 1.05, 0))
+			await _shot(a[0], "tpa_" + id)
+			cam.position = Vector3(-0.9, 0.9, -3.6); cam.look_at(Vector3(-0.75, 0.6, 0))
+			await _shot(a[0], "tpb_" + id)
+			for m in get_children():
+				if m is CharacterModel: m.free()
+		c.free()
+	get_tree().quit()
+func _shot(d: String, n: String) -> void:
+	for i in 4: await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [d, n])

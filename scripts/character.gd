@@ -222,7 +222,7 @@ func give(id: String) -> void:
 		nades.append(id)
 		return
 	var s: int = Weapons.d(id).slot
-	if weapons[s] and alive:
+	if weapons[s] and alive and not game.practice:
 		game.drop_weapon(self, weapons[s])
 	weapons[s] = Weapons.Inst.new(id)
 	select(id, true)
@@ -253,7 +253,9 @@ func eye_height() -> float:
 	return lerpf(EYE_STAND, EYE_CROUCH, crouch)
 
 func head_pos() -> Vector3:
-	return global_position + Vector3(0, lerpf(1.66, 1.22, crouch), 0) + Basis(Vector3.UP, yaw) * Vector3(0, 0, -0.04 - 0.1 * crouch)
+	# 与 CharacterModel 的头骨位置一致（tests/hitbox.tscn 会核对）
+	var p := clampf(pitch, -0.9, 0.9)
+	return global_position + Vector3(0, lerpf(1.70, 1.225, crouch) + 0.07 * p, 0) + Basis(Vector3.UP, yaw) * Vector3(0, 0, -0.11 + 0.20 * p)
 
 func chest_pos() -> Vector3:
 	return global_position + Vector3(0, lerpf(1.25, 0.85, crouch), 0)
@@ -381,9 +383,16 @@ func _weapon_tick(dt: float, frozen: bool) -> void:
 		if reload_t <= 0.0:
 			var it := inst()
 			var n: int = mini(w.mag - it.ammo, it.reserve)
+			if w.has("shell"):              # 逐发装填，可随时开火打断
+				n = mini(n, 1)
 			it.ammo += n
 			it.reserve -= n
-			Sfx.at("bolt", eye(), 16.0, -5.0)
+			if w.has("shell") and it.ammo < w.mag and it.reserve > 0 and not (cmd.fire and not frozen):
+				reload_t = w.reload
+				model.play_reload(reload_t)
+				reload_started.emit(it.id, reload_t)
+			else:
+				Sfx.at("bolt", eye(), 16.0, -5.0)
 	if _rezoom > 0 and next_fire <= 0.05:
 		zoom = _rezoom
 		_rezoom = 0
@@ -408,6 +417,8 @@ func _weapon_tick(dt: float, frozen: bool) -> void:
 				zoom = (zoom + 1) % 3
 				if is_player:
 					Sfx.ui("ui_click", -14.0)
+			if fire and reload_t > 0.0 and w.has("shell") and inst().ammo > 0 and not _fire_latch:
+				reload_t = 0.0
 			if fire and next_fire <= 0.0 and draw_t <= 0.0 and reload_t <= 0.0 and (w.auto or not _fire_latch):
 				_shoot(w)
 	if cmd.fire:
@@ -459,7 +470,8 @@ func _shoot(w: Dictionary) -> void:
 	var rad := sqrt(randf()) * sp
 	var pat := Weapons.pattern(cur)
 	var rc := pat[clampi(int(shots), 0, pat.size() - 1)]
-	var dir := Basis.from_euler(Vector3(pitch + deg_to_rad(rc.y) + sin(ang) * rad, yaw - deg_to_rad(rc.x) + cos(ang) * rad, 0)) * Vector3.FORWARD
+	var ap := pitch + deg_to_rad(rc.y) + sin(ang) * rad
+	var ay := yaw - deg_to_rad(rc.x) + cos(ang) * rad
 	shots += 1.0
 	_since_shot = 0.0
 	var s: Array = w.spread_zoom if zoom > 0 and w.has("spread_zoom") else w.spread
@@ -468,11 +480,19 @@ func _shoot(w: Dictionary) -> void:
 	game.noise(global_position, 60.0, self)
 	model.on_fire()
 	fired.emit(cur)
-	game.fire_bullet(self, eye(), dir, cur)
+	var n_p := int(w.get("pellets", 1))
+	for k in n_p:
+		var o := Vector2.ZERO
+		if n_p > 1:                         # 弹丸：中心一粒，其余环形分布并带随机
+			var a2 := TAU * k / (n_p - 1.0) + ang
+			o = Vector2(cos(a2), sin(a2)) * deg_to_rad(float(w.cone)) * (sqrt(randf_range(0.15, 1.0)) if k > 0 else 0.0)
+		game.fire_bullet(self, eye(), Basis.from_euler(Vector3(ap + o.y, ay + o.x, 0)) * Vector3.FORWARD, cur, k > 0)
+	if game.practice and is_player:
+		it.reserve = w.reserve
 	if zoom > 0:
 		_rezoom = zoom
 		zoom = 0
-	if w.has("zoom"):
+	if w.has("zoom") or w.has("shell"):
 		Sfx.at("bolt", eye(), 14.0, -8.0)
 	if it.ammo == 0 and it.reserve > 0:
 		_auto_reload.call_deferred()

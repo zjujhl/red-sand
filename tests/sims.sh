@@ -1,8 +1,8 @@
 #!/bin/sh
-# 并行跑多场机器人模拟并汇总。用法: tests/sims.sh 输出目录 回合数 "难度 种子" ...
+# 并行跑多场机器人模拟并汇总。用法: [MAP=port] tests/sims.sh 输出目录 回合数 "难度 种子" ...
 out=$1; r=$2; shift 2; mkdir -p "$out"; rm -f "$out"/sim_*.log; cd "$(dirname "$0")/.."
 for a in "$@"; do set -- $a
-  timeout -s INT 90 godot --headless --fixed-fps 64 --path . res://tests/sim.tscn -- rounds=$r diff=$1 seed=$2 > "$out/sim_$1_$2.log" 2>&1 &
+  timeout -s INT ${T:-110} godot --headless --fixed-fps 64 --path . res://tests/sim.tscn -- rounds=$r diff=$1 seed=$2 map=${MAP:-town} > "$out/sim_$1_$2.log" 2>&1 &
 done; wait
 grep -hE "ERROR|!!" "$out"/sim_*.log | sort | uniq -c | head
 grep -hE "^== (rounds|stats|卡)" "$out"/sim_*.log

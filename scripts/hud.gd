@@ -17,6 +17,8 @@ var _dyn := 0.0
 var _money_shown := 0.0
 var _white := 0.0
 var _vignette: GradientTexture2D
+var nums: Array = []          # 训练场伤害数字 {pos, n, head, t, off}
+var chat: Array = []          # 无线电 {who, team, text, t}
 
 func setup(g: Game, p: PlayerControl) -> void:
 	game = g
@@ -34,6 +36,20 @@ func setup(g: Game, p: PlayerControl) -> void:
 		ban = {}
 		hits.clear()
 		_white = 0.0)
+	game.radio.connect(func(who: Character, text: String) -> void:
+		if who.team == pc.c.team:
+			chat.append({who = who.display_name, team = who.team, text = text, t = 6.0})
+			if chat.size() > 4:
+				chat.pop_front())
+	if game.practice:
+		game.damaged.connect(func(v: Character, a: Character, n: int, head: bool) -> void:
+			if a == pc.c:
+				for q: Dictionary in nums:         # 同一瞬间多发弹丸合并
+					if q.v == v and q.t > 1.08:
+						q.n += n
+						q.head = q.head or head
+						return
+				nums.append({v = v, pos = v.head_pos() + Vector3.UP * 0.25, n = n, head = head, t = 1.1, off = randf_range(-14, 14)}))
 	pc.hurt.connect(func(_n: int, from: Vector3) -> void: hits.append({from = from, t = 1.4}))
 	var gr := Gradient.new()
 	gr.set_color(0, Color(1, 1, 1, 0))
@@ -62,6 +78,10 @@ func _process(dt: float) -> void:
 	for h: Dictionary in hits:
 		h.t -= dt
 	hits = hits.filter(func(h: Dictionary) -> bool: return h.t > 0.0)
+	for q: Dictionary in nums + chat:
+		q.t -= dt
+	nums = nums.filter(func(q: Dictionary) -> bool: return q.t > 0.0)
+	chat = chat.filter(func(q: Dictionary) -> bool: return q.t > 0.0)
 	if not ban.is_empty():
 		ban.t += dt
 	show_score = Input.is_action_pressed("score") or game.state == Game.State.OVER
@@ -113,7 +133,11 @@ func _draw() -> void:
 	else:
 		_spectate(c, s)
 	_radar(c)
-	_topbar(s)
+	_chat(s)
+	if game.practice:
+		_practice(s)
+	else:
+		_topbar(s)
 	_feed(s)
 	_messages(c, s)
 	if Settings.show_fps:
@@ -236,7 +260,7 @@ func _status(c: Character, s: Vector2) -> void:
 	var ib := game.can_buy(c)
 	_text(Vector2(28, y - 14), "$ %d" % roundi(_money_shown), 25, UiKit.GOOD if ib else Color(UiKit.GOOD, 0.72))
 	if ib:
-		_text(Vector2(136, y - 15), "[B] 购买  %d" % ceili(game.buy_left), 17, UiKit.DIM)
+		_text(Vector2(136, y - 15), "[B] 购买" if game.practice else "[B] 购买  %d" % ceili(game.buy_left), 17, UiKit.DIM)
 	var x := 388.0
 	if c.kit:
 		_panel(Rect2(x, y + 9, 74, 32), UiKit.BG, 5)
@@ -318,6 +342,33 @@ func _progress(c: Character, s: Vector2) -> void:
 	draw_rect(r.grow(2), Color(0, 0, 0, 0.55))
 	draw_rect(Rect2(r.position, Vector2(300.0 * k, 9)), UiKit.ACC)
 
+func _chat(s: Vector2) -> void:
+	var y := s.y * 0.60
+	for q: Dictionary in chat:
+		var a := clampf(q.t, 0.0, 1.0)
+		var w := _text(Vector2(30, y), q.who, 19, Color(_team_col(q.team), a))
+		_text(Vector2(30 + w, y), "（无线电）：" + q.text, 19, Color(UiKit.TEXT, a))
+		y += 28
+
+func _practice(s: Vector2) -> void:
+	var st: Dictionary = game.stats
+	var r := Rect2(s.x * 0.5 - 230, 14, 460, 50)
+	_panel(r, UiKit.BG, 6)
+	var acc: float = 100.0 * minf(st.hits, st.shots) / maxf(st.shots, 1)
+	var hs: float = 100.0 * st.heads / maxf(st.hits, 1)
+	var vals := [["击倒", str(pc.c.kills)], ["开火", str(st.shots)], ["命中", "%.0f%%" % acc], ["爆头", "%.0f%%" % hs]]
+	for i in 4:
+		var x := r.position.x + 58 + i * 115
+		_text(Vector2(x - 6, 46), vals[i][0], 16, UiKit.DIM, 2)
+		_text(Vector2(x + 2, 48), vals[i][1], 25, UiKit.TEXT)
+	_text(Vector2(s.x * 0.5, 88), "[F1] 靶子动作   [F2] 靶子护甲   [F3] 清零统计   [B] 换枪", 16, UiKit.DIM, 1)
+	var cam := pc.cam
+	for q: Dictionary in nums:
+		if cam.is_position_behind(q.pos):
+			continue
+		var p := cam.unproject_position(q.pos) + Vector2(q.off, -70.0 * (1.1 - q.t))
+		_text(p, str(q.n), 34 if q.head else 26, Color(Color(1.0, 0.35, 0.22) if q.head else Color(1.0, 0.92, 0.75), clampf(q.t * 2.0, 0.0, 1.0)), 1)
+
 func _spectate(c: Character, s: Vector2) -> void:
 	var sp := pc.spec
 	if sp and pc._dead_t >= 2.2 and is_instance_valid(sp) and sp.alive:
@@ -326,7 +377,7 @@ func _spectate(c: Character, s: Vector2) -> void:
 		draw_rect(Rect2(r.position, Vector2(4, 72)), _team_col(sp.team))
 		_text(r.position + Vector2(20, 31), "观战  " + sp.display_name, 23, _team_col(sp.team))
 		_text(r.position + Vector2(20, 58), "生命 %d   护甲 %d   %s" % [sp.hp, sp.armor, Weapons.d(sp.cur).name], 18, UiKit.DIM)
-		_text(Vector2(s.x * 0.5, s.y - 12), "鼠标左 / 右键切换", 15, UiKit.DIM, 1)
+		_text(Vector2(s.x * 0.5, s.y - 12), "鼠标左 / 右键切换      [E] 接管这名队友", 16, UiKit.TEXT, 1)
 	elif game.state == Game.State.LIVE:
 		_text(Vector2(s.x * 0.5, s.y - 60), "你已阵亡", 26, UiKit.BAD, 1)
 
@@ -344,7 +395,7 @@ func _radar(c: Character) -> void:
 	# 圆形裁剪的雷达底图：多边形 + UV
 	var pts := PackedVector2Array()
 	var uvs := PackedVector2Array()
-	var world := Vector2(GameMap.W, GameMap.H) * GameMap.CELL
+	var world := game.map.size_m()
 	for i in 48:
 		var a := TAU * i / 48.0
 		var d := Vector2(cos(a), sin(a)) * r

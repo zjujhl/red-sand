@@ -19,6 +19,8 @@ const DATA := {
 		speed = 230, pen = 0.93, range = 0.84, spread = [0.28, 0.2, 3.6, 9.0, 2.6, 0.55], reward = 300, draw = 0.7, wall = 0.6, snd = "shot_hawk", kick = [2.3, 0.4]},
 	"v10": {name = "V10 冲锋枪", slot = Slot.PRIMARY, price = 1200, team = -1, dmg = 27, rpm = 857, auto = true, mag = 30, reserve = 120, reload = 2.1,
 		speed = 240, pen = 0.6, range = 0.86, spread = [0.6, 0.48, 1.0, 4.5, 0.18, 0.32], reward = 600, draw = 0.7, wall = 0.3, snd = "shot_v10", kick = [0.34, 0.2]},
+	"s12": {name = "S12 霰弹枪", slot = Slot.PRIMARY, price = 1500, team = -1, dmg = 21, pellets = 8, cone = 2.7, rpm = 72, auto = false, mag = 7, reserve = 32, reload = 0.56, shell = true,
+		speed = 222, pen = 0.6, range = 0.66, spread = [0.4, 0.3, 1.2, 3.5, 0.6, 0.4], reward = 900, draw = 0.8, wall = 0.12, snd = "shot_s12", kick = [2.4, 0.3]},
 	"k47": {name = "K47 突击步枪", slot = Slot.PRIMARY, price = 2700, team = 0, dmg = 36, rpm = 600, auto = true, mag = 30, reserve = 90, reload = 2.5,
 		speed = 215, pen = 0.775, range = 0.98, spread = [0.26, 0.18, 4.4, 10.0, 0.22, 0.38], reward = 300, draw = 0.9, wall = 0.7, snd = "shot_k47", kick = [0.62, 0.42]},
 	"r4": {name = "R4 突击步枪", slot = Slot.PRIMARY, price = 2900, team = 1, dmg = 33, rpm = 666, auto = true, mag = 30, reserve = 90, reload = 3.0,

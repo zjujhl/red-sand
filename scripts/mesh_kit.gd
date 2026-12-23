@@ -212,6 +212,9 @@ class Batch:
 	var _mats := {}
 	var _bins := {}
 	var _arrays := {}
+	## 需要 UV 的材质：键 -> true 为绕轴展开（树干），false 为按构件长边展开（木纹顺着木料走）
+	var uv_keys := {}
+	var _uvs := {}
 
 	func material(key: String, m: Material) -> void:
 		_mats[key] = m
@@ -220,7 +223,7 @@ class Batch:
 		var chunk := CHUNK * 4.0 if lod == FAR else CHUNK
 		var bin := "%s|%d|%d|%d" % [key, lod, floori(xf.origin.x / chunk), floori(xf.origin.z / chunk)]
 		if not _bins.has(bin):
-			_bins[bin] = {key = key, lod = lod, v = PackedVector3Array(), n = PackedVector3Array(), c = PackedColorArray()}
+			_bins[bin] = {key = key, lod = lod, v = PackedVector3Array(), n = PackedVector3Array(), c = PackedColorArray(), uv = PackedVector2Array()}
 		if not _arrays.has(mesh):
 			_arrays[mesh] = mesh.surface_get_arrays(0)
 		var src: Array = _arrays[mesh]
@@ -232,6 +235,43 @@ class Batch:
 		c.resize(v.size())
 		c.fill(color)
 		b.c.append_array(c)
+		if uv_keys.has(key):
+			if not _uvs.has(mesh):
+				_uvs[mesh] = _unwrap(v, src[Mesh.ARRAY_NORMAL], uv_keys[key])
+			# 每个构件取贴图的不同位置，避免相邻木板花纹相同
+			var o := xf.origin * 7.31
+			var off := Vector2(fposmod(o.x + o.y * 3.7 + o.z * 1.9, 5.0), fposmod(o.z * 2.3 - o.x + o.y, 5.0))
+			b.uv.append_array(Transform2D(0.0, off) * (_uvs[mesh] as PackedVector2Array))
+
+	## 以米为单位的展开：V 沿最长轴，U 沿面内另一方向。
+	func _unwrap(v: PackedVector3Array, nn: PackedVector3Array, wrap: bool) -> PackedVector2Array:
+		var out := PackedVector2Array()
+		out.resize(v.size())
+		if v.is_empty():
+			return out
+		var box := AABB(v[0], Vector3.ZERO)
+		for p in v:
+			box = box.expand(p)
+		var g := 1 if wrap else box.size.max_axis_index()
+		var x := (g + 1) % 3
+		var z := (g + 2) % 3
+		for i in v.size():
+			var p := v[i]
+			if wrap:
+				out[i] = Vector2(atan2(p[x], p[z]) * 0.2, p[g])
+				continue
+			var a := nn[i].abs()
+			if a[g] > maxf(a[x], a[z]):
+				out[i] = Vector2(p[x], p[z])
+			else:
+				out[i] = Vector2(p[z] if a[x] > a[z] else p[x], p[g])
+		if wrap:   # 跨过 ±π 的三角面接回去
+			for i in range(0, v.size(), 3):
+				var m := maxf(out[i].x, maxf(out[i + 1].x, out[i + 2].x))
+				for k in 3:
+					if m - out[i + k].x > PI * 0.2:
+						out[i + k].x += TAU * 0.2
+		return out
 
 	func box(key: String, center: Vector3, size: Vector3, color := Color.WHITE, bevel := 0.0, basis := Basis.IDENTITY) -> void:
 		add(key, MeshKit.bevel_box(size, bevel), Transform3D(basis, center), color)
@@ -244,6 +284,8 @@ class Batch:
 			arr[Mesh.ARRAY_VERTEX] = b.v
 			arr[Mesh.ARRAY_NORMAL] = b.n
 			arr[Mesh.ARRAY_COLOR] = b.c
+			if uv_keys.has(b.key):
+				arr[Mesh.ARRAY_TEX_UV] = b.uv
 			var m := ArrayMesh.new()
 			m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 			m.surface_set_material(0, _mats[b.key])

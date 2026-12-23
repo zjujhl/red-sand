@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """程序化生成全部音效 -> assets/sfx/*.wav（44.1kHz / 16bit / 单声道）。
-用法: python3 tools/gen_sfx.py"""
-import os, wave
+用法: python3 tools/gen_sfx.py            # 全部
+      python3 tools/gen_sfx.py ambience   # 只生成环境音循环"""
+import os, struct, sys, wave
 import numpy as np
 
 SR = 44100
@@ -132,6 +133,7 @@ def guns():
     save("shot_v10", gun(175, 6500, .023, .1, .45, .9, .35, .42, .2), .7)
     save("shot_k47", gun(98, 5200, .055, .2, .95, 1.1, .28, .8, .32, k=2.8), .88)
     save("shot_r4", gun(118, 3000, .034, .12, .7, .28, .42, .5, .2, 5200, 1.8), .68)
+    save("shot_s12", gun(70, 5600, .085, .34, 1.2, 1.2, .3, 1.3, .42, k=3.2), .96)
     x = gun(62, 6000, .11, .5, 1.25, 1.4, .1, 1.9, .5, k=3.6)
     e = mix(1.9, (filt(x[:int(.35 * SR)], 80, 1300), .28, .23), (filt(x[:int(.35 * SR)], 80, 900), .16, .47))
     save("shot_n96", sat(x / np.abs(x).max() + e / np.abs(x).max(), 1.3), .99, .1)
@@ -277,9 +279,97 @@ def events():
                              (174.6, .5, 1.1, .8), (220, .5, 1.1, .6)], 1.7, 1500), .6, .25)
 
 
+# ── 环境音循环：所有成分都按循环长度做周期构造（频域噪声、整数周期包络、回绕叠加），首尾天然相接 ──
+
+def ambience(D=16.0):
+    n = int(SR * D)
+    t = np.arange(n) / SR
+    r = np.random.default_rng(4242)
+
+    def pnoise(lo, hi, order=2):
+        f = np.fft.rfftfreq(n, 1 / SR)
+        g = 1 / np.sqrt(1 + (lo / np.maximum(f, 1e-3)) ** (2 * order)) / np.sqrt(1 + (f / hi) ** (2 * order))
+        x = np.fft.irfft(np.fft.rfft(r.standard_normal(n)) * g, n)
+        return x / np.sqrt((x ** 2).mean())
+
+    def swell(cycles, depth, sharp=1.0):
+        """若干整数周期正弦叠出的 0..1 起伏"""
+        e = sum(np.sin(2 * np.pi * (c * t / D + r.random())) / (i + 1) for i, c in enumerate(cycles))
+        e = (e - e.min()) / (e.max() - e.min())
+        return 1 - depth + depth * e ** sharp
+
+    def put(out, x, at, g):
+        out[(int(at * SR) + np.arange(len(x))) % n] += x * g
+
+    def far(x, tail, hi, wet=0.7):
+        """远处声：低通 + 环形混响"""
+        m = int(SR * tail)
+        ir = np.zeros(n)
+        ir[0] = 1 - wet
+        ir[:m] += r.standard_normal(m) * np.exp(-np.arange(m) / (m * 0.28)) * wet * 0.03
+        f = np.fft.rfftfreq(n, 1 / SR)
+        return np.fft.irfft(np.fft.rfft(x) * np.fft.rfft(ir) / np.sqrt(1 + (f / hi) ** 4), n)
+
+    def glide(d, pts, harm, vib=0.0):
+        k = T(d)
+        f = np.interp(k / d, [p[0] for p in pts], [p[1] for p in pts]) * (1 + vib * np.sin(2 * np.pi * 27 * k))
+        ph = 2 * np.pi * np.cumsum(f) / SR
+        e = np.sin(np.pi * np.clip(k / d, 0, 1)) ** 0.6
+        return sum(np.sin(ph * (i + 1)) * h for i, h in enumerate(harm)) * e
+
+    def clang(d, freqs, tau):
+        k = T(d)
+        x = sum(np.sin(2 * np.pi * f * k + i) * np.exp(-k / (tau / (1 + i * .5))) / (1 + i * .4) for i, f in enumerate(freqs))
+        return x * np.minimum(k / .002, 1) * np.minimum((d - k) / .02, 1)
+
+    def write(name, x, rms):
+        x = x - x.mean()
+        x = np.tanh(x * rms / np.sqrt((x ** 2).mean()) / .7) * .7
+        pcm = (x * 32767).astype("<i2").tobytes()
+        # smpl 段记录循环点，引擎导入时可自动识别为循环
+        smpl = struct.pack("<9I6I", 0, 0, int(1e9 / SR), 60, 0, 0, 0, 1, 0, 0, 0, 0, n - 1, 0, 0)
+        body = b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, SR, SR * 2, 2, 16)
+        body += b"data" + struct.pack("<I", len(pcm)) + pcm + b"smpl" + struct.pack("<I", len(smpl)) + smpl
+        with open(os.path.join(OUT, name + ".wav"), "wb") as fo:
+            fo.write(b"RIFF" + struct.pack("<I", len(body)) + body)
+
+    # 小镇：干热的风、沙粒掠过、远处犬吠与敲打
+    gust = swell((1, 2, 3, 5), .75, 1.4)
+    x = pnoise(90, 420) * gust + pnoise(380, 900) * .34 * gust ** 2 + pnoise(2600, 6500) * .055 * swell((2, 3, 7), .9, 2)
+    ev = np.zeros(n)
+    for at, f0 in ((3.1, 520), (3.55, 500), (11.7, 455)):
+        put(ev, glide(.17, [(0, f0 * .8), (.25, f0 * 1.25), (1, f0 * .6)], [1, .7, .5, .3, .2]) + .25 * noise_like(r, .17), at, .5)
+    for i, at in enumerate((6.6, 7.25, 7.95, 8.6)):
+        put(ev, clang(.35, [910, 1475, 2230], .05), at, .32 + .06 * (i % 2))
+    put(ev, clang(1.6, [1318, 2790, 4120], .5), 13.9, .16)
+    write("amb_town", x + far(ev, 1.3, 1700) * 1.5, .055)
+
+    # 港口：涌浪拍岸、柴油机低鸣、箱体碰撞、海鸥、雾笛
+    wave_env = swell((3, 6, 7), .85, 1.8)
+    x = pnoise(60, 260) * (.45 + .5 * wave_env) + pnoise(320, 1500) * .42 * wave_env + pnoise(1800, 5200) * .10 * np.roll(wave_env, int(.35 * SR)) ** 2
+    hum = sum(np.sin(2 * np.pi * round(f * D) / D * t + i) * g for i, (f, g) in enumerate(((50, .5), (75, .35), (100, .3), (150, .12), (225, .05))))
+    x += hum * .5 * (1 + .25 * np.sin(2 * np.pi * round(6.5 * D) / D * t)) * swell((1, 2), .4)
+    ev = np.zeros(n)
+    for at, base, k in ((2.2, 1500, 4), (9.4, 1330, 3), (14.6, 1600, 2)):
+        for j in range(k):
+            f = base * (1 - .035 * j)
+            put(ev, glide(.30 - .02 * j, [(0, f * .72), (.22, f * 1.12), (.6, f), (1, f * .66)], [1, .55, .32, .12], .012), at + j * .36, .26 * (1 - .14 * j))
+    for at, g in ((5.6, .8), (5.78, .4), (12.3, .6)):
+        put(ev, clang(1.5, [172, 291, 437, 689, 1105], .32), at, g)
+    horn = glide(2.4, [(0, 116), (.08, 123), (.92, 123), (1, 118)], [1, .8, .5, .28, .12])
+    put(ev, horn, 6.9, .30)
+    write("amb_port", x + far(ev, 2.2, 2100, .8) * 1.5, .055)
+
+
+def noise_like(r, d):
+    x = r.standard_normal(int(SR * d))
+    return x * np.sin(np.pi * np.arange(len(x)) / len(x))
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    for fn in (guns, handling, movement, impacts, nades, events):
+    only = [f for f in (guns, ambience) if f.__name__ in sys.argv[1:]]
+    for fn in only or (guns, handling, movement, impacts, nades, events, ambience):
         fn()
     files = sorted(f for f in os.listdir(OUT) if f.endswith(".wav"))
     print(len(files), "files", sum(os.path.getsize(os.path.join(OUT, f)) for f in files) // 1024, "KB")

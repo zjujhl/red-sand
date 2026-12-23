@@ -116,7 +116,30 @@ func _unhandled_input(ev: InputEvent) -> void:
 			_next_spec(-1)
 	elif ev.is_action_pressed("jump"):
 		_jump_q = true
+	if game.practice and ev.is_action_pressed("cmd1"):
+		Dummy.mode = (Dummy.mode + 1) % 3
+		game.notice.emit("靶子：" + ["静止", "移动", "混合"][Dummy.mode])
+		for o in game.chars:
+			if o != c:
+				o.controller.respawn()
+	elif game.practice and ev.is_action_pressed("cmd2"):
+		Dummy.armored = not Dummy.armored
+		game.notice.emit("靶子护甲：" + ("有甲有头盔" if Dummy.armored else "无"))
+		for o in game.chars:
+			if o != c:
+				o.controller.respawn()
+	elif game.practice and ev.is_action_pressed("cmd3"):
+		for k: String in ["shots", "hits", "heads"]:
+			game.stats[k] = 0
+		c.kills = 0
+	elif not game.practice and c.alive:
+		for i in 5:
+			if ev.is_action_pressed("cmd%d" % (i + 1)):
+				_command(i)
 	if not c.alive:
+		if ev.is_action_pressed("use") and spec and _dead_t > 0.8 and game.take_over(c, spec):
+			on_spawn()
+			look = Vector2(c.yaw, c.pitch)
 		return
 	for i in 5:
 		if ev.is_action_pressed("slot%d" % (i + 1)):
@@ -133,6 +156,16 @@ func _unhandled_input(ev: InputEvent) -> void:
 		var it := game.nearest_item(c)
 		if not it.is_empty() and not game.can_defuse(c):
 			game.take_item(c, it)
+
+var _cmd_cd := 0.0
+
+func _command(i: int) -> void:
+	if game.state not in [Game.State.LIVE, Game.State.FREEZE] or game.clock < _cmd_cd or game.team_chars(c.team).size() < 2:
+		return
+	_cmd_cd = game.clock + 0.8
+	var a: Array = [["follow", -1, "跟我来"], ["site", 0, "去 A 点"], ["site", 1, "去 B 点"], ["hold", -1, "原地防守"], ["free", -1, "自由行动"]][i]
+	game.radio.emit(c, a[2])
+	game.brain[c.team].command(c, a[0], a[1])
 
 func think(_dt: float) -> void:
 	var m := c.cmd

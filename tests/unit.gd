@@ -114,5 +114,44 @@ func _ready() -> void:
 	ok(pat[0] == Vector2.ZERO and pat[8].y > 3.0 and absf(pat[20].y - pat[12].y) < 1.0, "K47 弹道先上抬后横扫 %s" % str(pat[8]))
 	# --- 穿透 ---
 	g.state = Game.State.LIVE
+	# --- 霰弹枪 ---
+	fresh()
+	t = g.chars[0]; ct = g.chars[2]
+	g.state = Game.State.LIVE
+	t.money = 5000
+	ok(g.buy(t, "s12") == "" and t.inst().ammo == 7, "买霰弹枪")
+	var sp0: Vector3 = g.map.spawns(0)[0]
+	t.global_position = sp0
+	var fw := Basis(Vector3.UP, t.yaw) * Vector3.FORWARD
+	ct.global_position = sp0 + fw * 3.0
+	ct.armor = 0
+	t.draw_t = 0.0; t.next_fire = 0.0; t.pitch = -0.08
+	t._shoot(Weapons.d("s12"))
+	ok(t.inst().ammo == 6 and (not ct.alive or ct.hp <= 40), "近距离一枪重伤 hp=%d" % ct.hp)
+	t.next_fire = 0.0; t.reload_t = 0.0; t.inst().ammo = 4
+	var r0: int = t.inst().reserve
+	t.start_reload()
+	for k in 40:
+		t._weapon_tick(1.0 / 64.0, false)
+	ok(t.inst().ammo == 5 and t.inst().reserve == r0 - 1 and t.reload_t > 0.0, "逐发装填")
+	for k in 160:
+		t._weapon_tick(1.0 / 64.0, false)
+	ok(t.inst().ammo == 7 and t.reload_t <= 0.0, "装满停止")
+	# --- 接管队友 ---
+	fresh(3)
+	g.state = Game.State.LIVE
+	var p := g.chars[0]
+	var b := g.chars[1]
+	p.is_player = true; g.player = p
+	ok(not g.take_over(p, b), "活着不能接管")
+	b.hp = 57; b.money = 900; b.give("k47"); b.has_bomb = true; b.inst().ammo = 11
+	var bp := b.global_position
+	p.alive = false
+	ok(g.take_over(p, b) and p.alive and not b.alive, "接管队友")
+	ok(p.hp == 57 and p.cur == "k47" and p.inst().ammo == 11 and p.has_bomb and not b.has_bomb and p.global_position.distance_to(bp) < 0.1, "继承血量、武器、弹药、炸药包与位置")
+	ok(g.alive_count(0) == 2, "存活人数正确")
+	# --- 指令 ---
+	var br: TeamBrain = g.brain[0]
+	ok(g.chars[2].controller == null, "测试机器人无控制器")
 	print("unit: %d 项, 失败 %d" % [n, fails])
 	get_tree().quit(1 if fails else 0)

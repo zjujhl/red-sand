@@ -18,9 +18,13 @@ var show_fps := true
 var difficulty := 1
 var team := 2               # 0 T 1 CT 2 随机
 var bots_per_team := 5
+var map_id := "town"
+var practice_mode := 2      # 靶子 0 静止 1 移动 2 混合
+var practice_count := 4
+var practice_armor := false
 
 const CROSS_COLORS: Array[Color] = [Color(0.35, 1.0, 0.45), Color(0.3, 0.95, 1.0), Color(1.0, 0.95, 0.35), Color(1.0, 0.45, 0.9), Color.WHITE]
-const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "difficulty", "team", "bots_per_team"]
+const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor"]
 
 func _ready() -> void:
 	_bind_inputs()
@@ -73,5 +77,6 @@ func _bind_inputs() -> void:
 	_key("lastweapon", [KEY_Q]); _key("score", [KEY_TAB])
 	_key("slot1", [KEY_1]); _key("slot2", [KEY_2]); _key("slot3", [KEY_3]); _key("slot4", [KEY_4]); _key("slot5", [KEY_5])
 	_key("pause", [KEY_ESCAPE])
+	_key("cmd1", [KEY_F1]); _key("cmd2", [KEY_F2]); _key("cmd3", [KEY_F3]); _key("cmd4", [KEY_F4]); _key("cmd5", [KEY_F5])
 	_mouse("fire", MOUSE_BUTTON_LEFT); _mouse("fire2", MOUSE_BUTTON_RIGHT)
 	_mouse("next", MOUSE_BUTTON_WHEEL_DOWN); _mouse("prev", MOUSE_BUTTON_WHEEL_UP)

@@ -16,7 +16,10 @@ var _wait := 0.0
 var _think := 0.0
 var _last_site := -1
 var _rotated := false
+var _probe := false       # 开局先分散控图，再集合
+var _down := 0
 var steps := {}         # 听到的脚步/枪声来源 {pos, t}
+var order := {}         # 玩家指令 {kind:"follow/site/hold", t}
 var info := []          # 敌人最近位置 {c, pos, t}
 
 func new_round() -> void:
@@ -30,9 +33,15 @@ func new_round() -> void:
 	_rotated = false
 	info.clear()
 	steps.clear()
-	_wait = randf_range(6.0, 26.0)
-	if randf() < 0.22:
+	order = {}
+	_probe = false
+	_down = 0
+	_wait = randf_range(30.0, 58.0)
+	var tempo := randf()
+	if tempo < 0.10:
 		_wait = 0.0          # 快攻
+	elif tempo < 0.28:
+		_wait = randf_range(14.0, 26.0)
 	if team == 0:
 		site = randi() % 2
 		if site == _last_site and randf() < 0.45:
@@ -61,6 +70,16 @@ func _assign_t() -> void:
 		var z := site if not r in other else 1 - site
 		plan[c] = {route = r, zone = z, stage = stage_point(r, z)}
 		i += 1
+	# 慢打：开局有两人先去另一侧探路、制造动静，之后再归队
+	if _wait > 24.0 and randf() < 0.65:
+		_probe = true
+		var k := 0
+		for c in _bots():
+			if c.has_bomb or k >= 2:
+				continue
+			k += 1
+			var r: Array = other.pick_random()
+			plan[c] = {route = r, zone = 1 - site, stage = stage_point(r, 1 - site), probe = true}
 
 func _assign_ct() -> void:
 	var zones := [0, 1, 2, 0, 1, 2, 0, 1, 0, 1]
@@ -139,8 +158,72 @@ func zone_of(p: Vector3) -> int:
 	return 0 if da < db else 1
 
 func on_ally_down(_c: Character) -> void:
-	if team == 0:
+	_down += 1
+	# 丢人后不一定立刻冲：时间充裕时稳住阵型
+	if team == 0 and (_down >= 3 or live_t > _wait * 0.8 or randf() < (0.35 if _down >= 2 else 0.12)):
 		go = true
+		_regroup()
+
+## 探路的人回到主攻方向
+func _regroup() -> void:
+	if not _probe:
+		return
+	_probe = false
+	for c in _bots():
+		if plan.get(c, {}).has("probe"):
+			var r: Array = game.map.routes(site).pick_random()
+			plan[c] = {route = [game.map.site_center(site)], zone = site, stage = stage_point(r, site)}
+			staged.erase(c)
+			if c.controller == null:
+				continue
+			c.controller.route_i = 0
+			c.controller.force_move()
+
+# ---------- 玩家指令 ----------
+
+const REPLIES := {"follow": ["收到，跟上你", "跟着你走", "来了"], "site": ["收到，马上过去", "明白", "出发"], "hold": ["原地守住", "收到，架好了"], "free": ["明白，自由行动"]}
+
+func command(who: Character, kind: String, z := -1) -> void:
+	var bots := _bots()
+	if bots.is_empty():
+		return
+	order = {} if kind in ["free", "site"] else {kind = kind, at = {}, yaw = {}, t = game.clock}
+	if kind == "hold":
+		for c in bots:
+			order.at[c] = c.global_position
+			order.yaw[c] = c.yaw
+	elif kind == "site":
+		site = z
+		if team == 0:
+			_probe = false
+			go = false
+			staged.clear()
+			_wait = minf(_wait, live_t + 9.0)
+			for c in bots:
+				# 从当前位置选最近的集结点
+				var best := Vector3.INF
+				for r: Array in game.map.routes(z):
+					var s := stage_point(r, z)
+					if best == Vector3.INF or s.distance_to(c.global_position) < best.distance_to(c.global_position):
+						best = s
+				plan[c] = {route = [game.map.site_center(z)], zone = z, stage = best}
+				c.controller.route_i = 0
+				c.controller.force_move()
+		else:
+			_rotated = true
+			var kept := false
+			for c in bots:
+				if not kept and bots.size() > 2 and plan.get(c, {}).get("zone", 2) == 1 - z:
+					kept = true
+					continue
+				plan[c] = {zone = z, spot = {}}
+				c.controller.force_move()
+	var say: Character = bots.pick_random()
+	if who:
+		for c in bots:
+			if c.global_position.distance_to(who.global_position) < say.global_position.distance_to(who.global_position):
+				say = c
+	game.radio.emit(say, REPLIES[kind].pick_random())
 
 func on_staged(c: Character) -> void:
 	staged[c] = true
@@ -176,12 +259,15 @@ func _tick_t() -> void:
 				for c in bots:
 					plan[c] = {route = [game.map.site_center(site)], zone = site}
 		return
+	if _probe and live_t > _wait * 0.55:
+		_regroup()
 	var n := 0
 	for c in bots:
 		if staged.has(c):
 			n += 1
-	if (n >= ceili(bots.size() * 0.7) and live_t > _wait) or live_t > 48.0 or game.time_left < 45.0:
+	if (n >= ceili(bots.size() * 0.7) and live_t > _wait) or live_t > 70.0 or game.time_left < 40.0:
 		go = true
+		_regroup()
 
 func _tick_ct() -> void:
 	var bots := _bots()

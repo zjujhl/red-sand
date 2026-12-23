@@ -266,6 +266,8 @@ func _fight(dt: float) -> void:
 	# 误差已含在瞄准里，这里取不含误差的偏差决定是否开火
 	var off := _aim_at(p, dt, AIM_K[lvl], RECOIL[lvl])
 	var tol: float = rad_to_deg(atan(0.30 / maxf(d, 0.5))) + 0.35 + AIM_MIN[lvl] * 0.8
+	if c.cur == "s12":
+		tol += 1.2
 
 	var w := Weapons.d(c.cur)
 	var it := c.inst()
@@ -275,7 +277,7 @@ func _fight(dt: float) -> void:
 		if c.cur == "knife":
 			_knife_rush(e, d)
 		return
-	if it.ammo == 0 or c.reload_t > 0.0:
+	if it.ammo == 0 or c.reload_t > 0.0 and not (w.has("shell") and it.ammo > 1):
 		if c.weapons[1] and int(w.slot) == 0 and c.weapons[1].ammo > 0 and d < 16.0 and c.reload_t > 0.9:
 			c.select(c.weapons[1].id)
 		elif it.ammo == 0 and it.reserve == 0:
@@ -376,6 +378,9 @@ func _idle_weapon() -> void:
 	if c.plant_t > 0.0 or c.cur == "bomb":
 		return
 	if int(Weapons.d(c.cur).slot) >= Weapons.Slot.KNIFE and game.clock - noise_t < 6.0:
+		c.select_best()
+	# 开局持刀赶路，接近交战区就换枪
+	elif c.cur == "knife" and brain.live_t > 4.5 + c.bot_index * 0.4:
 		c.select_best()
 	var it := c.inst()
 	if it and it.id != "knife" and game.clock - last_seen_t > 1.2:
@@ -505,10 +510,43 @@ func _objective(dt: float) -> void:
 	if game.state == Game.State.POST:
 		_look_ahead(dt)
 		return
+	if st != "planted" and not (st == "dropped" and brain.fetcher == c) and _obey(dt):
+		return
 	if c.team == 0:
 		_obj_t(st, dt)
 	else:
 		_obj_ct(st, dt)
+
+## 执行玩家的“跟我来 / 原地防守”
+func _obey(dt: float) -> bool:
+	var o: Dictionary = brain.order
+	if o.is_empty():
+		return false
+	if o.kind == "hold":
+		if not o.at.has(c):
+			return false
+		var p: Vector3 = o.at[c]
+		_hold({pos = p, look = p + Basis(Vector3.UP, o.yaw[c]) * Vector3(0, 1.5, -8)}, dt)
+		return true
+	var pl := game.player
+	if pl == null or not pl.alive or pl.team != c.team:
+		brain.order = {}
+		return false
+	if c.has_bomb and game.map.site_at(pl.global_position) >= 0:
+		brain.site = game.map.site_at(pl.global_position)      # 玩家带进包点，让携包者下包
+		brain.go = true
+		brain.plan[c] = {route = [], zone = brain.site}
+		return false
+	var a := pl.yaw + PI + (c.bot_index - 2) * 0.55
+	var spot := pl.global_position + Vector3(-sin(a), 0, -cos(a)) * (2.4 + (c.bot_index % 2) * 1.3)
+	var d := c.global_position.distance_to(pl.global_position)
+	if d > 5.5 or Vector2(pl.velocity.x, pl.velocity.z).length() > 1.0:
+		var nav := c.get_world_3d().navigation_map
+		_travel(NavigationServer3D.map_get_closest_point(nav, spot), dt, 1.0)
+	else:
+		var y := pl.yaw + (c.bot_index - 2) * 0.7             # 停下后各看一个方向
+		_look_soft(c.eye() + Vector3(-sin(y), 0, -cos(y)) * 8.0, dt, 4.0)
+	return true
 
 func _obj_t(st: String, dt: float) -> void:
 	if st == "planted":
@@ -701,12 +739,16 @@ func _buy() -> void:
 				snipers += 1
 		if snipers == 0 and c.money >= 5750 and rng.randf() < 0.35:
 			game.buy(c, "n96")
+		elif c.money >= 2500 and c.money < rp + 1600 and rng.randf() < 0.28:
+			game.buy(c, "s12")       # 手头不宽裕时有人选霰弹枪，省下的钱买满装备
 		elif c.money >= rp + 650:
 			game.buy(c, rifle)
 		else:
 			# 买了这套之后，即便再输一局也买得起步枪才半起，否则存钱
 			var next: int = c.money + game.loss_bonus(game.group(c))
-			if c.money >= 1850 and next - 1850 >= rp + 650:
+			if c.money >= 2150 and next - 2150 >= rp + 650 and rng.randf() < 0.4:
+				game.buy(c, "s12")
+			elif c.money >= 1850 and next - 1850 >= rp + 650:
 				game.buy(c, "v10")
 			elif c.money >= 700 and next - 700 >= rp + 1000:
 				game.buy(c, "hawk")

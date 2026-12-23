@@ -4,7 +4,7 @@ extends Control
 
 const COLS := [
 	["手枪", ["g9", "u45", "hawk"]],
-	["长枪", ["v10", "k47", "r4", "n96"]],
+	["长枪", ["v10", "k47", "r4", "n96", "s12"]],
 	["投掷物", ["flash", "smoke", "he"]],
 	["装备", ["kevlar", "helmet", "kit"]],
 ]
@@ -92,7 +92,7 @@ func setup(g: Game, p: PlayerControl) -> void:
 			var b := Card.new()
 			b.id = id
 			b.item = Weapons.GEAR[id].name if Weapons.GEAR.has(id) else Weapons.d(id).name
-			b.custom_minimum_size = Vector2(232, 104)
+			b.custom_minimum_size = Vector2(232, 96)
 			b.focus_mode = Control.FOCUS_NONE
 			b.pressed.connect(_buy.bind(id))
 			col.add_child(b)
@@ -143,7 +143,7 @@ func _refresh() -> void:
 			t = 1
 		elif Weapons.DATA.has(id):
 			t = Weapons.d(id).team
-		b.visible = t < 0 or t == c.team
+		b.visible = t < 0 or t == c.team or game.practice
 		b.price = game.price_of(c, id)
 		var own := false
 		match id:

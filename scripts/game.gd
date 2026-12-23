@@ -10,6 +10,8 @@ signal notice(text: String)
 signal round_began()
 signal match_over(winner_group: int)
 signal bomb_event(kind: String)
+signal damaged(v: Character, a: Character, amount: int, head: bool)
+signal radio(who: Character, text: String)
 
 const PLANT_TIME := 3.2
 const BOMB_TIME := 40.0
@@ -41,6 +43,7 @@ var bomb := {}                 # {state:"dropped/planted", node, pos, t, beep}
 var items: Array = []          # {inst, node, pos}
 var smokes: Array = []         # {pos, born, end}
 var brain := [TeamBrain.new(), TeamBrain.new()]
+var practice := false          # 训练场：无限资金弹药，靶子会重生
 var spotted := {}              # Character -> 截止时间，用于雷达
 var clock := 0.0
 var _tick := 0
@@ -49,6 +52,78 @@ var _mvp: Character
 var _defuser: Character
 var history: Array = []        # 每回合 {winner_team, reason}
 var stats := {plants = 0, defuses = 0, explosions = 0, shots = 0, hits = 0, heads = 0}
+
+## 训练场：玩家一方只有自己，对面是靶子
+func start_practice(player_team: int, count: int) -> void:
+	practice = true
+	for i in count + 1:
+		var c := Character.new()
+		c.game = self
+		c.team = player_team if i == 0 else 1 - player_team
+		c.set_meta("group", c.team)
+		c.bot_index = maxi(i - 1, 0)
+		if i == 0:
+			c.is_player = true
+			c.display_name = "你"
+			player = c
+		else:
+			c.display_name = "靶子 %d" % i
+			var d := Dummy.new()
+			d.c = c
+			d.game = self
+			c.controller = d
+			c.add_child(d)
+		add_child(c)
+		chars.append(c)
+	for t in 2:
+		brain[t].game = self
+		brain[t].team = t
+	round_no = 1
+	state = State.LIVE
+	time_left = 0.0
+	player.reset_gear()
+	player.money = MAX_MONEY
+	player.spawn(map.spawns(player_team)[0], map.spawn_yaw(player_team))
+	player.give("k47" if player_team == 0 else "r4")
+	for c in chars:
+		if c != player:
+			c.controller.respawn()
+	round_began.emit()
+
+## 玩家阵亡后接管一名还活着的机器人队友
+func take_over(p: Character, b: Character) -> bool:
+	if p.alive or b == null or not b.alive or b.is_player or b.team != p.team or state != State.LIVE:
+		return false
+	var rk := p.round_kills
+	var keep := p.damage_from.duplicate()
+	p.spawn(b.global_position, b.yaw)
+	p.round_kills = rk
+	p.damage_from = keep
+	p.damage_from.merge(b.damage_from)
+	p.pitch = b.pitch
+	p.crouch = b.crouch
+	p.hp = b.hp
+	p.armor = b.armor
+	p.helmet = b.helmet
+	p.kit = b.kit
+	p.has_bomb = b.has_bomb
+	p.weapons = b.weapons
+	p.nades = b.nades.duplicate()
+	p.select(b.cur, true)
+	b.weapons = [null, null, null]
+	b.nades.clear()
+	b.has_bomb = false
+	b.armor = 0
+	b.helmet = false
+	b.kit = false
+	b.alive = false
+	b.set_alive_collision(false)
+	b.model.die(Vector3.BACK, 0.0)
+	b.global_position = Vector3(0, -60, 0)
+	b.reset_physics_interpolation()
+	brain[p.team].plan.erase(b)
+	notice.emit("你接管了 %s" % b.display_name)
+	return true
 
 func setup(m: GameMap) -> void:
 	map = m
@@ -208,6 +283,9 @@ func _physics_process(dt: float) -> void:
 		return
 	clock += dt
 	_tick += 1
+	if practice:
+		_practice_tick()
+		return
 	time_left -= dt
 	buy_left -= dt
 	match state:
@@ -235,6 +313,14 @@ func _physics_process(dt: float) -> void:
 		smokes = smokes.filter(func(s: Dictionary) -> bool: return s.end > clock)
 	for t in 2:
 		brain[t].tick(dt)
+
+func _practice_tick() -> void:
+	if not player.alive:
+		player.spawn(map.spawns(player.team)[0], map.spawn_yaw(player.team))
+	player.money = MAX_MONEY
+	if _tick % 8 == 0:
+		_items_tick()
+		smokes = smokes.filter(func(s: Dictionary) -> bool: return s.end > clock)
 
 func _check_elim() -> void:
 	var t := alive_count(0)
@@ -351,6 +437,8 @@ func _shake(pos: Vector3, r: float, amt: float) -> void:
 # ---------- 购买 ----------
 
 func can_buy(c: Character) -> bool:
+	if practice:
+		return c.alive
 	return c.alive and state in [State.FREEZE, State.LIVE] and buy_left > 0.0 and map.in_buy_zone(c.global_position, c.team)
 
 func price_of(c: Character, id: String) -> int:
@@ -381,7 +469,7 @@ func buy(c: Character, id: String) -> String:
 				return "已有拆弹器"
 		_:
 			var w := Weapons.d(id)
-			if w.team >= 0 and w.team != c.team:
+			if w.team >= 0 and w.team != c.team and not practice:
 				return "本方不可购买"
 			if id in Weapons.NADES:
 				if c.nades.count(id) >= w.max or c.nades.size() >= 4:
@@ -456,9 +544,10 @@ func _items_tick() -> void:
 func _world_ray(a: Vector3, b: Vector3) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1))
 
-func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String) -> void:
+func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra := false) -> void:
 	var w := Weapons.d(id)
-	stats.shots += 1
+	if not extra:
+		stats.shots += 1
 	var dmg := float(w.dmg)
 	var pen: float = w.wall
 	var start := from
@@ -517,7 +606,11 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String) -> void
 	var mz := sh.model.muzzle_world()
 	if sh.is_player and sh.controller and sh.controller.has_method("muzzle_world"):
 		mz = sh.controller.muzzle_world()
-	fx.muzzle(mz, dir, {"n96": 1.7, "hawk": 1.3, "k47": 1.15}.get(id, 0.9), supp)
+	if extra:                  # 霰弹的其余弹丸：只画少量曳光
+		if randf() < 0.35:
+			fx.tracer(mz, final)
+		return
+	fx.muzzle(mz, dir, {"n96": 1.7, "s12": 1.6, "hawk": 1.3, "k47": 1.15}.get(id, 0.9), supp)
 	if not supp or randf() < 0.4:
 		fx.tracer(mz, final)
 	# 子弹掠过：机器人警觉，玩家听到呼啸
@@ -586,6 +679,8 @@ func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vec
 		v.damage_from[a] = v.damage_from.get(a, 0) + real
 	var src := a.global_position if a else v.global_position - dir * 3.0
 	v.hurt.emit(real, src)
+	if a:
+		damaged.emit(v, a, int(hpd), grp == 0)
 	if a and v.controller and v.controller.has_method("on_threat"):
 		v.controller.on_threat(src, a)
 	if v.hp <= 0:
@@ -611,7 +706,7 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 	else:
 		v.die(dir)
 	var best: Weapons.Inst = v.weapons[0] if v.weapons[0] else v.weapons[1]
-	if best:
+	if best and not practice:
 		drop_weapon(v, best)
 	v.weapons = [null, null, null]
 	v.nades.clear()
@@ -620,7 +715,8 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 	v.kit = false
 	Sfx.at("death", v.global_position, 26.0, -3.0, 0.1)
 	killed.emit({victim = v, attacker = a, weapon = id, head = head, wall = wallbang, assist = assist})
-	brain[v.team].on_ally_down(v)
+	if not practice:
+		brain[v.team].on_ally_down(v)
 
 # ---------- 投掷物 ----------
 

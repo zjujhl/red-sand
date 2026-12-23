@@ -1,14 +1,30 @@
 class_name GameMap
 extends Node3D
-## 原创地图「赤砂镇」。布局以 2m 格子描述（x 向东，z 向南），几何、碰撞与导航全部由代码生成。
+## 地图基类，同时就是默认地图「赤砂小镇」。
+## 布局以 2m 格子描述（x 向东，z 向南），几何、碰撞与导航全部由代码生成。
+## 新地图：继承本类，在 _init() 里改写布局数据，再按需覆盖 _build_* / _setup_materials 等外观步骤
+## （见 scripts/maps/port.gd）。
+
+const LIST := [
+	{id = "town", name = "赤砂小镇", desc = "烈日下的沙漠小镇：长街对枪、窄巷突进，攻守节奏分明。"},
+	{id = "port", name = "北辰港", desc = "清晨海雾中的货运码头：货轮、集装箱堆场与仓库近战。"},
+]
+const _SCRIPTS := {port = "res://scripts/maps/port.gd"}
 
 const W := 40
 const H := 44
 const CELL := 2.0
 const ROOF_Y := 3.3
 
+## 当前地图的网格尺寸（格）；W、H 仅是默认地图的数值，外部请用 size_m()
+var gw := W
+var gh := H
+var ambience_name := "amb_town"
+var ground_col := SAND
+var plinth_col := Color(0.70, 0.56, 0.42, 1.0)   # 平台、坡道侧面
+
 ## 开凿矩形：[x, z, w, h, 有顶, 铺石]
-const CARVE := [
+var carve := [
 	[14, 2, 12, 6, 0, 1],   # CT 出生
 	[26, 3, 3, 3, 0, 1],    # CT→A
 	[11, 3, 3, 3, 0, 1],    # CT→B
@@ -35,27 +51,27 @@ const CARVE := [
 	[8, 13, 3, 4, 0, 1],
 ]
 ## 实心回填（打断视线的小楼）
-const FILL := [[19, 30, 2, 2]]
+var fill := [[19, 30, 2, 2]]
 ## 高台：[x, z, w, h, 高度]
-const PLATFORMS := [
+var platforms := [
 	[27, 16, 4, 3, 1.4], [28, 14, 3, 2, 1.4],
 	[32, 3, 5, 5, 1.2], [2, 2, 3, 2, 1.2],
 ]
 ## 坡道：[x, z, w, h, 上坡朝向(0北 1东 2南 3西), 高度]
-const RAMPS := [
+var ramps := [
 	[24, 16, 3, 3, 1, 1.4], [28, 12, 3, 2, 2, 1.4],
 	[33, 8, 2, 2, 0, 1.2], [30, 5, 2, 2, 1, 1.2], [5, 2, 2, 2, 3, 1.2],
 ]
 ## 拱梁：[x, z, w, h, 底高, 顶高]
-const LINTELS := [
+var lintels := [
 	[27, 3, 0.8, 3, 3.7, 5.2], [12, 3, 0.8, 3, 3.7, 5.2],
 	[18, 10, 3, 0.8, 3.0, 5.6], [34, 35, 2, 0.8, 3.0, 5.4],
 	[27, 37, 0.8, 4, 3.9, 5.4], [24, 16, 0.6, 3, 4.6, 6.0],
 	[3, 13, 3, 0.6, 3.0, 4.8], [8, 13, 3, 0.6, 3.4, 5.0],
 	[18, 34, 4, 0.7, 3.8, 5.4],
 ]
-const SITE_RECT := [Rect2(62, 5, 13, 15), Rect2(4.5, 7, 13.5, 11.5)]
-const AREAS := [
+var site_rects := [Rect2(62, 5, 13, 15), Rect2(4.5, 7, 13.5, 11.5)]
+var areas := [
 	["CT出生点", 14, 2, 12, 6], ["A连接道", 26, 3, 2, 3], ["B连接道", 12, 3, 2, 3],
 	["A区", 28, 2, 10, 12], ["B区", 2, 2, 10, 11], ["中门", 18, 8, 4, 3],
 	["中路", 16, 11, 8, 12], ["T出生点", 13, 35, 14, 7], ["下中路", 17, 23, 6, 12],
@@ -78,7 +94,7 @@ const SAND := Color(0.66, 0.49, 0.32)
 const SIGN_RED := Color(0.60, 0.11, 0.07)
 const SIGN_BLUE := Color(0.08, 0.24, 0.44)
 ## [文字, 位置, 朝向 yaw, 字高(米), 颜色, 是否喷在地面]
-const SIGNS := [
+var signs := [
 	["A", Vector3(68.6, 4.0, 4.0), 0.0, 2.6, SIGN_RED, false],
 	["B", Vector3(4.0, 3.6, 17.0), PI / 2, 2.6, SIGN_BLUE, false],
 	["B", Vector3(14.0, 3.6, 4.0), 0.0, 2.2, SIGN_BLUE, false],
@@ -90,6 +106,43 @@ const SIGNS := [
 	["B →", Vector3(20.0, 2.6, 80.0), PI, 1.0, SIGN_BLUE, false],
 	["A", Vector3(76.0, 3.0, 44.0), -PI / 2, 1.4, SIGN_RED, false],
 	["B", Vector3(6.0, 2.2, 52.0), PI / 2, 1.1, SIGN_BLUE, false],
+]
+
+## 点位数据（格子坐标）
+var spawn_pts := [
+	[[16.4, 38.4], [18.3, 38.4], [20.2, 38.4], [22.1, 38.4], [24.0, 38.4], [16.4, 39.9], [18.3, 39.9], [20.2, 39.9], [22.1, 39.9], [24.0, 39.9]],
+	[[16.2, 3.1], [18.1, 3.1], [20.0, 3.1], [21.9, 3.1], [23.8, 3.1], [16.2, 4.7], [18.1, 4.7], [20.0, 4.7], [21.9, 4.7], [23.8, 4.7]],
+]
+var spawn_yaws := [0.0, PI]
+var buy_rects := [Rect2(26, 70, 28, 14), Rect2(28, 4, 24, 12)]   # 世界坐标 (x, z, w, h)
+var site_centers := [[34.3, 5.6], [5.6, 7.9]]
+var plant_pts := [
+	[[34.3, 5.6], [35.6, 4.0], [33.0, 6.9], [36.2, 9.2], [32.0, 9.0]],
+	[[5.6, 7.9], [3.2, 7.4], [7.9, 6.2], [6.2, 4.9], [3.2, 5.0]],
+]
+## T 方进攻路线，[包点][路线][点]
+var route_pts := [
+	[
+		[[26.5, 38.6], [35.0, 38.0], [35.0, 34.5], [34.6, 29.0], [35.4, 21.5], [35.0, 15.0], [34.6, 12.3]],
+		[[21.6, 34.0], [21.8, 30.5], [20.0, 25.0], [21.0, 19.0], [25.0, 17.5], [29.3, 17.5], [29.4, 14.0], [29.4, 11.2]],
+	], [
+		[[12.0, 38.5], [5.0, 38.0], [5.0, 31.0], [5.2, 23.5], [4.5, 17.0], [4.5, 11.5]],
+		[[18.4, 34.0], [18.2, 30.5], [20.0, 25.0], [18.0, 19.5], [12.0, 18.5], [9.4, 16.0], [9.4, 11.8]],
+		[[18.4, 34.0], [18.2, 29.0], [12.5, 28.0], [8.6, 27.0], [5.4, 24.0], [4.5, 17.0], [4.5, 11.5]],
+	],
+]
+## 守位 [区][x, z, 看向 x, 看向 z]，区 0=A 1=B 2=中路
+var hold_pts := [
+	[
+		[36.3, 4.0, 35.0, 14.5], [32.6, 3.6, 29.5, 13.0], [30.0, 3.2, 29.5, 13.0], [34.9, 9.9, 34.6, 15.5],
+		[31.6, 10.8, 29.5, 13.5], [33.0, 7.4, 34.6, 14.5], [30.4, 8.6, 29.5, 13.0],
+	], [
+		[2.8, 2.8, 4.5, 13.0], [8.6, 3.0, 9.4, 13.0], [10.9, 7.4, 4.5, 12.6], [2.7, 9.6, 9.4, 13.0],
+		[7.6, 3.4, 4.5, 13.0], [10.9, 4.0, 9.4, 13.0], [11.0, 10.8, 8.9, 13.4],
+	], [
+		[19.5, 8.7, 19.5, 20.0], [16.6, 13.4, 20.0, 24.0], [23.2, 14.2, 20.0, 24.0], [17.0, 20.9, 20.0, 25.0],
+		[28.4, 17.0, 23.5, 17.5], [14.5, 18.5, 18.0, 18.5], [23.2, 21.4, 20.6, 24.0],
+	],
 ]
 
 var environment: Environment
@@ -108,27 +161,60 @@ var _lamps: Array[OmniLight3D] = []
 var _batch_nodes: Array[Array] = []
 var _surf_mats: Array[ShaderMaterial] = []
 var _noise_tex: ImageTexture
+var _open_tex: ImageTexture
+var _gi_tex: Array[Texture3D] = []
+var map_id := "town"
+var gi_gain := 1.12
+var gi_floor := 0.0
+var prop_dust := Color(0.62, 0.53, 0.41)
+var prop_dust_k := 0.42
+const GI_HEIGHT := 9.6
+const GI_LAYERS := 12
 var _rng := RandomNumberGenerator.new()
+
+
+# ───────────────────────── 多图接口 ─────────────────────────
+
+## id 见 LIST；未知 id 退回默认地图。
+static func create(id: String) -> GameMap:
+	if _SCRIPTS.has(id):
+		return (load(_SCRIPTS[id]) as GDScript).new()
+	return GameMap.new()
+
+
+## 地图世界尺寸（米）；radar_texture() 正好覆盖这一范围，每米 4 像素。
+func size_m() -> Vector2:
+	return Vector2(gw, gh) * CELL
+
+
+## 菜单背景镜头的环绕参数：机位 = center + (cos·radius, height, sin·radius)，看向 center。
+func menu_orbit() -> Dictionary:
+	return {center = Vector3(66.2, 4.2, 14), radius = 8.2, height = 2.4}      # 在 A 点广场上空低飞
+
+
+## 环境音文件名（assets/sfx/ 下，不含扩展名）。
+func ambience() -> String:
+	return ambience_name
 
 
 # ───────────────────────── 查询接口 ─────────────────────────
 
 func is_floor(cx: int, cz: int) -> bool:
-	return cx >= 0 and cz >= 0 and cx < W and cz < H and _floor[cz * W + cx] > 0
+	return cx >= 0 and cz >= 0 and cx < gw and cz < gh and _floor[cz * gw + cx] > 0
 
 
 func is_roofed(cx: int, cz: int) -> bool:
-	return cx >= 0 and cz >= 0 and cx < W and cz < H and _floor[cz * W + cx] == 2
+	return cx >= 0 and cz >= 0 and cx < gw and cz < gh and _floor[cz * gw + cx] == 2
 
 
 func floor_height(p: Vector3) -> float:
 	var x := p.x / CELL
 	var z := p.z / CELL
 	var y := 0.0
-	for r: Array in PLATFORMS:
+	for r: Array in platforms:
 		if x >= r[0] and x <= r[0] + r[2] and z >= r[1] and z <= r[1] + r[3]:
 			y = maxf(y, r[4])
-	for r: Array in RAMPS:
+	for r: Array in ramps:
 		if x >= r[0] and x <= r[0] + r[2] and z >= r[1] and z <= r[1] + r[3]:
 			var t := 0.0
 			match int(r[4]):
@@ -140,86 +226,57 @@ func floor_height(p: Vector3) -> float:
 	return y
 
 
+## 0=T 1=CT
 func spawns(team: int) -> Array[Vector3]:
-	var out: Array[Vector3] = []
-	for z: float in ([38.4, 39.9] if team == 0 else [3.1, 4.7]):
-		for i in 5:
-			out.append(_c((16.4 if team == 0 else 16.2) + i * 1.9, z))
-	return out
+	return _path(spawn_pts[team])
 
 
 func spawn_yaw(team: int) -> float:
-	return 0.0 if team == 0 else PI
+	return spawn_yaws[team]
 
 
 func site_at(p: Vector3) -> int:
 	for i in 2:
-		if (SITE_RECT[i] as Rect2).has_point(Vector2(p.x, p.z)) and is_floor(int(p.x / CELL), int(p.z / CELL)):
+		if (site_rects[i] as Rect2).has_point(Vector2(p.x, p.z)) and is_floor(int(p.x / CELL), int(p.z / CELL)):
 			return i
 	return -1
 
 
 func site_center(i: int) -> Vector3:
-	return _c(34.3, 5.6) if i == 0 else _c(5.6, 7.9)
+	return _c(site_centers[i][0], site_centers[i][1])
 
 
 func plant_spots(i: int) -> Array[Vector3]:
-	var l: Array = [[34.3, 5.6], [35.6, 4.0], [33.0, 6.9], [36.2, 9.2], [32.0, 9.0]] if i == 0 \
-		else [[5.6, 7.9], [3.2, 7.4], [7.9, 6.2], [6.2, 4.9], [3.2, 5.0]]
-	return _path(l)
+	return _path(plant_pts[i])
 
 
 func in_buy_zone(p: Vector3, team: int) -> bool:
-	var r := Rect2(26, 70, 28, 14) if team == 0 else Rect2(28, 4, 24, 12)
-	return r.has_point(Vector2(p.x, p.z))
+	return (buy_rects[team] as Rect2).has_point(Vector2(p.x, p.z))
 
 
 func routes(site: int) -> Array:
-	if site == 0:
-		return [
-			_path([[26.5, 38.6], [35.0, 38.0], [35.0, 34.5], [34.6, 29.0], [35.4, 21.5], [35.0, 15.0], [34.6, 12.3]]),
-			_path([[21.6, 34.0], [21.8, 30.5], [20.0, 25.0], [21.0, 19.0], [25.0, 17.5], [29.3, 17.5], [29.4, 14.0], [29.4, 11.2]]),
-		]
-	return [
-		_path([[12.0, 38.5], [5.0, 38.0], [5.0, 31.0], [5.2, 23.5], [4.5, 17.0], [4.5, 11.5]]),
-		_path([[18.4, 34.0], [18.2, 30.5], [20.0, 25.0], [18.0, 19.5], [12.0, 18.5], [9.4, 16.0], [9.4, 11.8]]),
-		_path([[18.4, 34.0], [18.2, 29.0], [12.5, 28.0], [8.6, 27.0], [5.4, 24.0], [4.5, 17.0], [4.5, 11.5]]),
-	]
+	return (route_pts[site] as Array).map(func(r: Array) -> Array: return _path(r))
 
 
 ## zone: 0=A 1=B 2=中路
 func hold_spots(zone: int) -> Array:
-	var l: Array
-	match zone:
-		0: l = [
-			[36.3, 4.0, 35.0, 14.5], [32.6, 3.6, 29.5, 13.0], [30.0, 3.2, 29.5, 13.0], [34.9, 9.9, 34.6, 15.5],
-			[31.6, 10.8, 29.5, 13.5], [33.0, 7.4, 34.6, 14.5], [30.4, 8.6, 29.5, 13.0],
-		]
-		1: l = [
-			[2.8, 2.8, 4.5, 13.0], [8.6, 3.0, 9.4, 13.0], [10.9, 7.4, 4.5, 12.6], [2.7, 9.6, 9.4, 13.0],
-			[7.6, 3.4, 4.5, 13.0], [10.9, 4.0, 9.4, 13.0], [11.0, 10.8, 8.9, 13.4],
-		]
-		_: l = [
-			[19.5, 8.7, 19.5, 20.0], [16.6, 13.4, 20.0, 24.0], [23.2, 14.2, 20.0, 24.0], [17.0, 20.9, 20.0, 25.0],
-			[28.4, 17.0, 23.5, 17.5], [14.5, 18.5, 18.0, 18.5], [23.2, 21.4, 20.6, 24.0],
-		]
-	return l.map(func(a: Array) -> Dictionary:
+	return (hold_pts[zone] as Array).map(func(a: Array) -> Dictionary:
 		return {pos = _c(a[0], a[1]), look = _c(a[2], a[3]) + Vector3.UP * 1.5})
 
 
 func area_name(p: Vector3) -> String:
 	var x := p.x / CELL
 	var z := p.z / CELL
-	for a: Array in AREAS:
+	for a: Array in areas:
 		if x >= a[1] and x < a[1] + a[3] and z >= a[2] and z < a[2] + a[4]:
 			return a[0]
 	return ""
 
 
 func radar_texture() -> ImageTexture:
-	var img := Image.create(W * 8, H * 8, false, Image.FORMAT_RGBA8)
-	for cz in H:
-		for cx in W:
+	var img := Image.create(gw * 8, gh * 8, false, Image.FORMAT_RGBA8)
+	for cz in gh:
+		for cx in gw:
 			if not is_floor(cx, cz):
 				continue
 			var c := Color(0.80, 0.74, 0.64, 0.62)
@@ -239,8 +296,8 @@ func radar_texture() -> ImageTexture:
 		var wz := maxf(lerpf(sz.z, sz.x, rot), 2.0)
 		img.fill_rect(Rect2i(int(ce.x * 4.0 - wx * 0.5), int(ce.z * 4.0 - wz * 0.5), int(wx), int(wz)), Color(0.32, 0.25, 0.18, 0.8))
 	var line := Color(1.0, 0.97, 0.9, 0.95)
-	for cz in H:
-		for cx in W:
+	for cz in gh:
+		for cx in gw:
 			if not is_floor(cx, cz):
 				continue
 			if not is_floor(cx - 1, cz): img.fill_rect(Rect2i(cx * 8, cz * 8, 1, 8), line)
@@ -266,6 +323,7 @@ func apply_quality(q: int) -> void:
 	environment.ssao_enabled = q >= 1
 	environment.glow_enabled = q >= 1
 	environment.volumetric_fog_enabled = q >= 2
+	environment.ssil_enabled = q >= 2
 	for l in _lamps:
 		l.shadow_enabled = q >= 2
 	for m in _surf_mats:
@@ -275,7 +333,7 @@ func apply_quality(q: int) -> void:
 
 
 func _set_range(lod: int, dist: float) -> void:
-	for mi: MeshInstance3D in _batch_nodes[lod]:
+	for mi: GeometryInstance3D in _batch_nodes[lod]:
 		mi.visibility_range_end = dist
 
 
@@ -299,6 +357,7 @@ func build(quality: int) -> void:
 	_build_signs()
 	_batch.flush(self)
 	_batch_nodes = _batch.nodes
+	_flush_models()
 	_build_light()
 	_bake_nav()
 	apply_quality(quality)
@@ -318,65 +377,254 @@ func _path(l: Array) -> Array[Vector3]:
 
 
 func _carve() -> void:
-	_floor.resize(W * H)
+	_floor.resize(gw * gh)
 	_floor.fill(0)
-	_paved.resize(W * H)
+	_paved.resize(gw * gh)
 	_paved.fill(0)
-	for r: Array in CARVE:
+	for r: Array in carve:
 		for z in range(r[1], r[1] + r[3]):
 			for x in range(r[0], r[0] + r[2]):
-				var i: int = z * W + x
+				var i: int = z * gw + x
 				if _floor[i] != 1:
 					_floor[i] = 2 if r[4] else 1
 				_paved[i] = maxi(_paved[i], r[5])
-	for r: Array in FILL:
+	for r: Array in fill:
 		for z in range(r[1], r[1] + r[3]):
 			for x in range(r[0], r[0] + r[2]):
-				_floor[z * W + x] = 0
+				_floor[z * gw + x] = 0
+
+
+## 扫描贴图：名称 -> [一格贴图对应的米数, 反照率线性均值]。文件在 assets/maps/mat/<名称>_{a,n,o}.jpg
+const SCANS := {
+	plaster = [3.0, Vector3(0.5149, 0.5196, 0.4960)],
+	brick_old = [3.0, Vector3(0.4367, 0.1951, 0.1034)],
+	sand = [2.6, Vector3(0.2938, 0.2187, 0.1272)],
+	pavers = [2.7, Vector3(0.1310, 0.0965, 0.0723)],
+	brick = [1.7, Vector3(0.1402, 0.0776, 0.0516)],
+	concrete = [3.2, Vector3(0.1083, 0.0837, 0.0621)],
+	asphalt = [3.6, Vector3(0.1162, 0.1143, 0.1020)],
+	floor = [3.4, Vector3(0.0931, 0.0948, 0.0891)],
+	container = [1.94, Vector3(0.1087, 0.2483, 0.0816)],
+	gravel = [2.4, Vector3(0.2912, 0.1614, 0.0758)],
+	wood = [0.8, Vector3(0.1529, 0.1284, 0.1009)],
+	metal = [1.3, Vector3(0.0499, 0.0740, 0.0342)],
+	rust = [2.2, Vector3(0.1290, 0.0436, 0.0152)],
+	shed = [2.2, Vector3(0.1933, 0.1880, 0.1813)],
+	shutter = [2.0, Vector3(0.2175, 0.2312, 0.2421)],
+	burlap = [0.3, Vector3(0.2793, 0.1982, 0.1068)],
+	bark = [1.3, Vector3(0.3475, 0.2938, 0.2362)],
+	linen = [0.42, Vector3(0.2866, 0.4098, 0.6154)],
+	mudbrick = [2.6, Vector3(0.5627, 0.3781, 0.2174)],
+}
 
 
 func _setup_materials() -> void:
+	_shared_textures(11, func(_x: int, _z: int) -> bool: return false)
+	_scan("plaster", 0, ["plaster", "brick_old", "mudbrick"], 0.95, 0.0, {tint_k = 0.76})
+	_scan("ground", 1, ["sand", "pavers", "gravel"], 0.95, 0.0, {tint_k = 0.64})
+	_scan("wood", 2, ["wood"], 0.82)
+	_scan("paint", 3, ["wood"], 0.7)
+	_scan("metal", 4, ["metal", "rust"], 0.55, 0.35)
+	_scan("cloth", 5, ["linen"], 0.95)
+	_scan("bark", 6, ["bark"], 0.9)
+	_emitter("glow", Color(1.0, 0.74, 0.42), 3.0)
+	_leaf_material(Color(0.25, 0.32, 0.08))
+
+
+## 噪声与“开阔/有顶”遮罩；extra 返回 true 的格子也算开阔（如水面）。
+func _shared_textures(noise_seed: int, extra: Callable) -> void:
 	var fn := FastNoiseLite.new()
-	fn.seed = 11
+	fn.seed = noise_seed
 	fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	fn.frequency = 0.022
 	fn.fractal_octaves = 5
 	var img := fn.get_seamless_image(256, 256)
 	img.generate_mipmaps()
 	_noise_tex = ImageTexture.create_from_image(img)
-	var oi := Image.create(W, H, false, Image.FORMAT_RG8)
-	for z in H:
-		for x in W:
-			oi.set_pixel(x, z, Color(1.0 if is_floor(x, z) else 0.0, 1.0 if is_roofed(x, z) else 0.0, 0))
-	oi.resize(W * 8, H * 8, Image.INTERPOLATE_BILINEAR)
-	var open_tex := ImageTexture.create_from_image(oi)
-	var sh: Shader = load("res://shaders/world.gdshader")
-	var defs := {
-		plaster = [0, 0.95, 0.0], ground = [1, 0.95, 0.0], wood = [2, 0.82, 0.0],
-		paint = [3, 0.75, 0.0], metal = [4, 0.55, 0.45],
-	}
-	for k: String in defs:
-		var m := ShaderMaterial.new()
-		m.shader = sh
-		m.set_shader_parameter("kind", defs[k][0])
-		m.set_shader_parameter("rough", defs[k][1])
-		m.set_shader_parameter("metal", defs[k][2])
-		m.set_shader_parameter("noise_tex", _noise_tex)
-		m.set_shader_parameter("open_tex", open_tex)
-		_batch.material(k, m)
-		_surf_mats.append(m)
-	var glow := StandardMaterial3D.new()
-	glow.vertex_color_use_as_albedo = true
-	glow.emission_enabled = true
-	glow.emission = Color(1.0, 0.74, 0.42)
-	glow.emission_energy_multiplier = 3.0
-	_batch.material("glow", glow)
-	var leaf := StandardMaterial3D.new()
-	leaf.vertex_color_use_as_albedo = true
-	leaf.roughness = 0.7
-	leaf.backlight_enabled = true
-	leaf.backlight = Color(0.25, 0.32, 0.08)
-	_batch.material("leaf", leaf)
+	var oi := Image.create(gw, gh, false, Image.FORMAT_RG8)
+	for z in gh:
+		for x in gw:
+			oi.set_pixel(x, z, Color(1.0 if is_floor(x, z) or extra.call(x, z) else 0.0, 1.0 if is_roofed(x, z) else 0.0, 0))
+	oi.resize(gw * 8, gh * 8, Image.INTERPOLATE_BILINEAR)
+	_open_tex = ImageTexture.create_from_image(oi)
+	for c: String in ["r", "g", "b"]:
+		var f := "res://assets/maps/gi/%s_%s.res" % [map_id, c]
+		if ResourceLoader.exists(f):
+			var img3: Image = load(f)   # 沿 z 竖排的切片
+			var slices: Array[Image] = []
+			for z in gh * 2:
+				slices.append(img3.get_region(Rect2i(0, z * GI_LAYERS, gw * 2, GI_LAYERS)))
+			var t3 := ImageTexture3D.new()
+			t3.create(Image.FORMAT_RGBAH, gw * 2, GI_LAYERS, gh * 2, false, slices)
+			_gi_tex.append(t3)
+
+
+## 登记一种扫描材质。scans 依次为主层、次层、第三层。
+func _scan(key: String, kind: int, scans: Array, rough: float, metal := 0.0, params := {}) -> ShaderMaterial:
+	var sh := Shader.new()
+	var uv := kind in [2, 3, 5, 6]
+	sh.code = "shader_type spatial;\n%s#define KIND %d\n%s#include \"res://shaders/scan.gdshaderinc\"\n" % ["render_mode cull_back;\n", kind, "#define USE_UV\n" if uv else ""]
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	for i in scans.size():
+		var l: String = ["a", "b", "c"][i]
+		var d: Array = SCANS[scans[i]]
+		for t: Array in [["alb", "a"], ["nrm", "n"], ["orh", "o"]]:
+			m.set_shader_parameter("%s_%s" % [l, t[0]], load("res://assets/maps/mat/%s_%s.jpg" % [scans[i], t[1]]))
+		m.set_shader_parameter(l + "_size", d[0])
+		m.set_shader_parameter(l + "_mean", d[1])
+	m.set_shader_parameter("rough", rough)
+	m.set_shader_parameter("metal", metal)
+	m.set_shader_parameter("noise_tex", _noise_tex)
+	m.set_shader_parameter("open_tex", _open_tex)
+	m.set_shader_parameter("map_size", size_m())
+	for p: String in params:
+		m.set_shader_parameter(p, params[p])
+	_gi_params(m)
+	if uv:
+		_batch.uv_keys[key] = kind == 6
+	_batch.material(key, m)
+	_surf_mats.append(m)
+	return m
+
+
+func _gi_params(m: ShaderMaterial) -> void:
+	if _gi_tex.size() < 3:
+		return
+	m.set_shader_parameter("gi_r", _gi_tex[0])
+	m.set_shader_parameter("gi_g", _gi_tex[1])
+	m.set_shader_parameter("gi_b", _gi_tex[2])
+	m.set_shader_parameter("gi_size", Vector3(size_m().x, GI_HEIGHT, size_m().y))
+	m.set_shader_parameter("gi_gain", gi_gain)
+	m.set_shader_parameter("gi_floor", gi_floor)
+	m.set_shader_parameter("gi_on", 1.0)
+
+
+func _emitter(key: String, col: Color, energy: float) -> void:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = energy
+	_batch.material(key, m)
+
+
+## 按顶点色发光的小灯、屏幕
+func _led_material(energy: float) -> void:
+	var sh := Shader.new()
+	sh.code = "shader_type spatial;\nuniform float k = 1.0;\nvoid fragment() { ALBEDO = COLOR.rgb * 0.2; ROUGHNESS = 0.35; EMISSION = COLOR.rgb * k; }"
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("k", energy)
+	_batch.material("led", m)
+
+
+func _leaf_material(back: Color) -> void:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/leaf.gdshader")
+	m.set_shader_parameter("back", back)
+	_gi_params(m)
+	_batch.material("leaf", m)
+
+
+# ── 扫描道具 ──
+
+## 贴图平均亮度（改色时归一）；键为材质名
+const PROP_LUM := {drum = 0.098, drum_red = 0.066, car = 0.043, carton = 0.274, burlap = 0.209, barrier = 0.148, plaster = 0.5}
+const PROP_GLOW := {lamp_hang2 = 2.6, lamp_wall2 = 2.2, lamp_flood2 = 3.0, lamp_flood3 = 1.6}
+
+var _model_bins := {}
+var _model_mats := {}
+var _model_meshes := {}
+
+
+## 登记一个道具实例；只管外观，碰撞仍由 _prop_col 等单独建立。
+## tint.a = 改色程度；small 为小件，不投影且中距离淡出。
+func _model(id: String, xf: Transform3D, tint := Color(1, 1, 1, 0), small := false) -> void:
+	var k := "%s|%d|%d|%d" % [id, int(small), floori(xf.origin.x / 27.0), floori(xf.origin.z / 29.0)]
+	if not _model_bins.has(k):
+		_model_bins[k] = {id = id, small = small, xf = [] as Array[Transform3D], col = PackedColorArray()}
+	_model_bins[k].xf.append(xf)
+	_model_bins[k].col.append(tint)
+
+
+func _at(o: Vector3, bs: Basis, at := Vector3.ZERO, scale := Vector3.ONE, yaw := 0.0) -> Transform3D:
+	return Transform3D((bs * Basis(Vector3.UP, yaw)).scaled_local(scale), o + bs * at)
+
+
+func _model_mesh(id: String) -> Mesh:
+	if _model_meshes.has(id):
+		return _model_meshes[id]
+	var mesh: Mesh
+	if id == "ball":
+		var sm := SphereMesh.new()
+		sm.radius = 0.5
+		sm.height = 1.0
+		sm.radial_segments = 10
+		sm.rings = 5
+		mesh = sm
+		mesh.material = _model_mat("plaster")
+	else:
+		var inst := (load("res://assets/maps/models/%s.glb" % id) as PackedScene).instantiate()
+		var src: MeshInstance3D = inst.find_children("*", "MeshInstance3D", true, false)[0]
+		mesh = src.mesh.duplicate()
+		for i in mesh.get_surface_count():
+			mesh.surface_set_material(i, _model_mat(src.mesh.surface_get_material(i).resource_name.get_slice(".", 0)))
+		inst.free()
+	_model_meshes[id] = mesh
+	return mesh
+
+
+func _model_mat(id: String) -> Material:
+	if _model_mats.has(id):
+		return _model_mats[id]
+	var ground: bool = SCANS.has(id)
+	var dir := "res://assets/maps/%s/%s" % ["mat" if ground else "models", id]
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/prop.gdshader")
+	for t: Array in [["alb_tex", "_a.jpg"], ["nrm_tex", "_n.jpg"], ["orm_tex", "_o.jpg"], ["emi_tex", "_e.jpg"]]:
+		if ResourceLoader.exists(dir + t[1]):
+			m.set_shader_parameter(t[0], load(dir + t[1]))
+	m.set_shader_parameter("noise_tex", _noise_tex)
+	m.set_shader_parameter("mean_lum", PROP_LUM.get(id, 0.3))
+	m.set_shader_parameter("dust", prop_dust)
+	m.set_shader_parameter("dust_k", 0.0 if id.begins_with("lamp") or id == "plant2" else (prop_dust_k * 0.5 if id == "car" else prop_dust_k))
+	if ground:
+		m.set_shader_parameter("orh_layout", true)
+		m.set_shader_parameter("nrm_k", 2.4)
+		m.set_shader_parameter("dust_k", prop_dust_k * 0.35)
+		m.set_shader_parameter("uv_scale", 0.55 / SCANS[id][0])
+	if id == "plant2":
+		m.set_shader_parameter("leafy", true)
+	if PROP_GLOW.has(id):
+		m.set_shader_parameter("emi_tex", null)
+		m.set_shader_parameter("emi_flat", true)
+		m.set_shader_parameter("emission", Color(1.0, 0.80, 0.52))
+		m.set_shader_parameter("emission_k", PROP_GLOW[id])
+	_gi_params(m)
+	_model_mats[id] = m
+	return m
+
+
+func _flush_models() -> void:
+	for k: String in _model_bins:
+		var b: Dictionary = _model_bins[k]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = _model_mesh(b.id)
+		mm.instance_count = b.xf.size()
+		for i in b.xf.size():
+			mm.set_instance_transform(i, b.xf[i])
+			mm.set_instance_color(i, b.col[i])
+		var mi := MultiMeshInstance3D.new()
+		mi.name = "Prop_" + k.replace("|", "_")
+		mi.multimesh = mm
+		if b.small:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_batch_nodes[MeshKit.Batch.DETAIL].append(mi)
+		add_child(mi)
+	_model_bins.clear()
 
 
 # ── 碰撞工具 ──
@@ -422,23 +670,23 @@ func _prop_cyl(mat: String, center: Vector3, r: float, h: float) -> void:
 ## 贪心合并相同取值的格子。pred(x,z)->int，<0 跳过。
 func _greedy(pred: Callable, max_len := 99) -> Array:
 	var used := PackedByteArray()
-	used.resize(W * H)
+	used.resize(gw * gh)
 	var out := []
-	for z in H:
-		for x in W:
-			if used[z * W + x]:
+	for z in gh:
+		for x in gw:
+			if used[z * gw + x]:
 				continue
 			var k: int = pred.call(x, z)
 			if k < 0:
 				continue
 			var w := 1
-			while x + w < W and w < max_len and not used[z * W + x + w] and pred.call(x + w, z) == k:
+			while x + w < gw and w < max_len and not used[z * gw + x + w] and pred.call(x + w, z) == k:
 				w += 1
 			var h := 1
-			while z + h < H and h < max_len:
+			while z + h < gh and h < max_len:
 				var ok := true
 				for i in w:
-					if used[(z + h) * W + x + i] or pred.call(x + i, z + h) != k:
+					if used[(z + h) * gw + x + i] or pred.call(x + i, z + h) != k:
 						ok = false
 						break
 				if not ok:
@@ -446,30 +694,36 @@ func _greedy(pred: Callable, max_len := 99) -> Array:
 				h += 1
 			for j in h:
 				for i in w:
-					used[(z + j) * W + x + i] = 1
+					used[(z + j) * gw + x + i] = 1
 			out.append([x, z, w, h, k])
 	return out
 
 
 # ── 地面、墙体、高差 ──
 
+## 地面碰撞范围（米）
+func _ground_rect() -> Rect2:
+	return Rect2(0, 0, gw * CELL, gh * CELL)
+
+
 func _build_ground() -> void:
 	var b := _body("sand")
 	var s := BoxShape3D.new()
-	s.size = Vector3(W * CELL, 1, H * CELL)
-	_shape(b, s, Transform3D(Basis.IDENTITY, Vector3(W, -0.5, H)))
-	for r: Array in _greedy(func(x: int, z: int) -> int: return _paved[z * W + x] if is_floor(x, z) else -1):
+	var g := _ground_rect()
+	s.size = Vector3(g.size.x, 1, g.size.y)
+	_shape(b, s, Transform3D(Basis.IDENTITY, Vector3(g.get_center().x, -0.5, g.get_center().y)))
+	for r: Array in _greedy(func(x: int, z: int) -> int: return _paved[z * gw + x] if is_floor(x, z) else -1):
 		var size := Vector3(r[2] * CELL, 0.0, r[3] * CELL)
 		var o := Vector3(r[0] * CELL, 0, r[1] * CELL)
 		var quad := MeshKit.convex([PackedVector3Array([Vector3.ZERO, Vector3(size.x, 0, 0), size, Vector3(0, 0, size.z)])], Vector3.DOWN)
-		var col := SAND
+		var col := ground_col
 		col.a = float(r[4])
 		_batch.add("ground", quad, Transform3D(Basis.IDENTITY, o), col)
 		_nav_src.add_faces(quad.get_faces(), Transform3D(Basis.IDENTITY, o))
 
 
 func _build_walls() -> void:
-	_block.resize(W * H)
+	_block.resize(gw * gh)
 	_block.fill(-1)
 	var air := _body("stone", 16)
 	var rects := _greedy(func(x: int, z: int) -> int: return -1 if is_floor(x, z) else 0, 6)
@@ -477,7 +731,7 @@ func _build_walls() -> void:
 	for i in rects.size():
 		var r: Array = rects[i]
 		var roofed: bool = r[4] == 1
-		var edge: bool = r[0] == 0 or r[1] == 0 or r[0] + r[2] == W or r[1] + r[3] == H
+		var edge: bool = r[0] == 0 or r[1] == 0 or r[0] + r[2] == gw or r[1] + r[3] == gh
 		var y: float = [5.4, 6.1, 6.9, 7.6][_rng.randi() % 4] + (0.9 if edge else 0.0) + i * 0.003
 		if roofed:
 			y = 5.0 + _rng.randf() * 0.5 + i * 0.003
@@ -500,13 +754,23 @@ func _build_walls() -> void:
 		if not roofed:
 			for z in range(r[1], r[1] + r[3]):
 				for x in range(r[0], r[0] + r[2]):
-					_block[z * W + x] = i
+					_block[z * gw + x] = i
 	for b: Dictionary in _blocks:
 		if not b.roofed:
 			for side in 4:
 				_dress_side(b, side)
 	for r: Array in _greedy(func(x: int, z: int) -> int: return 1 if is_roofed(x, z) else -1):
 		_dress_tunnel(r)
+
+
+## 遮挡盒 [[低角, 高角]…]。与画面分块无关：用未限长的大矩形，减少遮挡体三角面
+func _occluder_boxes() -> Array:
+	var out := []
+	for r: Array in _greedy(func(x: int, z: int) -> int: return -1 if is_floor(x, z) else 0):
+		out.append([Vector3(r[0] * CELL + 0.12, 0.0, r[1] * CELL + 0.12), Vector3((r[0] + r[2]) * CELL - 0.12, 5.2, (r[1] + r[3]) * CELL - 0.12)])
+	for r: Array in _greedy(func(x: int, z: int) -> int: return 1 if is_roofed(x, z) else -1):
+		out.append([Vector3(r[0] * CELL, ROOF_Y + 0.1, r[1] * CELL), Vector3((r[0] + r[2]) * CELL, 4.9, (r[1] + r[3]) * CELL)])
+	return out
 
 
 ## 软件遮挡剔除用的合并遮挡体：墙体内缩 0.12m，宁可少剔除也不误剔除。
@@ -520,11 +784,8 @@ func _build_occluder() -> void:
 		for q: Array in [[0, 1, 3, 2], [4, 6, 7, 5], [0, 2, 6, 4], [1, 5, 7, 3], [2, 3, 7, 6], [0, 4, 5, 1]]:
 			for k: int in [0, 1, 2, 0, 2, 3]:
 				idx.append(o + q[k])
-	# 与画面分块无关：用未限长的大矩形，减少遮挡体三角面
-	for r: Array in _greedy(func(x: int, z: int) -> int: return -1 if is_floor(x, z) else 0):
-		add.call(Vector3(r[0] * CELL + 0.12, 0.0, r[1] * CELL + 0.12), Vector3((r[0] + r[2]) * CELL - 0.12, 5.2, (r[1] + r[3]) * CELL - 0.12))
-	for r: Array in _greedy(func(x: int, z: int) -> int: return 1 if is_roofed(x, z) else -1):
-		add.call(Vector3(r[0] * CELL, ROOF_Y + 0.1, r[1] * CELL), Vector3((r[0] + r[2]) * CELL, 4.9, (r[1] + r[3]) * CELL))
+	for b: Array in _occluder_boxes():
+		add.call(b[0], b[1])
 	var occ := ArrayOccluder3D.new()
 	occ.set_arrays(verts, idx)
 	var oi := OccluderInstance3D.new()
@@ -586,7 +847,7 @@ func _dress_run(b: Dictionary, side: int, s: int, n: int, roofed: bool) -> void:
 			_part("plaster", p, bs, Vector3(sx * len * 0.5, 0.2, 0.07), Vector3(0.36, 0.4, 0.24), Color(STONE, 0.0), 0.03)
 		return
 	# 腰线
-	if b.y > 6.0 and not SIGNS.any(func(g: Array) -> bool: return not g[5] and g[3] > 1.2 and Vector2(g[1].x - p.x, g[1].z - p.z).length() < len * 0.5 + 1.0 and absf((g[1] - p).dot(out)) < 0.5):
+	if b.y > 6.0 and not signs.any(func(g: Array) -> bool: return not g[5] and g[3] > 1.2 and Vector2(g[1].x - p.x, g[1].z - p.z).length() < len * 0.5 + 1.0 and absf((g[1] - p).dot(out)) < 0.5):
 		_batch.box("plaster", p + Vector3(0, 4.05 + base * 0.3, 0), _abs_size(bs, Vector3(len, 0.14, 0.12)), stone, 0.02)
 	# 伸出的木梁头
 	if _rng.randf() < 0.6:
@@ -607,9 +868,9 @@ func _dress_run(b: Dictionary, side: int, s: int, n: int, roofed: bool) -> void:
 		var q := p + bs.x * t * len
 		if [Vector2(32, 43.2), Vector2(48, 24.4), Vector2(36, 51.5)].any(func(g: Vector2) -> bool: return g.distance_to(Vector2(q.x, q.z)) < 1.9):
 			continue
-		if SIGNS.any(func(g: Array) -> bool: return not g[5] and Vector2(g[1].x - q.x, g[1].z - q.z).length() < 1.2 + g[3] * 0.9):
+		if signs.any(func(g: Array) -> bool: return not g[5] and Vector2(g[1].x - q.x, g[1].z - q.z).length() < 1.2 + g[3] * 0.9):
 			continue
-		if BUTTRESS.any(func(g: Array) -> bool: return Vector2(g[0] * CELL - q.x, g[1] * CELL - q.z).length() < 1.6):
+		if buttresses.any(func(g: Array) -> bool: return Vector2(g[0] * CELL - q.x, g[1] * CELL - q.z).length() < 1.6):
 			continue
 		if n < 2:
 			if _rng.randf() < 0.35:
@@ -712,30 +973,18 @@ func _awning(o: Vector3, bs: Basis, w: float, style: int) -> void:
 	for i in k:
 		var x := (i - (k - 1) * 0.5) * w / k
 		var c := ca if i % 2 == 0 else cb
-		_part("paint", o, bs, Vector3(x, 0, 0.55), Vector3(w / k, 0.025, 1.15), c, 0.0, rot)
-		_part("paint", o, bs, Vector3(x, -0.33, 1.075), Vector3(w / k - 0.02, 0.2, 0.02), c)
+		_part("cloth", o, bs, Vector3(x, 0, 0.55), Vector3(w / k, 0.025, 1.15), c, 0.0, rot)
+		_part("cloth", o, bs, Vector3(x, -0.33, 1.075), Vector3(w / k - 0.02, 0.2, 0.02), c)
 	for sx: float in [-1.0, 1.0]:
 		_part("metal", o, bs, Vector3(sx * w * 0.48, -0.35, 0.52), Vector3(0.03, 0.03, 1.1), Color(0.2, 0.18, 0.17), 0.0, Basis(Vector3.RIGHT, 0.12))
 
 
 func _ac_unit(o: Vector3, bs: Basis) -> void:
-	_batch.lod = MeshKit.Batch.DETAIL
-	_part("metal", o, bs, Vector3(0, 0, 0.24), Vector3(0.8, 0.55, 0.32), Color(0.70, 0.67, 0.60), 0.03)
-	_batch.add("paint", MeshKit.cylinder(0.2, 0.2, 0.02, 14), Transform3D(bs * Basis(Vector3.RIGHT, PI / 2), o + bs * Vector3(-0.12, 0, 0.405)), Color(0.12, 0.12, 0.12))
-	for i in 4:
-		_part("metal", o, bs, Vector3(-0.12, (i - 1.5) * 0.09, 0.42), Vector3(0.38, 0.015, 0.012), Color(0.55, 0.53, 0.48))
-	for sx: float in [-0.3, 0.3]:
-		_part("metal", o, bs, Vector3(sx, -0.31, 0.2), Vector3(0.04, 0.04, 0.42), Color(0.25, 0.22, 0.2))
-	_batch.lod = MeshKit.Batch.SOLID
+	_model("aircon", _at(o, bs, Vector3(0, 0, 0.22), Vector3.ONE * 0.92), Color(1, 1, 1, 0), true)
 
 
 func _wall_lamp(o: Vector3, bs: Basis) -> void:
-	_batch.lod = MeshKit.Batch.DETAIL
-	_part("metal", o, bs, Vector3(0, 0, 0.05), Vector3(0.12, 0.26, 0.06), Color(0.15, 0.13, 0.12), 0.015)
-	_part("metal", o, bs, Vector3(0, 0.1, 0.22), Vector3(0.035, 0.035, 0.34), Color(0.15, 0.13, 0.12))
-	_batch.add("metal", MeshKit.cylinder(0.05, 0.15, 0.1, 8), Transform3D(bs, o + bs * Vector3(0, 0.05, 0.38)), Color(0.15, 0.13, 0.12))
-	_batch.add("glow", MeshKit.cylinder(0.075, 0.06, 0.14, 8), Transform3D(bs, o + bs * Vector3(0, -0.06, 0.38)), Color(1.0, 0.85, 0.6))
-	_batch.lod = MeshKit.Batch.SOLID
+	_model("lamp_wall", _at(o, bs, Vector3(0, 0, 0.0), Vector3.ONE * 0.95), Color(1, 1, 1, 0), true)
 
 
 ## 有顶通道：木梁与吊灯；室内环境光由 world.gdshader 按“有顶”遮罩压低。
@@ -755,12 +1004,10 @@ func _dress_tunnel(r: Array) -> void:
 	for i in m:
 		var t := (i + 0.5) * L / m
 		var c := o + (Vector3(t, 0, sz * 0.5) if along_x else Vector3(sx * 0.5, 0, t)) + Vector3(0, ROOF_Y - 0.75, 0)
-		_batch.add("metal", MeshKit.cylinder(0.012, 0.012, 0.55, 5), Transform3D(Basis.IDENTITY, c + Vector3(0, 0.42, 0)), Color(0.1, 0.1, 0.1))
-		_batch.add("metal", MeshKit.cylinder(0.05, 0.24, 0.16, 12), Transform3D(Basis.IDENTITY, c + Vector3(0, 0.1, 0)), Color(0.20, 0.30, 0.27))
-		_batch.add("glow", MeshKit.cylinder(0.07, 0.09, 0.1, 10), Transform3D(Basis.IDENTITY, c), Color(1.0, 0.85, 0.6))
+		_model("lamp_hang", _at(c, Basis.IDENTITY, Vector3(0, 0.75, 0), Vector3(0.75, 0.60, 0.75), t), Color(1, 1, 1, 0), true)
 		var l := OmniLight3D.new()
 		l.position = c - Vector3(0, 0.12, 0)
-		l.light_color = Color(1.0, 0.72, 0.42)
+		l.light_color = Color(1.0, 0.80, 0.58)
 		l.light_energy = 1.35
 		l.omni_range = 9.0
 		l.omni_attenuation = 1.2
@@ -772,7 +1019,7 @@ func _dress_tunnel(r: Array) -> void:
 
 
 ## 扶壁：打断长直墙面，兼作侧身掩体。[x, z, 朝向(0北 1东 2南 3西), 高]
-const BUTTRESS := [
+var buttresses := [
 	[38, 27.0, 3, 4.6], [38, 22.6, 3, 4.6], [33, 20.6, 1, 4.4], [33, 30.6, 1, 4.4],
 	[16, 18.2, 1, 0.0], [24, 14.6, 3, 4.4], [3, 20.4, 1, 4.2], [6, 15.4, 3, 4.2],
 	[13, 38.6, 1, 4.6], [27, 36.2, 3, 4.6], [12, 6.4, 3, 4.6], [2, 10.8, 1, 4.6],
@@ -781,7 +1028,7 @@ const BUTTRESS := [
 
 
 func _build_buttresses() -> void:
-	for r: Array in BUTTRESS:
+	for r: Array in buttresses:
 		var hh: float = r[3]
 		if hh <= 0.0:
 			continue
@@ -797,14 +1044,14 @@ func _build_buttresses() -> void:
 
 
 func _build_heights() -> void:
-	for r: Array in PLATFORMS:
+	for r: Array in platforms:
 		var y: float = r[4]
 		var size := Vector3(r[2] * CELL, y, r[3] * CELL)
 		var ctr := Vector3((r[0] + r[2] * 0.5) * CELL, y * 0.5, (r[1] + r[3] * 0.5) * CELL)
 		_col_box(_stone_body, ctr, size)
-		_batch.box("plaster", ctr, size, Color(0.70, 0.56, 0.42, 1.0))
+		_batch.box("plaster", ctr, size, plinth_col)
 		var top := MeshKit.convex([PackedVector3Array([Vector3.ZERO, Vector3(size.x, 0, 0), Vector3(size.x, 0, size.z), Vector3(0, 0, size.z)])], Vector3.DOWN)
-		_batch.add("ground", top, Transform3D(Basis.IDENTITY, Vector3(r[0] * CELL, y + 0.004, r[1] * CELL)), Color(SAND, 1.0))
+		_batch.add("ground", top, Transform3D(Basis.IDENTITY, Vector3(r[0] * CELL, y + 0.004, r[1] * CELL)), Color(ground_col, 1.0))
 		# 压顶石
 		for side in 4:
 			var d: Vector2i = SIDE_DIR[side]
@@ -815,7 +1062,7 @@ func _build_heights() -> void:
 				if is_floor(int(probe.x / CELL), int(probe.z / CELL)) and floor_height(probe) < y - 0.6 * y:
 					var s := Vector3(CELL, 0.16, 0.22) if d.x == 0 else Vector3(0.22, 0.16, CELL)
 					_batch.box("plaster", c + Vector3(0, y - 0.07, 0), s, Color(STONE, 0.0), 0.02)
-	for r: Array in RAMPS:
+	for r: Array in ramps:
 		var sx: float = r[2] * CELL
 		var sz: float = r[3] * CELL
 		var y: float = r[5]
@@ -850,12 +1097,12 @@ func _build_heights() -> void:
 				faces.append(PackedVector3Array([pts[i], pts[j], tops[j]]))
 		var xf := Transform3D(Basis.IDENTITY, o)
 		_shape(_stone_body, cv, xf, top_mesh)
-		_batch.add("ground", top_mesh, Transform3D(Basis.IDENTITY, o + Vector3(0, 0.004, 0)), Color(SAND, 1.0))
-		_batch.add("plaster", MeshKit.convex(faces, ctr), xf, Color(0.70, 0.56, 0.42, 1.0))
+		_batch.add("ground", top_mesh, Transform3D(Basis.IDENTITY, o + Vector3(0, 0.004, 0)), Color(ground_col, 1.0))
+		_batch.add("plaster", MeshKit.convex(faces, ctr), xf, plinth_col)
 
 
 func _build_lintels() -> void:
-	for r: Array in LINTELS:
+	for r: Array in lintels:
 		var size := Vector3(r[2] * CELL, r[5] - r[4], r[3] * CELL)
 		var ctr := Vector3((r[0] + r[2] * 0.5) * CELL, (r[4] + r[5]) * 0.5, (r[1] + r[3] * 0.5) * CELL)
 		_col_box(_stone_body, ctr, size)
@@ -918,7 +1165,7 @@ func _crate(x: float, z: float, s: float, yaw := 0.0, lift := 0.0, col := WOOD) 
 	_batch.lod = MeshKit.Batch.SOLID
 
 
-func _barrel(x: float, z: float, col := Color(0.24, 0.40, 0.42), tipped := false) -> void:
+func _barrel(x: float, z: float, col := Color(0.075, 0.17, 0.185), tipped := false) -> void:
 	var o := _c(x, z)
 	var r := 0.31
 	var h := 0.92
@@ -928,11 +1175,11 @@ func _barrel(x: float, z: float, col := Color(0.24, 0.40, 0.42), tipped := false
 		bs = bs * Basis(Vector3.RIGHT, PI / 2)
 		c = o + Vector3(0, r, 0)
 	_prop_cyl("metal", o + Vector3(0, h * 0.5, 0), r, h) if not tipped else _prop_col("metal", c, Vector3(0.62, 0.62, 0.92), x * 7.0 + z)
-	_batch.add("metal", MeshKit.cylinder(r - 0.015, r - 0.015, h, 16), Transform3D(bs, c), col)
-	for y: float in [-0.44, -0.15, 0.15, 0.44]:
-		_batch.add("metal", MeshKit.cylinder(r + 0.006, r + 0.006, 0.04, 16), Transform3D(bs, c + bs.y * y), col * 1.15)
-	_batch.add("metal", MeshKit.cylinder(r - 0.05, r - 0.05, 0.01, 16), Transform3D(bs, c + bs.y * (h * 0.5 + 0.003)), col * 0.7)
-	_batch.add("metal", MeshKit.cylinder(0.035, 0.035, 0.03, 8), Transform3D(bs, c + bs * Vector3(0.17, h * 0.5 + 0.012, 0)), Color(0.5, 0.45, 0.35))
+	var foot := Transform3D(bs, c - bs.y * h * 0.5)
+	if col.r > 0.55:      # 原色红桶
+		_model("drum_red", foot)
+	else:
+		_model("drum", foot, Color(col.r * 0.72, col.g * 0.72, col.b * 0.72, 0.86))
 
 
 func _sandbags(x: float, z: float, yaw: float, n := 4, rows := 4) -> void:
@@ -945,8 +1192,9 @@ func _sandbags(x: float, z: float, yaw: float, n := 4, rows := 4) -> void:
 		var shift := 0.25 if r % 2 else -0.0
 		for i in n:
 			var px := (i - (n - 1) * 0.5 + (shift if i < n - 1 or r % 2 == 0 else 0.0)) * w
-			var tone := 0.88 + 0.07 * ((i * 3 + r * 5) % 4)
-			_part("paint", o, bs, Vector3(px, (r + 0.5) * hh, 0.02 * ((i + r) % 3 - 1)), Vector3(w + 0.03, hh + 0.02, 0.44), Color(0.62, 0.52, 0.36) * tone, 0.085, Basis(Vector3.UP, 0.06 * ((i * 7 + r) % 3 - 1)))
+			var tone := 0.86 + 0.05 * ((i * 3 + r * 5) % 4)
+			var flip := PI if (i * 5 + r * 3) % 2 else 0.0
+			_model("bag%d" % ((i * 2 + r) % 3), _at(o, bs, Vector3(px, (r + 0.5) * hh, 0.02 * ((i + r) % 3 - 1)), Vector3.ONE, flip + 0.07 * ((i * 7 + r) % 3 - 1)), Color(0.30 * tone, 0.245 * tone, 0.17 * tone, 0.9))
 
 
 func _container(x: float, z: float, yaw: float, col: Color) -> void:
@@ -974,35 +1222,7 @@ func _truck(x: float, z: float, yaw: float, col: Color) -> void:
 	var bs := Basis(Vector3.UP, yaw)
 	_prop_col("metal", o + Vector3(0, 0.72, 0), Vector3(1.8, 0.95, 4.5), yaw)
 	_col_box(_body("metal"), o + bs * Vector3(0, 1.5, -0.35), Vector3(1.6, 0.7, 1.6), yaw)
-	col.a = 0.3
-	var dark := Color(0.10, 0.10, 0.11, 0)
-	_part("metal", o, bs, Vector3(0, 0.52, 0), Vector3(1.6, 0.24, 4.3), dark, 0.03)
-	_part("metal", o, bs, Vector3(0, 0.85, -1.62), Vector3(1.74, 0.5, 1.2), col, 0.1)           # 机盖
-	_part("metal", o, bs, Vector3(0, 0.88, -0.35), Vector3(1.78, 0.62, 1.6), col, 0.06)          # 驾驶舱下
-	_part("metal", o, bs, Vector3(0, 1.80, -0.28), Vector3(1.5, 0.09, 1.25), col, 0.04)          # 顶
-	_part("paint", o, bs, Vector3(0, 1.48, -0.3), Vector3(1.46, 0.6, 1.3), Color(0.10, 0.14, 0.16), 0.08)
-	for sx: float in [-1.0, 1.0]:
-		_part("metal", o, bs, Vector3(sx * 0.72, 1.48, -0.94), Vector3(0.07, 0.72, 0.07), col, 0.0, Basis(Vector3.RIGHT, 0.32))
-		_part("metal", o, bs, Vector3(sx * 0.73, 1.48, -0.25), Vector3(0.06, 0.64, 0.08), col)
-		_part("metal", o, bs, Vector3(sx * 0.73, 1.48, 0.34), Vector3(0.06, 0.64, 0.08), col)
-		_part("metal", o, bs, Vector3(sx * 0.86, 0.95, 1.35), Vector3(0.07, 0.5, 1.75), col, 0.02)
-		_part("metal", o, bs, Vector3(sx * 0.98, 1.28, -0.85), Vector3(0.18, 0.14, 0.05), dark, 0.02)
-		_part("glow", o, bs, Vector3(sx * 0.62, 0.88, -2.225), Vector3(0.26, 0.16, 0.03), Color(0.85, 0.82, 0.7) * 0.25)
-		_part("paint", o, bs, Vector3(sx * 0.74, 0.86, 2.24), Vector3(0.14, 0.22, 0.03), Color(0.5, 0.06, 0.04))
-		for wz: float in [-1.45, 1.4]:
-			var wx := Transform3D(bs * Basis(Vector3.BACK, PI / 2), o + bs * Vector3(sx * 0.78, 0.36, wz))
-			_batch.add("paint", MeshKit.cylinder(0.36, 0.36, 0.26, 16), wx, Color(0.07, 0.07, 0.07))
-			_batch.add("metal", MeshKit.cylinder(0.19, 0.19, 0.28, 10), wx, Color(0.45, 0.42, 0.38))
-			_part("metal", o, bs, Vector3(sx * 0.84, 0.80, wz), Vector3(0.2, 0.07, 0.98), dark, 0.025)
-			for q: float in [-1.0, 1.0]:
-				_part("metal", o, bs, Vector3(sx * 0.84, 0.66, wz + q * 0.47), Vector3(0.2, 0.26, 0.07), dark, 0.02, Basis(Vector3.RIGHT, q * -0.4))
-	_part("metal", o, bs, Vector3(0, 0.72, 1.35), Vector3(1.66, 0.06, 1.75), dark)
-	_part("metal", o, bs, Vector3(0, 0.95, 2.22), Vector3(1.76, 0.5, 0.06), col * 0.95, 0.02)
-	_part("metal", o, bs, Vector3(0, 0.62, -2.24), Vector3(1.7, 0.18, 0.12), Color(0.35, 0.33, 0.30), 0.03)
-	for i in 5:
-		_part("metal", o, bs, Vector3(0, 0.76 + i * 0.055, -2.23), Vector3(0.9, 0.025, 0.03), dark)
-	_part("wood", o, bs, Vector3(-0.35, 0.98, 1.0), Vector3(0.7, 0.45, 0.6), WOOD, 0.02)
-	_part("paint", o, bs, Vector3(0.35, 0.92, 1.6), Vector3(0.75, 0.3, 0.8), Color(0.62, 0.52, 0.36), 0.12)
+	_model("car", Transform3D(bs, o), Color(col.r * 0.62, col.g * 0.62, col.b * 0.62, 0.8))
 
 
 func _palm(p: Vector3, h: float, solid := true) -> void:
@@ -1016,7 +1236,7 @@ func _palm(p: Vector3, h: float, solid := true) -> void:
 		var side := dir.cross(Vector3.BACK).normalized()
 		var bs := Basis(side, dir, side.cross(dir))
 		var r := lerpf(0.21, 0.13, t)
-		_batch.add("wood", MeshKit.cylinder(r * 1.12, r * 0.9, h / n + 0.02, 9), Transform3D(bs, (q + nxt) * 0.5), Color(0.44, 0.33, 0.22) * (0.92 + 0.12 * (i % 2)))
+		_batch.add("bark", MeshKit.cylinder(r * 1.12, r * 0.9, h / n + 0.02, 9), Transform3D(bs, (q + nxt) * 0.5), Color(0.44, 0.33, 0.22) * (0.92 + 0.12 * (i % 2)))
 		q = nxt
 	if solid:
 		_prop_cyl("wood", p + Vector3(0, 2, 0), 0.24, 4.0)
@@ -1032,38 +1252,52 @@ func _palm(p: Vector3, h: float, solid := true) -> void:
 ## 一片羽状叶：中脉分段下垂，两侧为 V 形叶面，边缘锯齿。
 func _frond(o: Vector3, yaw: float, pitch: float, length: float) -> void:
 	var fwd := Basis(Vector3.UP, yaw)
-	var segs := 7
+	var segs := 9
 	var pts: Array[Vector3] = [Vector3.ZERO]
 	var ang := pitch
 	for i in segs:
 		pts.append(pts[i] + Vector3(0, sin(ang), -cos(ang)) * length / segs)
-		ang -= 0.17 + 0.05 * i
+		ang -= 0.12 + 0.045 * i
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
+	# 中脉
 	for i in segs:
-		var t := (i + 0.5) / segs
-		var w := 0.42 * sin(PI * pow(t, 0.7) * 0.94) + 0.05
-		var a := pts[i]
-		var b := pts[i + 1]
-		var tip := b + (b - a) * 0.55
+		var w := lerpf(0.026, 0.006, float(i) / segs)
+		MeshKit._poly(verts, norms, PackedVector3Array([pts[i] + Vector3(-w, 0, 0), pts[i] + Vector3(w, 0, 0), pts[i + 1] + Vector3(w * 0.8, 0, 0), pts[i + 1] + Vector3(-w * 0.8, 0, 0)]), Vector3.UP)
+	# 小叶：两侧密排的细长叶片，向叶尖倾斜并自然下垂
+	var m := 30
+	for k in m:
+		var t := 0.10 + 0.90 * (k + 0.5) / m
+		var f := t * segs
+		var si := mini(int(f), segs - 1)
+		var a := pts[si].lerp(pts[si + 1], f - si)
+		var d := (pts[si + 1] - pts[si]).normalized()
+		var up := Vector3(0, -d.z, d.y).abs()
+		var L := (0.62 * sin(PI * pow(t, 0.62) * 0.90) + 0.10) * (0.88 + 0.12 * sin(k * 12.9 + yaw * 7.0))
 		for sx: float in [-1.0, 1.0]:
-			var e := Vector3(sx * w, -w * 0.45, 0)
-			for tri: Array in [[a, b, tip * 0.5 + b * 0.5 + e], [a, tip * 0.4 + b * 0.6 + e, a * 0.6 + b * 0.4 + e * 0.75]]:
-				var nn: Vector3 = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalized()
-				if nn.y < 0:
-					nn = -nn
-				MeshKit._poly(verts, norms, PackedVector3Array(tri), nn)
-				MeshKit._poly(verts, norms, PackedVector3Array(tri), -nn)
-	_batch.add("leaf", MeshKit._commit(verts, norms), Transform3D(fwd, o), Color(0.25, 0.36, 0.13) * _rng.randf_range(0.8, 1.2))
+			var sway := 0.18 * sin(k * 5.3 + sx * 2.1 + yaw * 3.0)
+			var dir := (Vector3(sx, 0, 0) * 0.86 + d * (0.45 + 0.7 * t + sway) + up * 0.22).normalized()
+			var mid := a + dir * L * 0.52
+			var tip := a + dir * L - Vector3(0, L * (0.26 + 0.14 * sin(k * 3.7 + sx)), 0)
+			var hw := d * 0.021
+			var nn := dir.cross(d).normalized() * -sx
+			if nn.y < 0.0:
+				nn = -nn
+			for q: Array in [[a - hw * 0.6, a + hw * 0.6, mid + hw], [a - hw * 0.6, mid + hw, mid - hw], [mid - hw, mid + hw, tip]]:
+				for v: Vector3 in q:
+					verts.append(v)
+					norms.append(nn)
+	_batch.add("leaf", MeshKit._commit(verts, norms), Transform3D(fwd, o), Color(0.20, 0.27, 0.085) * _rng.randf_range(0.8, 1.2))
 
 
 func _pot(x: float, z: float, s := 1.0) -> void:
 	var o := _c(x, z)
 	_prop_cyl("stone", o + Vector3(0, 0.3 * s, 0), 0.3 * s, 0.6 * s)
-	_batch.add("paint", MeshKit.cylinder(0.33 * s, 0.22 * s, 0.55 * s, 12), Transform3D(Basis.IDENTITY, o + Vector3(0, 0.275 * s, 0)), Color(0.62, 0.32, 0.18))
-	_batch.add("paint", MeshKit.cylinder(0.37 * s, 0.37 * s, 0.09 * s, 12), Transform3D(Basis.IDENTITY, o + Vector3(0, 0.56 * s, 0)), Color(0.68, 0.36, 0.21))
-	for k in 9:
-		_frond(o + Vector3(0, 0.58 * s, 0), TAU * k / 9.0 + x, 0.7 + 0.5 * (k % 3), 0.75 * s)
+	if int(x * 7.0 + z * 3.0) % 3 == 0:
+		_model("pot", _at(o, Basis.IDENTITY, Vector3.ZERO, Vector3(2.5, 2.6, 2.5) * s, x))
+		_model("plant", _at(o, Basis.IDENTITY, Vector3(0, 0.22 * s, 0), Vector3.ONE * 1.12 * s, z))
+	else:
+		_model("plant", _at(o, Basis.IDENTITY, Vector3.ZERO, Vector3(1.3, 1.45, 1.3) * s, x * 3.0))
 
 
 func _well(x: float, z: float) -> void:
@@ -1099,14 +1333,21 @@ func _stall(x: float, z: float, yaw: float, style: int) -> void:
 	var ca: Color = [Color(0.66, 0.20, 0.13), Color(0.18, 0.38, 0.44), Color(0.74, 0.50, 0.16)][style]
 	for k in 9:
 		var c := ca if k % 2 == 0 else Color(0.87, 0.80, 0.67)
-		_part("paint", o, bs, Vector3((k - 4) * 0.32, 2.42, 0.05), Vector3(0.32, 0.03, 1.6), c, 0.0, Basis(Vector3.RIGHT, 0.17))
-		_part("paint", o, bs, Vector3((k - 4) * 0.32, 2.18, 0.84), Vector3(0.3, 0.22, 0.02), c)
+		_part("cloth", o, bs, Vector3((k - 4) * 0.32, 2.42, 0.05), Vector3(0.32, 0.03, 1.6), c, 0.0, Basis(Vector3.RIGHT, 0.17))
+		_part("cloth", o, bs, Vector3((k - 4) * 0.32, 2.18, 0.84), Vector3(0.3, 0.22, 0.02), c)
 	for k in 3:
 		var bx := (k - 1) * 0.78
-		_part("wood", o, bs, Vector3(bx, 1.0, 0.05), Vector3(0.66, 0.16, 0.72), WOOD * 1.25, 0.01, Basis(Vector3.RIGHT, 0.2))
-		var fc: Color = [Color(0.80, 0.38, 0.08), Color(0.62, 0.12, 0.08), Color(0.48, 0.52, 0.12)][k]
-		for i in 12:
-			_part("paint", o, bs, Vector3(bx + (i % 4 - 1.5) * 0.145, 1.09 + 0.035 * (i % 2), 0.05 + (i / 4 - 1) * 0.18), Vector3.ONE * 0.13, fc * (0.88 + 0.1 * (i % 3)), 0.045)
+		if (k + style) % 3 == 2:
+			# 陶罐与木桶
+			_model("jar", _at(o, bs, Vector3(bx - 0.12, 0.93, -0.1), Vector3.ONE * 0.62, 0.4 + k), Color(1, 1, 1, 0), true)
+			_model("jar", _at(o, bs, Vector3(bx + 0.20, 0.93, 0.18), Vector3.ONE * 0.48, 2.0 + k), Color(0.8, 0.7, 0.6, 0), true)
+			_model("bucket", _at(o, bs, Vector3(bx + 0.22, 0.93, -0.24), Vector3.ONE * 0.62, 1.0), Color(1, 1, 1, 0), true)
+			continue
+		_model("basket", _at(o, bs, Vector3(bx, 0.93, 0.05), Vector3(1.78, 1.35, 2.2)), Color(1.5, 1.4, 1.2, 0), true)
+		var fc: Color = [Color(0.72, 0.30, 0.05), Color(0.50, 0.07, 0.04), Color(0.36, 0.40, 0.08)][(k + style) % 3]
+		for i in 15:
+			var q := Vector3(bx + (i % 5 - 2) * 0.105 + 0.02 * (i % 3), 1.05 + 0.03 * ((i * 7) % 3), 0.05 + (i / 5 - 1) * 0.15)
+			_model("ball", _at(o, bs, q, Vector3(0.125, 0.115, 0.125) * (0.92 + 0.05 * (i % 4)), i), Color(fc * (0.85 + 0.12 * (i % 3)), 1.0), true)
 
 
 ## 双扇木门的单扇：position 为门扇中心。
@@ -1140,7 +1381,7 @@ func _build_props() -> void:
 	_crate(29.0, 8.4, 1.3, 0.1)
 	_crate(29.0, 9.2, 1.3, -0.05)
 	_crate(29.02, 8.8, 1.1, 0.3, 1.3, CRATE_GREEN)
-	_container(36.55, 11.55, PI / 2, Color(0.55, 0.22, 0.14))
+	_container(36.55, 11.55, PI / 2, Color(0.37, 0.115, 0.06))
 	_barrel(31.6, 2.35)
 	_barrel(31.95, 2.6, Color(0.62, 0.30, 0.14))
 	_barrel(32.5, 10.1, Color(0.62, 0.30, 0.14))
@@ -1247,8 +1488,8 @@ func _build_dressing() -> void:
 	_batch.lod = MeshKit.Batch.MICRO
 	# 墙根杂草
 	for i in 900:
-		var x := _rng.randf_range(2, W - 2)
-		var z := _rng.randf_range(2, H - 2)
+		var x := _rng.randf_range(2, gw - 2)
+		var z := _rng.randf_range(2, gh - 2)
 		if not is_floor(int(x), int(z)) or is_roofed(int(x), int(z)):
 			continue
 		var gap := 9.0
@@ -1268,13 +1509,12 @@ func _build_dressing() -> void:
 			var ns := PackedVector3Array()
 			var nn := (tip.cross(w)).normalized()
 			MeshKit._poly(vs, ns, PackedVector3Array([-w, w, tip]), nn)
-			MeshKit._poly(vs, ns, PackedVector3Array([-w, w, tip]), -nn)
 			ns.fill(Vector3(nn.x * 0.3, 1, nn.z * 0.3).normalized())
 			_batch.add("leaf", MeshKit._commit(vs, ns), Transform3D(Basis.IDENTITY, q), tone * _rng.randf_range(0.8, 1.15))
 	# 碎石散布
 	for i in 420:
-		var x := _rng.randf_range(2, W - 2)
-		var z := _rng.randf_range(2, H - 2)
+		var x := _rng.randf_range(2, gw - 2)
+		var z := _rng.randf_range(2, gh - 2)
 		if not is_floor(int(x), int(z)):
 			continue
 		# 靠墙更密
@@ -1296,18 +1536,18 @@ func _rug(p: Vector3, yaw: float, flat: bool, style: int) -> void:
 	var main: Color = [Color(0.50, 0.11, 0.09), Color(0.12, 0.24, 0.36), Color(0.55, 0.32, 0.10)][style]
 	var alt: Color = [Color(0.84, 0.68, 0.42), Color(0.80, 0.42, 0.20), Color(0.24, 0.12, 0.10)][style]
 	var s := Vector2(1.5, 2.3)
-	_part("paint", p, bs, Vector3.ZERO, Vector3(s.x, s.y, 0.02), main)
-	_part("paint", p, bs, Vector3(0, 0, 0.004), Vector3(s.x - 0.16, s.y - 0.16, 0.02), alt)
-	_part("paint", p, bs, Vector3(0, 0, 0.008), Vector3(s.x - 0.24, s.y - 0.24, 0.02), main * 0.85)
+	_part("cloth", p, bs, Vector3.ZERO, Vector3(s.x, s.y, 0.02), main)
+	_part("cloth", p, bs, Vector3(0, 0, 0.004), Vector3(s.x - 0.16, s.y - 0.16, 0.02), alt)
+	_part("cloth", p, bs, Vector3(0, 0, 0.008), Vector3(s.x - 0.24, s.y - 0.24, 0.02), main * 0.85)
 	for i in 5:
 		for k in 2:
 			var d := 0.3 - 0.13 * k
-			_part("paint", p, bs, Vector3(0, (i - 2) * 0.4, 0.012 + 0.004 * k), Vector3(d, d, 0.02), alt if k == 0 else main, 0.0, Basis(Vector3.BACK, PI / 4))
+			_part("cloth", p, bs, Vector3(0, (i - 2) * 0.4, 0.012 + 0.004 * k), Vector3(d, d, 0.02), alt if k == 0 else main, 0.0, Basis(Vector3.BACK, PI / 4))
 		for sx: float in [-1.0, 1.0]:
-			_part("paint", p, bs, Vector3(sx * 0.42, (i - 2) * 0.4, 0.012), Vector3(0.12, 0.12, 0.02), alt * 0.9, 0.0, Basis(Vector3.BACK, PI / 4))
+			_part("cloth", p, bs, Vector3(sx * 0.42, (i - 2) * 0.4, 0.012), Vector3(0.12, 0.12, 0.02), alt * 0.9, 0.0, Basis(Vector3.BACK, PI / 4))
 	for i in 12:
 		for sy: float in [-1.0, 1.0]:
-			_part("paint", p, bs, Vector3((i - 5.5) * 0.12, sy * (s.y * 0.5 + 0.05), 0), Vector3(0.03, 0.12, 0.012), alt)
+			_part("cloth", p, bs, Vector3((i - 5.5) * 0.12, sy * (s.y * 0.5 + 0.05), 0), Vector3(0.03, 0.12, 0.012), alt)
 	_batch.lod = MeshKit.Batch.SOLID
 
 
@@ -1345,7 +1585,7 @@ func _laundry(a: Vector3, b: Vector3) -> void:
 		var t := (i + 0.7) / (n + 0.4)
 		var p := a.lerp(b, t) - Vector3(0, d.length() * 0.06 * 4.0 * t * (1.0 - t), 0)
 		var hh := 0.65 + 0.25 * (i % 3)
-		_batch.box("paint", p - Vector3(0, hh * 0.5, 0), Vector3(0.6, hh, 0.02), cols[i % cols.size()], 0.0, Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, 0.08 * (i % 3 - 1)))
+		_batch.box("cloth", p - Vector3(0, hh * 0.5, 0), Vector3(0.6, hh, 0.02), cols[i % cols.size()], 0.0, Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, 0.08 * (i % 3 - 1)))
 	_batch.lod = MeshKit.Batch.SOLID
 
 
@@ -1372,7 +1612,7 @@ func _sail(c: Array, col: Color) -> void:
 				for q in 3:
 					tri[q] -= Vector3(0, 0.012, 0)
 				MeshKit._poly(verts, norms, PackedVector3Array(tri), -nn)
-	_batch.add("paint", MeshKit._commit(verts, norms), Transform3D.IDENTITY, col)
+	_batch.add("cloth", MeshKit._commit(verts, norms), Transform3D.IDENTITY, col)
 
 
 ## 地图外：沙地、错落的远景建筑、塔楼与棕榈。
@@ -1383,8 +1623,8 @@ func _build_outside() -> void:
 	for i in 90:
 		var a := TAU * i / 90.0 + _rng.randf() * 0.05
 		var d := _rng.randf_range(60, 125)
-		var p := Vector3(W + cos(a) * d, 0, H + sin(a) * d * 1.05)
-		if p.x > -6 and p.x < W * CELL + 6 and p.z > -6 and p.z < H * CELL + 6:
+		var p := Vector3(gw + cos(a) * d, 0, gh + sin(a) * d * 1.05)
+		if p.x > -6 and p.x < gw * CELL + 6 and p.z > -6 and p.z < gh * CELL + 6:
 			continue
 		var s := Vector3(_rng.randf_range(7, 14), _rng.randf_range(5, 13), _rng.randf_range(7, 14))
 		var tint: Color = PLASTERS[_rng.randi() % PLASTERS.size()]
@@ -1433,10 +1673,68 @@ func _build_outside() -> void:
 				_strut("metal", p, p + Vector3(0, 3.2, 0), 0.035, Color(0.3, 0.28, 0.26))
 				for k in 4:
 					_batch.box("metal", p + Vector3(0, 2.2 + k * 0.28, 0), Vector3(1.3 - k * 0.2, 0.03, 0.03), Color(0.35, 0.33, 0.3))
+	_roof_clutter()
 	_batch.lod = MeshKit.Batch.SOLID   # 贴着场地的棕榈树要在街面上投影
 	for p: Array in [[13, 1, 9], [27, 9, 9.5], [13, 9, 9.0], [31.6, 21, 9.5], [14, 23, 9.0], [27.5, 33, 9.5], [1, 25, 10], [39, 26, 10], [10, 34, 9], [24.5, 25, 10]]:
 		_palm(Vector3(p[0] * CELL, 0, p[1] * CELL), p[2] + 1.5, false)
 	_batch.lod = MeshKit.Batch.SOLID
+
+
+## 屋顶生活杂物，纯装饰、无碰撞；独立随机数，不影响其他布置。
+func _roof_clutter() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4021
+	var pipe := Color(0.30, 0.28, 0.25, 0.5)
+	for b: Dictionary in _blocks:
+		if b.roofed or mini(b.w, b.h) < 2:
+			continue
+		var size := Vector2(b.w, b.h) * CELL - Vector2(2.4, 2.4)
+		for i in clampi(int(size.x * size.y / 16.0), 1, 7):
+			var o := Vector3(b.x * CELL + 1.2 + rng.randf() * size.x, b.y, b.z * CELL + 1.2 + rng.randf() * size.y)
+			var bs := Basis(Vector3.UP, rng.randi() % 4 * PI / 2 + rng.randf_range(-0.08, 0.08))
+			match rng.randi() % 7:
+				0:   # 塑料水箱与铁架
+					for sx: float in [-0.42, 0.42]:
+						for sz: float in [-0.42, 0.42]:
+							_part("metal", o, bs, Vector3(sx, 0.35, sz), Vector3(0.06, 0.7, 0.06), pipe)
+					_part("metal", o, bs, Vector3(0, 0.72, 0), Vector3(1.05, 0.06, 1.05), pipe)
+					var c := Color(0.045, 0.05, 0.055, 0.05) if rng.randf() < 0.5 else Color(0.42, 0.44, 0.44, 0.1)
+					_batch.add("metal", MeshKit.cylinder(0.52, 0.52, 0.95, 16), Transform3D(bs, o + Vector3(0, 1.22, 0)), c)
+					for k in 3:
+						_batch.add("metal", MeshKit.cylinder(0.545, 0.545, 0.05, 16), Transform3D(bs, o + Vector3(0, 0.92 + k * 0.3, 0)), c)
+					_batch.add("metal", MeshKit.cylinder(0.2, 0.5, 0.2, 16), Transform3D(bs, o + Vector3(0, 1.79, 0)), c)
+				1:   # 卫星锅
+					_strut("metal", o, o + Vector3(0, 0.9, 0), 0.03, pipe)
+					var tilt := bs * Basis(Vector3.RIGHT, 0.95)
+					_batch.add("metal", MeshKit.cylinder(0.46, 0.30, 0.07, 18), Transform3D(tilt, o + Vector3(0, 1.0, 0) + tilt.y * 0.06), Color(0.52, 0.52, 0.50, 0.25))
+					_batch.add("metal", MeshKit.cylinder(0.30, 0.08, 0.07, 18), Transform3D(tilt, o + Vector3(0, 1.0, 0)), Color(0.48, 0.48, 0.46, 0.25))
+					_strut("metal", o + Vector3(0, 1.0, 0), o + Vector3(0, 1.0, 0) + tilt.y * 0.5, 0.012, pipe)
+				2:   # 晾衣架
+					for sx: float in [-1.0, 1.0]:
+						_strut("metal", o + bs * Vector3(sx, 0, 0), o + bs * Vector3(sx, 1.7, 0), 0.025, pipe)
+					_strut("metal", o + bs * Vector3(-1.0, 1.66, 0), o + bs * Vector3(1.0, 1.66, 0), 0.006, pipe)
+					for k in 3:
+						var hh := rng.randf_range(0.6, 1.05)
+						var cc: Color = [Color(0.50, 0.47, 0.40), Color(0.20, 0.28, 0.34), Color(0.40, 0.18, 0.12), Color(0.42, 0.34, 0.18)][rng.randi() % 4]
+						_part("cloth", o, bs, Vector3(-0.62 + k * 0.62, 1.64 - hh * 0.5, 0), Vector3(0.5, hh, 0.015), cc, 0.0, Basis(Vector3.RIGHT, rng.randf_range(-0.12, 0.12)))
+				3:   # 空调外机
+					_model("aircon", _at(o, bs))
+				4:   # 木箱与杂物堆
+					_part("wood", o, bs, Vector3(0, 0.25, 0), Vector3(0.8, 0.5, 0.5), Color(0.26, 0.19, 0.12), 0.02)
+					_part("wood", o, bs, Vector3(0.55, 0.04, 0.3), Vector3(1.7, 0.07, 0.24), Color(0.32, 0.25, 0.17), 0.01, Basis(Vector3.UP, 0.4))
+					_model("jar", _at(o, bs, Vector3(-0.75, 0, 0.1), Vector3.ONE * 1.5))
+					_model("bucket", _at(o, bs, Vector3(-0.6, 0, 0.6)))
+				5:   # 楼梯间
+					if minf(size.x, size.y) < 2.4:
+						continue
+					var tint := Color(b.tint, 0.7)
+					_part("plaster", o, bs, Vector3(0, 1.05, 0), Vector3(1.9, 2.1, 1.7), tint)
+					_part("plaster", o, bs, Vector3(0, 2.15, 0), Vector3(2.15, 0.14, 1.95), Color(STONE, 0), 0.03)
+					_part("paint", o, bs, Vector3(0.1, 0.92, 0.86), Vector3(0.8, 1.8, 0.05), Color(0.10, 0.22, 0.22))
+				6:   # 通风管与旧轮胎
+					_batch.add("metal", MeshKit.cylinder(0.09, 0.09, 0.9, 10), Transform3D(bs, o + Vector3(0, 0.45, 0)), pipe)
+					_batch.add("metal", MeshKit.cylinder(0.02, 0.17, 0.12, 10), Transform3D(bs, o + Vector3(0, 0.98, 0)), pipe)
+					_model("tyre", _at(o, bs, Vector3(0.6, 0.08, 0.2)))
 
 
 func _dome(p: Vector3, r: float, col: Color) -> void:
@@ -1455,16 +1753,16 @@ func _dome(p: Vector3, r: float, col: Color) -> void:
 func _build_signs() -> void:
 	var red := SIGN_RED
 	var blue := SIGN_BLUE
-	for s: Array in SIGNS:
-		var l := Label3D.new()
-		l.text = s[0]
-		l.font_size = 160
-		l.pixel_size = s[3] / 130.0
-		l.outline_size = 0
-		l.modulate = Color(s[4], 0.86)
-		l.shaded = true
-		l.double_sided = false
-		l.alpha_cut = Label3D.ALPHA_CUT_DISABLED
+	for s: Array in signs:
+		var t := TextMesh.new()
+		t.text = s[0]
+		t.font_size = 96
+		t.pixel_size = s[3] * 160.0 / 130.0 / 96.0
+		t.depth = 0.0
+		t.curve_step = 1.0
+		t.material = _spray_material(s[4], 0.62 if s[5] else 0.42)
+		var l := MeshInstance3D.new()
+		l.mesh = t
 		l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var p: Vector3 = s[1]
 		if s[5]:
@@ -1472,10 +1770,11 @@ func _build_signs() -> void:
 		else:
 			l.transform = Transform3D(Basis(Vector3.UP, s[2]), p + Basis(Vector3.UP, s[2]).z * 0.03)
 		add_child(l)
+	_batch.material("mark", _spray_material(Color.WHITE, 0.66))
 	# 包点地面虚线框
 	for i in 2:
-		var r: Rect2 = SITE_RECT[i]
-		var col := (red if i == 0 else blue).lerp(Color(0.85, 0.8, 0.7), 0.15)
+		var r: Rect2 = site_rects[i]
+		var col := (red if i == 0 else blue).lerp(Color(0.85, 0.8, 0.7), 0.10).srgb_to_linear()
 		for side in 4:
 			var h := side % 2 == 0
 			var len := r.size.x if h else r.size.y
@@ -1490,14 +1789,41 @@ func _build_signs() -> void:
 				var f0 := floor_height(p)
 				if absf(floor_height(p + Vector3(0.3, 0, 0.3)) - floor_height(p - Vector3(0.3, 0, 0.3))) > 0.02:
 					continue
-				_batch.box("paint", p + Vector3(0, f0 + 0.003, 0), Vector3(len / n, 0.012, 0.13) if h else Vector3(0.13, 0.012, len / n), col)
+				_batch.box("mark", p + Vector3(0, f0 + 0.003, 0), Vector3(len / n, 0.012, 0.13) if h else Vector3(0.13, 0.012, len / n), col)
+
+
+## 褪色喷漆：半透明叠在底材上，按噪声磨损，露出下面的纹理。wear 越大磨得越狠。
+func _spray_material(col: Color, wear: float) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/spray.gdshader")
+	m.set_shader_parameter("paint", Color(col, 1.0))
+	m.set_shader_parameter("wear", wear)
+	m.set_shader_parameter("noise_tex", _noise_tex)
+	_gi_params(m)
+	return m
+
+
+## az 为太阳在照片里的方位（度，自左缘起）；自动旋转照片使其与方向光一致。
+func _sky_material(photo: String, cap: float, az: float, gain: float, tint: Color, ground: Color, haze: Color, haze_k: float, disc: Vector3) -> ShaderMaterial:
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://shaders/sky_hdr.gdshader")
+	var d := sun.basis.z
+	sm.set_shader_parameter("sky_tex", load("res://assets/maps/sky/%s.jpg" % photo))
+	sm.set_shader_parameter("cap", cap)
+	sm.set_shader_parameter("gain", gain)
+	sm.set_shader_parameter("yaw", az / 360.0 - atan2(d.x, -d.z) / TAU)
+	for p: Array in [["tint", tint], ["ground", ground], ["haze", haze]]:
+		sm.set_shader_parameter(p[0], Vector3(p[1].r, p[1].g, p[1].b))
+	sm.set_shader_parameter("haze_k", haze_k)
+	sm.set_shader_parameter("sun_disc", disc)
+	return sm
 
 
 func _build_light() -> void:
 	sun = DirectionalLight3D.new()
-	sun.rotation = Vector3(deg_to_rad(-44), deg_to_rad(-128), 0)
+	sun.rotation = Vector3(deg_to_rad(-47.9), deg_to_rad(-128), 0)
 	sun.light_color = Color(1.0, 0.86, 0.68)
-	sun.light_energy = 2.3
+	sun.light_energy = 3.1
 	sun.light_angular_distance = 0.4
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.04
@@ -1505,11 +1831,8 @@ func _build_light() -> void:
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
 	environment = Environment.new()
-	var sm := ShaderMaterial.new()
-	sm.shader = load("res://shaders/sky.gdshader")
-	sm.set_shader_parameter("noise_tex", _noise_tex)
 	var sky := Sky.new()
-	sky.sky_material = sm
+	sky.sky_material = _sky_material("town", 6.0, 214.3, 1.0, Color(0.96, 1.0, 1.05), Color(0.46, 0.36, 0.26), Color(0.66, 0.62, 0.56), 0.35, Vector3(26, 21, 15))
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY
 	environment.background_mode = Environment.BG_SKY
@@ -1520,18 +1843,20 @@ func _build_light() -> void:
 	environment.ambient_light_energy = 0.62
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
-	environment.tonemap_exposure = 1.0
-	environment.tonemap_agx_contrast = 1.45
+	environment.tonemap_exposure = 0.78
+	environment.tonemap_agx_contrast = 1.5
 	environment.ssao_radius = 1.4
 	environment.ssao_intensity = 2.4
 	environment.ssao_power = 1.6
 	environment.ssao_light_affect = 0.12
+	environment.ssil_radius = 3.0
+	environment.ssil_intensity = 0.7
 	environment.glow_intensity = 0.5
 	environment.glow_bloom = 0.02
 	environment.glow_hdr_threshold = 1.2
 	environment.fog_enabled = true
-	environment.fog_light_color = Color(0.86, 0.74, 0.60)
-	environment.fog_density = 0.0022
+	environment.fog_light_color = Color(0.62, 0.58, 0.54)
+	environment.fog_density = 0.0014
 	environment.fog_sky_affect = 0.0
 	environment.fog_aerial_perspective = 0.4
 	environment.volumetric_fog_density = 0.002
@@ -1540,11 +1865,27 @@ func _build_light() -> void:
 	environment.volumetric_fog_length = 60.0
 	environment.volumetric_fog_ambient_inject = 0.3
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.04
-	environment.adjustment_saturation = 1.06
+	environment.adjustment_contrast = 1.06
+	environment.adjustment_saturation = 1.10
+	_grade([Color(0.004, 0.010, 0.020), Color(0.238, 0.248, 0.262), Color(0.505, 0.495, 0.482), Color(0.765, 0.74, 0.705), Color(0.985, 0.965, 0.93)])
 	var we := WorldEnvironment.new()
 	we.environment = environment
 	add_child(we)
+
+
+## 调色曲线：暗部、中间调、亮部各通道的输出值（等间距），暗部偏冷亮部偏暖。
+func _grade(stops: Array) -> void:
+	var g := Gradient.new()
+	g.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CUBIC
+	var pos := PackedFloat32Array()
+	for i in stops.size():
+		pos.append(float(i) / (stops.size() - 1))
+	g.offsets = pos
+	g.colors = PackedColorArray(stops)
+	var t := GradientTexture1D.new()
+	t.width = 256
+	t.gradient = g
+	environment.adjustment_color_correction = t
 
 
 func _bake_nav() -> void:
@@ -1556,7 +1897,7 @@ func _bake_nav() -> void:
 	nm.agent_max_climb = 0.3
 	nm.agent_max_slope = 45.0
 	nm.region_min_size = 10.0
-	nm.filter_baking_aabb = AABB(Vector3(0, -0.5, 0), Vector3(W * CELL, 4.0, H * CELL))
+	nm.filter_baking_aabb = AABB(Vector3(0, -0.5, 0), Vector3(gw * CELL, 4.0, gh * CELL))
 	NavigationServer3D.bake_from_source_geometry_data(nm, _nav_src)
 	nav_region = NavigationRegion3D.new()
 	nav_region.navigation_mesh = nm
