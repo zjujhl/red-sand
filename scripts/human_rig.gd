@@ -107,7 +107,7 @@ func arm(k: int, shoulder: Vector3, wrist_pos: Vector3, r: Basis, pole: Vector3,
 	limb("upperarm_" + s, "lowerarm_" + s, "hand_" + s, shoulder, wrist_pos, p0, pole, r, twist)
 	put("hand_" + s, Transform3D(r * rest[ix["hand_" + s]].basis, wrist_pos))
 
-## 手指握持。curl: 食指/中指/无名指/小指 各 3 节弯曲角（度）；thumb: [内收, 外展, 弯曲1, 弯曲2]
+## 手指握持。curl: 食指/中指/无名指/小指 各 3 节弯曲角（度），可带第 4 项张开角；thumb: [内收, 外展, 弯曲1, 弯曲2]
 func fingers(k: int, curl: Array, thumb: Array) -> void:
 	var s: String = SIDE[k]
 	var ax := hf[k].cross(hn[k]).normalized()
@@ -115,6 +115,8 @@ func fingers(k: int, curl: Array, thumb: Array) -> void:
 		for j in 3:
 			var i: int = ix["%s_0%d_%s" % [FINGERS[f], j + 1, s]]
 			var r := Basis(ax, deg_to_rad(float(curl[f][j])))
+			if j == 0 and curl[f].size() > 3:
+				r = Basis(hn[k], deg_to_rad(float(curl[f][3]))) * r
 			sk.set_bone_pose_rotation(i, (rest[par[i]].basis.inverse() * r * rest[i].basis).get_rotation_quaternion())
 	var td := (at("thumb_03_" + s) - at("thumb_01_" + s)).normalized()
 	var tax := td.cross(hn[k]).normalized()
@@ -123,12 +125,25 @@ func fingers(k: int, curl: Array, thumb: Array) -> void:
 		var i: int = ix["thumb_0%d_%s" % [j + 1, s]]
 		sk.set_bone_pose_rotation(i, (rest[par[i]].basis.inverse() * rs[j] * rest[i].basis).get_rotation_quaternion())
 
+## 两种手指姿势 [curl, thumb] 之间插值
+static func mix(a: Array, b: Array, t: float) -> Array:
+	if t <= 0.0:
+		return a
+	if t >= 1.0:
+		return b
+	var c := []
+	for f in 4:
+		var q := []
+		for j in 4:
+			q.append(lerpf(a[0][f][j] if j < a[0][f].size() else 0.0, b[0][f][j] if j < b[0][f].size() else 0.0, t))
+		c.append(q)
+	var h := []
+	for j in 4:
+		h.append(lerpf(a[1][j], b[1][j], t))
+	return [c, h]
+
 # ---------- 预设握姿 ----------
-const GRIP := [[[18, 22, 12], [62, 68, 34], [66, 70, 36], [70, 72, 38]], [0, 30, 30, 25]]          # 右手握把，食指搭扳机
-const FORE := [[[40, 44, 24], [44, 48, 26], [48, 50, 28], [52, 52, 30]], [20, -8, 8, 8]]            # 左手托护木
-const FIST := [[[70, 74, 40], [72, 76, 42], [74, 78, 44], [76, 80, 46]], [42, 0, 38, 32]]           # 握刀、握雷
-const WRAP := [[[58, 62, 34], [60, 64, 36], [62, 66, 36], [64, 68, 38]], [10, 0, 10, 8]]            # 左手包住右手
-const FLAT := [[[14, 16, 10], [16, 18, 10], [18, 20, 12], [22, 22, 14]], [8, 0, 8, 8]]              # 按压、扶住
+const FLAT := [[[14, 16, 10], [16, 18, 10], [18, 20, 12], [22, 22, 14]], [8, 0, 8, 8]]              # 闲着的手
 
 static var _scenes := {}
 

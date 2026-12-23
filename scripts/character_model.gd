@@ -187,16 +187,21 @@ func animate(c: Character, dt: float) -> void:
 	var h := WeaponModel.hands(c.cur)
 	_hand(0, gx, h[0][0], h[0][1], h[0][2])
 	var lp: Vector3 = h[1][0]
+	var lf: Vector3 = h[1][1]
+	var ln: Vector3 = h[1][2]
 	if arc > 0.0 and w.has("mag_at"):
 		var t := 1.0 - _reload / _reload_len
 		var reach := smoothstep(0.05, 0.18, t) * (1.0 - smoothstep(0.72, 0.88, t))
 		var pull := smoothstep(0.18, 0.32, t) * (1.0 - smoothstep(0.45, 0.62, t))
-		lp = lp.lerp(w.mag_at, reach) + Vector3(-0.06, -0.22, 0.10) * pull
+		var m: Array = Grips.D[c.cur].get("m", [w.mag_at, lf, ln])
+		lp = lp.lerp(w.mag_at if c.cur == "s12" else m[0], reach) + Vector3(-0.06, -0.22, 0.10) * pull
+		lf = lf.lerp(m[1], reach)
+		ln = ln.lerp(m[2], reach)
 		if gun and gun.mag:
 			gun.mag.visible = pull < 0.9
 	elif gun and gun.mag:
 		gun.mag.visible = true
-	_hand(1, gx, lp, h[1][1], h[1][2])
+	_hand(1, gx, lp, lf, ln)
 	pack_bomb.visible = c.has_bomb and c.cur != "bomb"
 	if pack_bomb.visible:
 		var sx := rig.pose[rig.ix["spine_03"]].origin

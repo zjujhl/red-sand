@@ -1,5 +1,5 @@
 """用 MakeHuman（CC0 人体 + CC0/CC-BY 服装）拼出带骨骼的士兵，并烘焙成一套贴图。
-用法: python build_character.py 素材目录 输出目录 名称...   名称: t0 t1 t2 c0 c1 c2 arms_t arms_c
+用法: python build_character.py 素材目录 输出目录 名称...   名称: t0 t1 t2 c0 c1 c2
 输出 <名称>.glb（带 53 根骨骼）和 _col/_orm/_nrm 贴图。脚底在原点，面朝 -Z，单位米。
 """
 import bpy, sys, os, gzip, json, math, tempfile
@@ -233,7 +233,7 @@ def sel(*objs):
 def finish(name, parts):
     objs = []; parts = parts + [p.extra for p in parts if hasattr(p, "extra")]
     for pi, p in enumerate(parts):
-        o = build_mesh(p); me = o.data; l = me.uv_layers.new(name="UVMap"); me.uv_layers.active = l
+        o = build_mesh(p); getattr(p, "post", lambda o: 0)(o); me = o.data; l = me.uv_layers.new(name="UVMap"); me.uv_layers.active = l
         # 统一贴图密度：按表面积与 UV 面积之比缩放
         a3 = sum(f.area for f in me.polygons); a2 = 0
         for f in me.polygons:
@@ -421,18 +421,7 @@ def c1(): dress("c1", face() + [coverall(color=(.027, .039, .072), rough=.88), v
 def c2(): dress("c2", face("skin_young_african_male.jpg") + [jacket(camo=NIGHT, rough=.88), pants(color=(.030, .040, .064), rough=.88, dirt=.12), vest((.26, .30, .38), .15), boots(bright=.8, dirt=.22), gloves()] + tactical(NIGHT, 'up') + [bandana(tint=(.045, .05, .07), sat=.1, bright=1.4)])
 
 ARM = [i for i, b in enumerate(BN) if any(x in b for x in ("upperarm", "lowerarm", "hand", "index", "middle", "ring", "pinky", "thumb"))]
-def arms(name, top, glove):
-    # 只留肘部附近以下，单独烘焙，供第一人称近看
-    e = abs(joint(rig["lowerarm_r"]["head"])[0]); s = abs(joint(rig["upperarm_r"]["head"])[0])
-    top.f = [f for f in top.f if np.abs(top.v[f[0]][:, 0]).min() > s + (e - s) * .45]; top.ratio = 4
-    for p in (top, glove): w = np.zeros_like(p.w); w[:, ARM] = p.w[:, ARM]; p.w = w / np.maximum(w.sum(1, keepdims=True), 1e-6)
-    for sd in ("l", "r"):                                        # 收窄袖子，近看不挡视线
-        a, b = joint(rig["lowerarm_" + sd]["head"]), joint(rig["hand_" + sd]["head"]); d = b - a
-        m = (top.v[:, 0] * a[0]) > 0; t = np.clip(((top.v - a) @ d) / (d @ d), -.6, 1.2)[:, None]; c = a + d * t
-        k = .82 - .24 * np.clip(t, 0, 1); top.v[m] = (c + (top.v - c) * k)[m]
-    cull(glove, tuck(glove, top, .003, .03)); finish(name, [top, glove])
-def arms_t(): arms("arms_t", jacket(camo=TAN, rough=.9, dirt=0), gloves((.075, .055, .036), 1.6))
-def arms_c(): arms("arms_c", jacket(camo=NIGHT, rough=.88, dirt=0), gloves((.030, .031, .035), 1.6))
+# 第一人称手臂见 build_arms.py
 
 for n in sys.argv[3:]:
     for o in list(bpy.data.objects): bpy.data.objects.remove(o)

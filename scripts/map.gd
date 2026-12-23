@@ -327,6 +327,7 @@ func apply_quality(q: int) -> void:
 	environment.ssil_enabled = q >= 2
 	for l in _lamps:
 		l.shadow_enabled = q >= 2
+		l.shadow_caster_mask = 0xFFFFFFFF & ~WeaponModel.FP_LAYER
 	for m in _surf_mats:
 		m.set_shader_parameter("bump", q >= 1)
 	_set_range(MeshKit.Batch.DETAIL, [48.0, 72.0, 0.0][q])
