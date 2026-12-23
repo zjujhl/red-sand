@@ -63,6 +63,13 @@
 godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 ```
 
+## 发布新版本
+
+1. 改 `project.godot` 里的 `config/version`，并在 `CHANGELOG.md` 写上同名的一节。
+2. 推送到 `main`。GitHub Actions（`.github/workflows/release.yml`）会测试、导出、打包并自动发布；版本已经发布过就不会重复发布。
+
+本地打包用 `tools/release/pack.sh`。
+
 ## 代码结构
 
 | 文件 | 内容 |
