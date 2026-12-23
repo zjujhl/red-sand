@@ -60,7 +60,14 @@ type mark struct {
 func newApp() *app {
 	a := &app{desktop: true, lan: true, dir: defaultDir()}
 	a.client, a.flip = newClient()
-	if d := installedDir(); d != "" {
+	if self, err := os.Executable(); err == nil {
+		here := filepath.Dir(self)
+		os.Remove(filepath.Join(here, setupName+".old")) // 上次更新时自己正开着，没删掉
+		if _, err := os.Stat(filepath.Join(here, gameExe)); err == nil {
+			a.dir = here // 解压即玩的文件夹，直接在原地更新
+		}
+	}
+	if d := installedDir(); d != "" && readManifest(a.dir) == nil {
 		a.dir = d
 	}
 	a.look()
@@ -180,6 +187,12 @@ func (a *app) install() {
 // 下载、校验、解压。返回失败时要显示的标题。
 func (a *app) run(ctx context.Context, r *Release, dir string) (string, error) {
 	cache := cacheDir()
+	if besideSelf(r) == "" {
+		if err := a.update(ctx, r, dir); err == nil || ctx.Err() != nil {
+			return "", err
+		}
+		// 增量更新不成就老老实实下载整个包
+	}
 	zip := besideSelf(r)
 	own := zip == ""
 	if !own {
@@ -218,11 +231,43 @@ func (a *app) run(ctx context.Context, r *Release, dir string) (string, error) {
 	return "", nil
 }
 
+// 增量更新：只下载有变化的部分。任何一步不对都返回错误，已安装的文件保持原样。
+func (a *app) update(ctx context.Context, r *Release, dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, gameExe)); err != nil {
+		return err
+	}
+	a.begin("比较文件")
+	pl, err := plan(ctx, a.client, r, dir, a.progress, a.flip)
+	if err != nil {
+		return err
+	}
+	if n := freeSpace(dir); n >= 0 && n < pl.Total+pl.Down+(50<<20) {
+		return errors.New("磁盘空间不够")
+	}
+	a.begin("下载")
+	part, err := downloadParts(ctx, a.client, r, pl, cacheDir(), a.progress, a.flip)
+	if err != nil {
+		return err
+	}
+	if gameRunning(dir) {
+		return errors.New("游戏正在运行")
+	}
+	a.begin("安装")
+	_, err = installParts(ctx, pl, part, dir, r.Version, a.progress)
+	if ctx.Err() == nil { // 拼装失败说明下载的内容不对，留着也没用
+		os.Remove(part)
+	}
+	if err == nil {
+		clearCache()
+	}
+	return err
+}
+
 func (a *app) finish(r *Release, dir string, desktop, lan bool) {
 	a.set(func() { a.phase, a.done, a.total, a.safe = "收尾", 1, 1, true })
 	exe, setup := filepath.Join(dir, gameExe), filepath.Join(dir, setupName)
 	var notes []string
-	if copySelf(dir) != nil {
+	if _, err := os.Stat(setup); err != nil && copySelf(dir) != nil { // 新版发布包里已经带着
 		notes = append(notes, "没能保留更新程序")
 	}
 	size := int64(0)
@@ -285,6 +330,7 @@ func (a *app) remove() {
 			return
 		}
 		for i := 0; i < 25; i++ { // 启动卸载的那个程序可能还没完全退出
+			os.Remove(filepath.Join(dir, setupName+".old"))
 			if err := os.Remove(filepath.Join(dir, setupName)); err == nil || errors.Is(err, fs.ErrNotExist) {
 				break
 			}

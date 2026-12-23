@@ -60,9 +60,16 @@ func _ready() -> void:
 	buttons("恢复默认")[0].pressed.emit()
 	await frames()
 	ok(Settings.key("reload") == "R" and Settings.key("use") == "E", "恢复默认")
+	main.menu._show_settings()
+	await frames()
+	ok(main.menu._right.size.y < 806.0, "常规页放得下 高 %.0f" % main.menu._right.size.y)   # 900 减去上边距 84
+	main.menu._show_setup()
+	await frames()
+	buttons("7")[0].pressed.emit()
+	ok(Settings.first_to == 7, "选先赢 7 回合")
 	main.menu._show_video()
 	await frames()
-	ok(main.menu._right.size.y < 860.0, "画面页放得下 %.0f" % main.menu._right.size.y)
+	ok(main.menu._right.size.y < 806.0, "画面页放得下 高 %.0f" % main.menu._right.size.y)   # 900 减去上边距 84
 	var was := Settings.render_scale
 	buttons("75%")[0].pressed.emit()
 	buttons("144")[0].pressed.emit()
@@ -116,16 +123,31 @@ func _ready() -> void:
 	main.menu.show_lan()
 	ok(Net.open_room() == "", "创建房间")
 	main.menu.show_room()
+	Net.set_option("bots", true)
 	for dm: bool in [false, true]:
 		Net.set_option("dm", dm)
 		await get_tree().process_frame
 		await get_tree().process_frame
-		ok(main.menu._right.size.y < 860.0, "房间页放得下 %.0f" % main.menu._right.size.y)
+		ok(main.menu._right.size.y < 806.0, "房间页放得下 高 %.0f" % main.menu._right.size.y)   # 900 减去上边距 84
+	Net._links[9] = 0.0
+	Net._budget[9] = 60.0
+	Net.lobby.players.append({peer = 9, name = "捣乱的人", team = 1, ready = false, ping = 12, loaded = false})
+	Net._tokens[9] = "x"
+	Net.push_lobby()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	ok(main.menu._right.size.y < 806.0, "有玩家时放得下 高 %.0f" % main.menu._right.size.y)   # 900 减去上边距 84
+	buttons("移出")[0].pressed.emit()
+	await frames()
+	ok(Net.lobby.players.size() == 2 and buttons("确定移出？").size() == 1, "移出前要再点一次")
+	buttons("确定移出？")[0].pressed.emit()
+	await frames()
+	ok(Net.lobby.players.size() == 1 and Net._banned.has("x") and buttons("移出").is_empty(), "已移出")
 	main.to_menu()
 	ok(not Net.active() and main.menu.mode == "main", "关闭房间")
 	main.start_match()
 	await frames(4)
-	ok(not main.game.dm and main.game.state == Game.State.FREEZE, "普通对局不受影响")
+	ok(not main.game.dm and main.game.state == Game.State.FREEZE and main.game.target == 7, "普通对局，先赢 7 回合")
 	main.to_menu()
 	await frames()
 	if had:

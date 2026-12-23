@@ -21,7 +21,6 @@ import (
 
 const (
 	appName      = "赤砂行动"
-	setupName    = "更新或卸载.exe"
 	uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\RedSand`
 	firewallRule = "RedSand LAN"
 )

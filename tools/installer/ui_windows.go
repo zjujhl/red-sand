@@ -589,7 +589,11 @@ func (a *app) drawReady(c canvas, line func(string, uint32), add func(int32, int
 		line(fmt.Sprintf("最新版本 %s  ·  下载 %s", r.Version, mb(r.Size)), cDim)
 	case newer(r.Version, a.have.Version):
 		verb = "更新"
-		line(fmt.Sprintf("已安装 %s，有新版本 %s  ·  下载 %s", a.have.Version, r.Version, mb(r.Size)), cAcc)
+		how := "下载 " + mb(r.Size)
+		if r.Index.URL != "" {
+			how = "只下载有变化的部分"
+		}
+		line(fmt.Sprintf("已安装 %s，有新版本 %s  ·  %s", a.have.Version, r.Version, how), cAcc)
 	default:
 		verb = ""
 		line("已安装 "+a.have.Version+"，是最新版本", cGood)

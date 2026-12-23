@@ -20,6 +20,7 @@ var spec: Character
 var _dead_t := 0.0
 var _spec_yaw := 0.0
 var _spec_pitch := 0.0
+var _killer: Character            # 阵亡后镜头转向他
 var _cam_vis := false
 var _fov := 74.0
 
@@ -41,11 +42,13 @@ func setup(ch: Character, g: Game) -> void:
 	c.reload_started.connect(func(_i: String, t: float) -> void: vm.on_reload(t))
 	c.knife_swung.connect(vm.on_knife)
 	c.hurt.connect(_on_hurt)
+	game.died.connect(func(r: Dictionary) -> void: _killer = game.chars[r.by] if r.by >= 0 else null)
 
 func on_spawn() -> void:
 	look = Vector2(c.yaw, 0)
 	_sel = ""
 	spec = null
+	_killer = null
 	_dead_t = 0.0
 	vm.build_arms(c.team)
 	vm.set_weapon(c.cur)
@@ -246,6 +249,11 @@ func _process(dt: float) -> void:
 	var focus: Vector3
 	if _dead_t < 2.2:
 		focus = c.global_position + Vector3(0, 0.6, 0)
+		if _killer and is_instance_valid(_killer) and _killer.alive:
+			var to := _killer.global_position - c.global_position
+			if Vector2(to.x, to.z).length() > 1.0:
+				_spec_yaw = lerp_angle(_spec_yaw, atan2(-to.x, -to.z), 1.0 - exp(-dt * 5.0))
+				_spec_pitch = lerpf(_spec_pitch, -0.22, 1.0 - exp(-dt * 5.0))
 	else:
 		if spec == null or not is_instance_valid(spec) or not spec.alive:
 			_next_spec(1)

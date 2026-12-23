@@ -19,12 +19,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"redsand/installer/delta"
 )
 
 const (
 	repo         = "zjujhl/red-sand"
 	gameExe      = "RedSand.exe"
 	manifestName = "install.json"
+	setupName    = "更新或卸载.exe" // 发布包里带着的安装程序，用来更新和卸载
 )
 
 // 测试版用 -ldflags "-X main.apiBase=… -X main.webBase=…" 指向本地服务器。
@@ -41,7 +44,16 @@ type Release struct {
 	URL     string
 	Size    int64
 	SHA     string // 小写十六进制；查不到时为空
+	Index   Asset  // 增量更新用的索引；没有时 URL 为空
 }
+
+type Asset struct {
+	URL string
+	SHA string
+}
+
+// 索引与发布包放在一起，名字对应。
+func indexName(zip string) string { return strings.TrimSuffix(zip, "-windows.zip") + "-index.json.gz" }
 
 type Progress func(done, total int64)
 
@@ -132,7 +144,15 @@ func latestFromAPI(ctx context.Context, c *http.Client) (*Release, error) {
 		}
 		for _, a := range r.Assets {
 			if a.State == "uploaded" && assetRe.MatchString(a.Name) {
-				best = &Release{v, a.Name, a.URL, a.Size, digest(a.Digest)}
+				best = &Release{Version: v, File: a.Name, URL: a.URL, Size: a.Size, SHA: digest(a.Digest)}
+			}
+		}
+		if best == nil || best.Version != v {
+			continue
+		}
+		for _, a := range r.Assets {
+			if a.State == "uploaded" && a.Name == indexName(best.File) {
+				best.Index = Asset{a.URL, digest(a.Digest)}
 			}
 		}
 	}
@@ -176,15 +196,22 @@ func latestFromWeb(ctx context.Context, c *http.Client) (*Release, error) {
 	if s, err = get(ctx, c, page+"/expanded_assets/v"+v); err != nil {
 		return nil, err
 	}
-	_, after, ok := strings.Cut(s, "/download/v"+v+"/"+r.File+`"`)
-	if !ok {
+	sha := func(file string) (string, bool) {
+		_, after, ok := strings.Cut(s, "/download/v"+v+"/"+file+`"`)
+		if i := strings.Index(after, "/releases/download/"); i >= 0 {
+			after = after[:i]
+		}
+		if m := shaRe.FindStringSubmatch(after); m != nil {
+			return m[1], ok
+		}
+		return "", ok
+	}
+	ok := false
+	if r.SHA, ok = sha(r.File); !ok {
 		return nil, errors.New("发布页上没有可下载的游戏包")
 	}
-	if i := strings.Index(after, "/releases/download/"); i >= 0 {
-		after = after[:i]
-	}
-	if m := shaRe.FindStringSubmatch(after); m != nil {
-		r.SHA = m[1]
+	if h, ok := sha(indexName(r.File)); ok {
+		r.Index = Asset{page + "/download/v" + v + "/" + indexName(r.File), h}
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", r.URL, nil)
 	req.Header.Set("Range", "bytes=0-0")
@@ -209,7 +236,10 @@ var (
 	maxFails   = 8 // 连续这么多次一点数据都没收到才放弃
 )
 
-var errBadFile = errors.New("下载的文件与发布页的校验值不一致")
+var (
+	errBadFile = errors.New("下载的文件与发布页的校验值不一致")
+	errNoRange = errors.New("服务器不支持只取一部分")
+)
 
 // 下载到 dir，返回完整且通过校验的文件。中断后保留 .part，下次接着下。
 // onFail 在每次断线后调用，用来切换代理或直连。
@@ -222,41 +252,51 @@ func download(ctx context.Context, c *http.Client, r *Release, dir string, p Pro
 		id = fmt.Sprintf("%016d", r.Size)
 	}
 	part := filepath.Join(dir, r.File+"."+id[:16]+".part")
-	fails, bad := 0, 0
-	for {
-		n, err := fetch(ctx, c, r, part, p)
-		if ctx.Err() != nil {
-			return "", ctx.Err()
+	for bad := 1; ; bad++ {
+		if err := retrying(ctx, maxFails, onFail, func() (int64, error) { return fetch(ctx, c, r, part, p) }); err != nil {
+			return "", err
 		}
+		err := verify(ctx, part, r, nil)
 		if err == nil {
-			if err = verify(ctx, part, r, nil); err == nil {
-				return part, nil
-			}
-			if !errors.Is(err, errBadFile) {
-				return "", err
-			}
-			os.Remove(part)
-			if bad++; bad == 2 {
-				return "", err
-			}
-			continue
+			return part, nil
+		}
+		if !errors.Is(err, errBadFile) {
+			return "", err
+		}
+		os.Remove(part)
+		if bad == 2 {
+			return "", err
+		}
+	}
+}
+
+// 反复调用 step 直到成功；连续 limit 次一点数据都没收到才放弃。
+func retrying(ctx context.Context, limit int, onFail func(), step func() (int64, error)) error {
+	fails := 0
+	for {
+		n, err := step()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil || errors.Is(err, errNoRange) {
+			return err
 		}
 		var pe *os.PathError
 		if errors.As(err, &pe) { // 磁盘写不进去，重试没有意义
-			return "", err
+			return err
 		}
 		if n > 0 {
 			fails = 0
 		}
-		if fails++; fails >= maxFails {
-			return "", err
+		if fails++; fails >= limit {
+			return err
 		}
 		if onFail != nil {
 			onFail()
 		}
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return ctx.Err()
 		case <-time.After(min(time.Duration(fails)*retryPause, 6*retryPause)):
 		}
 	}
@@ -335,6 +375,149 @@ func fetch(ctx context.Context, c *http.Client, r *Release, part string, p Progr
 			return got, err
 		}
 	}
+}
+
+// ---------- 增量更新 ----------
+
+var errNotWorth = errors.New("变化太多，不如整个下载")
+
+// 读索引，再切开已经装好的文件，算出要下载哪些部分。
+func plan(ctx context.Context, c *http.Client, r *Release, dir string, p Progress, onFail func()) (*delta.Plan, error) {
+	if r.Index.URL == "" || r.Index.SHA == "" {
+		return nil, errors.New("这个版本没有索引")
+	}
+	s := ""
+	err := retrying(ctx, 3, onFail, func() (n int64, err error) {
+		s, err = get(ctx, c, r.Index.URL)
+		return
+	})
+	if err != nil {
+		return nil, err
+	}
+	if h := sha256.Sum256([]byte(s)); hex.EncodeToString(h[:]) != r.Index.SHA {
+		return nil, errBadFile
+	}
+	x, err := delta.Decode([]byte(s))
+	if err != nil {
+		return nil, err
+	}
+	if x.Zip != r.File || x.Size != r.Size {
+		return nil, errors.New("索引与发布包对不上")
+	}
+	// 新版本里的文件名加上安装记录里的
+	names, seen := []string{}, map[string]bool{}
+	exe := false
+	add := func(f string) error {
+		if !safeRel(f) {
+			return fmt.Errorf("索引里有不正常的文件：%q", f)
+		}
+		if k := strings.ToLower(f); !seen[k] {
+			seen[k] = true
+			names = append(names, filepath.Join(dir, filepath.FromSlash(f)))
+		}
+		return nil
+	}
+	for _, f := range x.Files {
+		if err := add(f.Path); err != nil {
+			return nil, err
+		}
+		exe = exe || f.Path == gameExe
+	}
+	if !exe {
+		return nil, errors.New("索引里没有 " + gameExe)
+	}
+	if m := readManifest(dir); m != nil {
+		for _, f := range m.Files {
+			add(f)
+		}
+	}
+	pl, err := delta.Scan(ctx, x, names, p)
+	if err != nil {
+		return nil, err
+	}
+	if pl.Down > r.Size*7/10 {
+		return nil, errNotWorth
+	}
+	return pl, nil
+}
+
+// 下载计划里的各段，首尾相接存成一个文件；中断后下次接着下。内容在拼装时逐块核对。
+func downloadParts(ctx context.Context, c *http.Client, r *Release, pl *delta.Plan, dir string, p Progress, onFail func()) (string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	part := filepath.Join(dir, r.File+"."+pl.ID()+".part")
+	return part, retrying(ctx, maxFails/2, onFail, func() (int64, error) { return fetchParts(ctx, c, r, pl, part, p) })
+}
+
+func fetchParts(ctx context.Context, c *http.Client, r *Release, pl *delta.Plan, part string, p Progress) (int64, error) {
+	f, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	have, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, err
+	}
+	if have > pl.Down {
+		if have, err = 0, f.Truncate(0); err != nil {
+			return 0, err
+		}
+		f.Seek(0, io.SeekStart)
+	}
+	p(have, pl.Down)
+	got, base := int64(0), int64(0)
+	for _, g := range pl.Ranges {
+		if skip := have + got - base; skip < g.Len {
+			n, err := fetchRange(ctx, c, r, g.Off+skip, g.Len-skip, f, func(n int64) { p(have+got+n, pl.Down) })
+			if got += n; err != nil {
+				return got, err
+			}
+		}
+		base += g.Len
+	}
+	return got, nil
+}
+
+func fetchRange(ctx context.Context, c *http.Client, r *Release, off, size int64, w io.Writer, p func(int64)) (int64, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stall := time.AfterFunc(stallTime, cancel)
+	defer stall.Stop()
+	req, err := http.NewRequestWithContext(ctx, "GET", r.URL, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("User-Agent", "RedSand-Setup")
+	want := fmt.Sprintf("bytes %d-%d/%d", off, off+size-1, r.Size)
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+size-1))
+	q, err := c.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer q.Body.Close()
+	if q.StatusCode == 200 || q.StatusCode == 206 && q.Header.Get("Content-Range") != want {
+		return 0, errNoRange
+	}
+	if q.StatusCode != 206 {
+		return 0, httpError{q.StatusCode}
+	}
+	n, err := copyCtx(ctx, w, io.LimitReader(q.Body, size), func(n int64) {
+		stall.Reset(stallTime)
+		p(n)
+	})
+	if err == nil && n != size {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
+// 用本机已有的部分和下载来的部分拼出新版本，再换上。
+func installParts(ctx context.Context, pl *delta.Plan, part, dir, version string, p Progress) (*Manifest, error) {
+	return replace(dir, version, func(stage string) ([]string, error) {
+		return pl.Names(), pl.Build(ctx, part, stage, p)
+	})
 }
 
 func verify(ctx context.Context, path string, r *Release, p Progress) error {
@@ -451,7 +634,7 @@ func unpackedSize(path string) (int64, error) {
 	return n, err
 }
 
-// 先完整解压到 .new，再逐个改名换上；中途失败就换回原来的文件。
+// 先在 .new 里准备好全部文件，再逐个改名换上；中途失败就换回原来的文件。
 func install(ctx context.Context, zipPath, dir, version string, p Progress) (*Manifest, error) {
 	z, err := zip.OpenReader(zipPath)
 	if err != nil {
@@ -462,6 +645,24 @@ func install(ctx context.Context, zipPath, dir, version string, p Progress) (*Ma
 	if err != nil {
 		return nil, err
 	}
+	return replace(dir, version, func(stage string) (files []string, err error) {
+		done := int64(0)
+		for _, e := range list {
+			to := filepath.Join(stage, filepath.FromSlash(e.rel))
+			if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+				return nil, err
+			}
+			if err := extract(ctx, e.f, to, func(n int64) { p(done+n, total) }); err != nil {
+				return nil, err
+			}
+			done += int64(e.f.UncompressedSize64)
+			files = append(files, e.rel)
+		}
+		return
+	})
+}
+
+func replace(dir, version string, fill func(stage string) ([]string, error)) (*Manifest, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -470,27 +671,24 @@ func install(ctx context.Context, zipPath, dir, version string, p Progress) (*Ma
 		return nil, err
 	}
 	defer os.RemoveAll(stage)
+	files, err := fill(stage)
+	if err != nil {
+		return nil, err
+	}
 	m := &Manifest{Version: version}
-	done := int64(0)
-	for _, e := range list {
-		to := filepath.Join(stage, filepath.FromSlash(e.rel))
-		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-			return nil, err
+	for _, f := range files { // 更新程序可能正开着，卸载时单独处理，不记进清单
+		if f != setupName {
+			m.Files = append(m.Files, f)
 		}
-		if err := extract(ctx, e.f, to, func(n int64) { p(done+n, total) }); err != nil {
-			return nil, err
-		}
-		done += int64(e.f.UncompressedSize64)
-		m.Files = append(m.Files, e.rel)
 	}
 	old := readManifest(dir)
-	if err := swap(stage, dir, m.Files); err != nil {
+	if err := swap(stage, dir, files); err != nil {
 		return nil, err
 	}
 	if old != nil {
 		m.Firewall = old.Firewall
 		keep := map[string]bool{}
-		for _, f := range m.Files {
+		for _, f := range files {
 			keep[strings.ToLower(f)] = true
 		}
 		for _, f := range old.Files { // 新版本不再需要的文件
@@ -642,4 +840,9 @@ func parseProxy(s string) *url.URL {
 	return u
 }
 
-func mb(n int64) string { return fmt.Sprintf("%d MB", (n+(1<<19))>>20) }
+func mb(n int64) string {
+	if n < 10<<20 {
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	}
+	return fmt.Sprintf("%d MB", (n+(1<<19))>>20)
+}

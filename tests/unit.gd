@@ -153,6 +153,49 @@ func _ready() -> void:
 	# --- 指令 ---
 	var br: TeamBrain = g.brain[0]
 	ok(g.chars[2].controller == null, "测试机器人无控制器")
+	# --- 赛制与加时 ---
+	fresh(1)
+	g.set_length(5)
+	ok(g.target == 5 and g.next_swap == 4, "先赢 5 回合：第 4 回合后换边")
+	g.round_no = 4
+	g.score = [4, 3]
+	g.state = Game.State.LIVE
+	g._end_round(1 if not g.swapped else 0, "elim")
+	ok(g.score == [4, 4] and g.target == 8 and g.next_swap == 4, "4:4 进入加时 %s 目标 %d" % [str(g.score), g.target])
+	g.round_no = 8
+	g.next_swap = 8
+	g._start_round()
+	ok(g.next_swap == 11 and g.chars[0].money == 10000, "加时每 3 回合换边，资金 10000")
+	# --- 阵亡信息与命中提示 ---
+	fresh(2)
+	g.state = Game.State.LIVE
+	var me: Character = g.chars[0]
+	var foes := g.team_chars(1 - me.team)
+	g.player = me
+	var reps := []
+	var got := []
+	g.died.connect(func(r: Dictionary) -> void: reps.append(r))
+	g.dealt.connect(func(a: int, hd: bool, kl: bool) -> void: got.append([a, hd, kl]))
+	g.clock = 5.0
+	g.damage(foes[0], me, 30, "k47", 1, Vector3.FORWARD)
+	g.damage(foes[0], me, 10, "k47", 1, Vector3.FORWARD)      # 同一时刻的弹丸
+	g.clock = 6.0
+	g.damage(foes[1], me, 400, "k47", 0, Vector3.FORWARD)
+	ok(got == [[30, false, false], [10, false, false], [100, true, true]], "命中提示 %s" % str(got))
+	g.damage(me, foes[1], 20, "g9", 1, Vector3.FORWARD)
+	g.clock = 7.0
+	g.damage(me, foes[0], 400, "n96", 0, Vector3.FORWARD, true)
+	ok(reps.size() == 1 and reps[0].by == foes[0].cid and reps[0].w == "n96" and reps[0].head and reps[0].wall and reps[0].hp == 60, "阵亡信息 %s" % str(reps))
+	ok(reps[0].rows == [[foes[0].cid, 40, 1, 80, 1], [foes[1].cid, 100, 1, 20, 1]], "互相伤害 %s" % str(reps[0].rows))
+	# --- 掉线的人回到原位 ---
+	fresh(3)
+	var seat: Character = g.chars[4]
+	seat.kills = 7
+	var other: Character = g.join(77, "新人", -1, [0, 1, 2, 4, 5])
+	ok(other.cid == 3, "新人避开留着的位置 %d" % other.cid)
+	ok(g.join(78, "旧人", 4) == seat and seat.is_player and seat.kills == 7 and seat.peer == 78, "回到原位，战绩还在")
+	g.leave(77)
+	g.leave(78)
 	# 界面字体是子集：界面里用到的字都要在里面
 	var font: Font = load("res://assets/fonts/ui.ttf")
 	var miss := {}

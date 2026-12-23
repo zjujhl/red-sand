@@ -81,7 +81,7 @@ jobs:
           test -n "$(ls .godot/imported)"
       - name: 测试
         run: |
-          (cd tools/installer && go test .)
+          (cd tools/installer && go test ./...)
           godot --headless --path . res://tests/unit.tscn -- map=town
           godot --headless --path . res://tests/unit.tscn -- map=port
           godot --headless --path . res://tests/ui.tscn
@@ -99,6 +99,7 @@ jobs:
           name: RedSand
           path: |
             build/RedSand-*.zip
+            build/RedSand-*.json.gz
             build/RedSand-Setup.exe
             build/notes.md
           compression-level: 0
@@ -111,6 +112,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: 安装程序测试
+        run: |
+          cd tools/installer
+          go test .
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: RedSand
@@ -122,6 +130,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Expand-Archive "build/RedSand-$env:V-windows.zip" game
+          if (-not (Test-Path 'game/RedSand/更新或卸载.exe')) { throw '包里没有更新程序' }
           $exe = (Resolve-Path game/RedSand/RedSand.exe).Path
           $i = (Get-Item $exe).VersionInfo
           "$($i.ProductName) $($i.FileVersion)"
@@ -158,4 +167,4 @@ jobs:
           cd build
           gh release create "v$V" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "赤砂行动 $V" --notes-file notes.md \
-            "RedSand-$V-windows.zip" RedSand-Setup.exe RedSand-Setup.zip
+            "RedSand-$V-windows.zip" RedSand-Setup.exe RedSand-Setup.zip "RedSand-$V-index.json.gz"

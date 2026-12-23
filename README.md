@@ -6,7 +6,7 @@
 
 在[发布页](https://github.com/zjujhl/red-sand/releases)下载，二选一（需要 64 位 Windows 10/11）：
 
-- **RedSand-Setup.exe（推荐）**：约 8 MB 的联网安装程序。自动从发布页下载最新版（约 300 MB，断线会接着下）、核对 SHA-256、安装并建好快捷方式，不需要管理员权限。以后更新或卸载，打开开始菜单里的“更新或卸载”。
+- **RedSand-Setup.exe（推荐）**：约 8 MB 的联网安装程序。自动从发布页下载最新版（约 300 MB，断线会接着下）、核对 SHA-256、安装并建好快捷方式，不需要管理员权限。以后更新或卸载，打开开始菜单里的“更新或卸载”；更新只下载有变化的部分，不行时自动改为完整下载。
 - **RedSand-版本号-windows.zip**：解压后双击 `RedSand.exe`。
 
 安装程序和游戏都没有代码签名，Windows 提示“已保护你的电脑”时，点“更多信息 → 仍要运行”。
@@ -18,7 +18,8 @@
 ## 玩法
 
 - 进攻方在 A 或 B 包点安放炸药包（40 秒引爆），防守方阻止或拆除。
-- 先赢 13 回合获胜，第 12 回合后攻守互换，12:12 进入加时。
+- 默认先赢 13 回合获胜，第 12 回合后攻守互换，12:12 进入加时；也可以选先赢 5、7 或 9 回合的短局。
+- 打中、爆头、击杀有提示音和准星标记（可在设置里关闭）；阵亡后显示对手、武器、距离和互相造成的伤害。
 - 每回合开始可在出生点按 `B` 购买武器、护甲、投掷物。
 - 两张地图：沙漠小镇“赤砂小镇”，晨雾货运码头“北辰港”。
 - 可以用 F1–F5 指挥机器人队友；阵亡后可以接管还活着的队友继续打。
@@ -105,9 +106,10 @@ godot --headless --path . res://tests/ui.tscn                      # 菜单、�
 godot --headless --path . res://tests/hitbox.tscn                  # 命中盒与模型是否对齐
 tests/net.sh rules 2 lag=30 jit=15 loss=0.03                       # 联机：1 房主 + 2 加入者走完整流程（可模拟延迟、抖动、丢包）
 tests/net.sh late 2                                                # 联机：比赛开始后加入
+tests/net.sh rejoin 2                                              # 联机：掉线重连回原位、快速重进、移出玩家
 tests/net.sh dm 2 secs=45 map=port                                 # 联机：预测、插值、命中判定的准确度
 MAP=port tests/sims.sh /tmp/sims 10 "1 1" "1 2" "1 3"                       # 机器人对战统计（回合数、"难度 种子"）
-(cd tools/installer && go test .)                                  # 安装程序：断线续传、校验、更新回滚、卸载；REAL=1 时另查真实发布页
+(cd tools/installer && go test ./...)                              # 安装程序：断线续传、校验、增量更新、回滚、卸载；REAL=1 时另查真实发布页
 tests/shots.sh /tmp/shots hold hud fight menu range                # 截图（Linux，需要 xvfb）
 ```
 

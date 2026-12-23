@@ -36,6 +36,8 @@ func start(d: Dictionary) -> void:
 	round_no = d.round_no
 	state = d.state
 	score = d.score
+	first_to = d.first_to
+	target = d.target
 	last_rx = Time.get_ticks_msec()
 	for t in 2:
 		brain[t].game = self
@@ -367,6 +369,10 @@ func _event(e: Array) -> void:
 			chars[e[1]].model.on_hurt()
 		"hurt":
 			player.hurt.emit(e[1], e[2])
+		"dealt":
+			dealt.emit(e[1], e[2], e[3])
+		"died":
+			died.emit(e[1])
 		"kill":
 			var v := chars[e[1]]
 			if v.alive:
@@ -381,6 +387,7 @@ func _event(e: Array) -> void:
 			v.global_position = Vector3(0, -60, 0)
 			v.reset_physics_interpolation()
 		"round":
+			target = e[1]
 			_sweep()
 			round_began.emit()
 			if dm:

@@ -35,6 +35,8 @@ var skip := 0              # 正在执行该玩家的命令：他已自行预测
 var driving := 0           # 正在执行谁的命令
 var tick := 0              # 房主时间，单位为物理帧，跨对局递增
 var joined_ip := ""
+var retry_to := ""         # 比赛中意外掉线时，可以重连的地址
+var refused := false       # 最近一次断开是房主拒绝或移出，不必重试
 
 var _udp: PacketPeerUDP    # 房主：应答搜索；其他人：发出搜索
 var _finding := false
@@ -42,6 +44,10 @@ var _find_t := 0.0
 var _ping_t := 0.0
 var _links := {}           # 当前连着的编号 -> 尚未报到的时长（秒）
 var _budget := {}          # 编号 -> 还能处理几条请求（每秒补充，防止刷消息拖慢房主）
+var _tokens := {}          # 房主：编号 -> 身份
+var _banned := {}          # 房主：被移出的身份，房间关闭前不能再进
+var _heard := {}           # 房主：编号 -> 最近收到消息的毫秒
+var _addr := ""
 var _up := false           # 加入者：房主已载入完
 var _in := false           # 加入者：自己已载入完
 var _old: ENetMultiplayerPeer     # 刚关闭的连接：再保持片刻，丢包时重发告别消息
@@ -120,7 +126,7 @@ func open_room() -> String:
 	peer.peer_disconnected.connect(_on_gone)
 	mode = Mode.HOST
 	var n := clean_name(Settings.player_name)
-	lobby = {room = n + " 的房间", map = Settings.map_id, dm = Settings.net_dm, minutes = Settings.dm_minutes, per_team = Settings.bots_per_team, diff = Settings.difficulty,
+	lobby = {room = n + " 的房间", map = Settings.map_id, dm = Settings.net_dm, first_to = Settings.first_to, minutes = Settings.dm_minutes, per_team = Settings.bots_per_team, diff = Settings.difficulty,
 		bots = Settings.net_bots, started = false, players = [{peer = 1, name = n, team = mini(Settings.team, 1), ready = true, ping = 0}]}
 	_udp = PacketPeerUDP.new()
 	for p in FIND_PORTS:
@@ -148,6 +154,9 @@ func join_room(address: String) -> String:
 	peer.peer_disconnected.connect(_on_gone)
 	mode = Mode.CLIENT
 	joined_ip = at[0]
+	_addr = address
+	retry_to = ""
+	refused = false
 	_greeted = false
 	_waiting = 12.0            # 房主可能正在载入地图，几秒内答不了话
 	return ""
@@ -177,6 +186,9 @@ func close() -> void:
 	_late.clear()
 	_links.clear()
 	_budget.clear()
+	_tokens.clear()
+	_banned.clear()
+	_heard.clear()
 	skip = 0
 	driving = 0
 	stop_find()
@@ -186,8 +198,9 @@ func _end_old() -> void:
 		_old.close()
 	_old = null
 
-func _fail(why: String) -> void:
+func _fail(why: String, again := "") -> void:
 	close()
+	retry_to = again
 	lost.emit(why)
 
 func _on_link(id: int) -> void:
@@ -200,20 +213,38 @@ func _on_link(id: int) -> void:
 func _on_gone(id: int) -> void:
 	_links.erase(id)
 	_budget.erase(id)
+	_heard.erase(id)
 	if mode == Mode.CLIENT:
-		_fail.call_deferred("与房主的连接已断开")
+		_fail.call_deferred("与房主的连接已断开", _addr if lobby.get("started", false) else "")
 		return
 	_drop.call_deferred(id)
 
-func _drop(id: int) -> void:
+func _drop(id: int, how := "离开了") -> void:
 	var p := player(id)
 	if p.is_empty():
 		return
 	lobby.players.erase(p)
 	if host:
-		host.on_leave(id)
-	say_system("%s 离开了" % p.name)
+		host.on_leave(id, _tokens.get(id, ""))
+	_tokens.erase(id)
+	say_system("%s %s" % [p.name, how])
 	push_lobby()
+
+## 房主把人移出房间；房间关闭前他不能再进来
+func kick(id: int) -> void:
+	if mode != Mode.HOST or id == 1 or player(id).is_empty():
+		return
+	if _tokens.get(id, "") != "":
+		_banned[_tokens[id]] = true
+	_direct(["no", "你被房主移出了房间"], id)
+	_drop(id, "被房主移出了房间")
+	_cut(id)
+
+## 留一点时间让最后的消息送到，再断开
+func _cut(id: int) -> void:
+	get_tree().create_timer(0.5, true).timeout.connect(func() -> void:
+		if mode == Mode.HOST and peer and player(id).is_empty() and _links.has(id):
+			peer.disconnect_peer(id))
 
 # ---------- 房间（房主） ----------
 
@@ -414,6 +445,7 @@ func _physics_process(dt: float) -> void:
 			_greeted = true
 			_waiting = 15.0
 			_patience(1, false)
+			send(["id", Settings.net_token])      # 单独发，旧版房主会忽略它，仍能答复版本不一致
 			send(["hello", version, clean_name(Settings.player_name)])
 		if _waiting > 0.0:
 			_waiting -= dt
@@ -461,6 +493,7 @@ func _physics_process(dt: float) -> void:
 func _allow(from: int, b: PackedByteArray) -> bool:
 	if b.size() > MAX_ASK or not _links.has(from):
 		return false
+	_heard[from] = Time.get_ticks_msec()
 	if b[0] == 0:
 		if _budget[from] < 1.0:
 			return false
@@ -480,6 +513,8 @@ func _from_client(from: int, m: Array) -> void:
 	if p.is_empty():
 		if m[0] == "hello" and _is(m, [TYPE_STRING, TYPE_STRING]):
 			_welcome(from, m[1], m[2])
+		elif m[0] == "id" and _is(m, [TYPE_STRING]) and m[1].length() == 32:
+			_tokens[from] = m[1]
 		return
 	match m[0]:
 		"team":
@@ -508,22 +543,29 @@ func _from_client(from: int, m: Array) -> void:
 
 func _welcome(from: int, v: String, n: String) -> void:
 	var why := ""
-	if v != version:
+	var tk: String = _tokens.get(from, "")
+	# 同一个人掉线后很快回来，旧连接还没超时：先让旧的离开，把位置空出来
+	if tk != "" and lobby.started:
+		for o: Dictionary in lobby.players.duplicate():
+			if _tokens.get(o.peer, "") == tk and o.get("loaded", false) and Time.get_ticks_msec() - int(_heard.get(o.peer, 0)) > 1500:
+				_drop(o.peer)
+				_cut(o.peer)
+	if _banned.has(tk):
+		why = "你已被房主移出这个房间"
+	elif v != version:
 		why = "版本不一致：房主是 %s，你是 %s" % [version, v.substr(0, 12)]
 	elif lobby.players.size() >= MAX_PLAYERS:
 		why = "房间已满"
 	if why != "":
 		_direct(["no", why], from)
-		get_tree().create_timer(0.5, true).timeout.connect(func() -> void:
-			if mode == Mode.HOST and peer and player(from).is_empty() and _links.has(from):
-				peer.disconnect_peer(from))
+		_cut(from)
 		return
 	n = _unique(clean_name(n))
 	lobby.players.append({peer = from, name = n, team = 0 if count(0) <= count(1) else 1, ready = false, ping = 0, loaded = false})
 	_patience(from, lobby.started)
 	_direct(["yes"], from)
 	push_lobby()
-	say_system("%s 加入了房间" % n)
+	say_system("%s %s" % [n, "重新连接上了" if host and host.seat_of(tk) >= 0 else "加入了房间"])
 	if lobby.started:
 		_direct(["begin"], from)
 		if me().get("loaded", false):
@@ -538,11 +580,13 @@ func _from_host(m: Array) -> void:
 			_waiting = 0.0
 			connected.emit()
 		"no":
+			refused = true
 			_fail(str(m[1]))
 		"bye":
+			refused = true
 			_fail(str(m[1]))
 		"lobby":
-			if m[1] is Dictionary and m[1].has_all(["room", "map", "dm", "minutes", "per_team", "diff", "bots", "started", "players"]):
+			if m[1] is Dictionary and m[1].has_all(["room", "map", "dm", "minutes", "first_to", "per_team", "diff", "bots", "started", "players"]):
 				lobby = m[1]
 				lobby_changed.emit()
 		"chat":

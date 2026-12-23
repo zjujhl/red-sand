@@ -5,5 +5,5 @@ set -e
 cd "$(dirname "$0")"
 out=${1:-../../build/RedSand-Setup.exe}
 x86_64-w64-mingw32-windres --preprocessor=cpp -O coff -o rsrc_windows_amd64.syso setup.rc
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui $2" -o "$out" .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w -H windowsgui $2" -o "$out" .
 ls -l "$out"

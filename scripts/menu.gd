@@ -10,6 +10,8 @@ signal page_changed(board: bool)
 signal resume_requested
 signal quit_to_menu
 
+var _kick_ask := 0             # 等待确认移出的玩家编号
+var _players_open := false
 var mode := "main"       # main / pause / over
 var _left: VBoxContainer
 var _right: PanelContainer
@@ -66,7 +68,10 @@ func _ready() -> void:
 	_right.visible = false
 	Net.rooms_changed.connect(_fill_rooms)
 	Net.connected.connect(show_room)
-	Net.lobby_changed.connect(_fill_room)
+	Net.lobby_changed.connect(func() -> void:
+		_fill_room()
+		if _players_open and mode == "pause":
+			_fill_players())
 	Net.chat.connect(func(who: String, team: int, text: String) -> void:
 		_lines.append([who, team, text])
 		if _lines.size() > 60:
@@ -129,8 +134,48 @@ func show_pause(net := false) -> void:
 	_left.add_child(UiKit.button("操作说明", _show_help))
 	_left.add_child(UiKit.button("设置", _show_settings))
 	if net and Net.is_host():
+		_left.add_child(UiKit.button("管理玩家", _show_players))
 		_left.add_child(UiKit.button("结束比赛，回到房间", Net.end_match))
 	_left.add_child(UiKit.button(_leave_text() if net else "返回主菜单", func() -> void: quit_to_menu.emit()))
+
+## 房主：比赛中查看和移出玩家
+func _show_players() -> void:
+	_kick_ask = 0
+	_fill_players()
+
+func _fill_players() -> void:
+	var v := _panel("管理玩家")
+	_players_open = true
+	var n := 0
+	for p: Dictionary in Net.lobby.get("players", []):
+		if p.peer == 1:
+			continue
+		n += 1
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 16)
+		var l := UiKit.label(p.name, 20)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(l)
+		h.add_child(UiKit.label("%d 毫秒" % p.get("ping", 0), 17, UiKit.DIM))
+		h.add_child(_kick_button(p.peer, _fill_players))
+		v.add_child(h)
+	v.add_child(UiKit.label("移出后由机器人接替，房间关闭前他不能再进来。" if n > 0 else "房间里没有其他玩家。", 17, UiKit.DIM))
+
+## 点两次才会移出
+func _kick_button(id: int, redraw: Callable) -> Button:
+	var ask := _kick_ask == id
+	var b := UiKit.button("确定移出？" if ask else "移出", func() -> void:
+		if ask:
+			_kick_ask = 0
+			Net.kick(id)
+		else:
+			_kick_ask = id
+		redraw.call_deferred(), 15)
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.custom_minimum_size = Vector2(64, 26)
+	for k in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(k, UiKit.box(Color(UiKit.BAD, {"normal": 0.55 if ask else 0.12, "hover": 0.7 if ask else 0.35, "pressed": 0.8}[k]), Color.TRANSPARENT, 0, 3, 8))
+	return b
 
 func _leave_text() -> String:
 	return "关闭房间" if Net.is_host() else "离开房间"
@@ -174,6 +219,7 @@ func hide_menu() -> void:
 
 func _panel(title: String) -> VBoxContainer:
 	_wait = {}
+	_players_open = false
 	Net.stop_find()
 	_rooms = null
 	_room_box = null
@@ -186,6 +232,11 @@ func _panel(title: String) -> VBoxContainer:
 	v.add_child(UiKit.label(title, 27))
 	v.add_child(_spacer(2))
 	return v
+
+func _tight(s: StyleBox) -> StyleBox:
+	s.content_margin_top = 2
+	s.content_margin_bottom = 2
+	return s
 
 func _row(v: VBoxContainer, name_: String, ctl: Control) -> void:
 	var h := HBoxContainer.new()
@@ -363,7 +414,7 @@ func show_room() -> void:
 	_room_left.add_theme_constant_override("separation", 10)
 	_left.add_child(_room_left)
 	_room_box = VBoxContainer.new()
-	_room_box.add_theme_constant_override("separation", 10)
+	_room_box.add_theme_constant_override("separation", 6)
 	v.add_child(_room_box)
 	_log = RichTextLabel.new()
 	_log.custom_minimum_size.y = 100
@@ -442,24 +493,34 @@ func _fill_room() -> void:
 				Settings.difficulty = i - 1
 				Net.lobby.diff = i - 1
 			Net.push_lobby.call_deferred()))
+		if not lb.dm:
+			_row(_room_box, "先赢几回合", _choice(Settings.LENGTHS.map(func(x: int) -> String: return str(x)), Settings.LENGTHS.find(lb.first_to), func(i: int) -> void:
+				Settings.first_to = Settings.LENGTHS[i]
+				Net.set_option.call_deferred("first_to", Settings.LENGTHS[i])))
 		if lb.bots:
 			_row(_room_box, "每队补到", _choice(["1 人", "2 人", "3 人", "4 人", "5 人"], lb.per_team - 1, func(i: int) -> void:
 				Settings.bots_per_team = i + 1
 				Net.set_option.call_deferred("per_team", i + 1)))
 	else:
-		var s := "%s   ·   %s" % [maps[maxi(ids.find(lb.map), 0)], "死亡竞赛 %d 分钟" % lb.minutes if lb.dm else "爆破，先赢 13 回合"]
+		var s := "%s   ·   %s" % [maps[maxi(ids.find(lb.map), 0)], "死亡竞赛 %d 分钟" % lb.minutes if lb.dm else "爆破，先赢 %d 回合" % lb.first_to]
 		s += "   ·   每队 %d 人，空位由%s机器人补上" % [lb.per_team, ["简单", "普通", "困难"][clampi(lb.diff, 0, 2)]] if lb.bots else "   ·   不补机器人"
 		_room_box.add_child(UiKit.label(s, 19, UiKit.ACC))
+	if own:                     # 选项多，行压紧些，聊天框才不会被挤出屏幕
+		for r in _room_box.get_children():
+			for b: Button in r.get_child(1).get_children():
+				b.custom_minimum_size.y = 36
+				for k in ["normal", "hover", "pressed", "hover_pressed"]:
+					b.add_theme_stylebox_override(k, _tight(theme.get_stylebox(k, "Button").duplicate()))
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 20)
 	_room_box.add_child(h)
 	for t in 2:
 		var col := VBoxContainer.new()
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		col.add_theme_constant_override("separation", 5)
+		col.add_theme_constant_override("separation", 4)
 		h.add_child(col)
 		var top := HBoxContainer.new()
-		top.custom_minimum_size.y = 48
+		top.custom_minimum_size.y = 40
 		col.add_child(top)
 		var hd := UiKit.label("%s  %d/5" % [["进攻方", "防守方"][t], Net.count(t)], 20, Game.TEAM_COLORS[t])
 		hd.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -470,8 +531,8 @@ func _fill_room() -> void:
 		var list: Array = lb.players.filter(func(p: Dictionary) -> bool: return p.team == t)
 		for i in 5:
 			var pc := PanelContainer.new()
-			pc.add_theme_stylebox_override("panel", UiKit.box(Color(1, 1, 1, 0.06 if i < list.size() else 0.02), Color.TRANSPARENT, 0, 3, 12))
-			pc.custom_minimum_size.y = 32
+			pc.add_theme_stylebox_override("panel", _tight(UiKit.box(Color(1, 1, 1, 0.06 if i < list.size() else 0.02), Color.TRANSPARENT, 0, 3, 12)))
+			pc.custom_minimum_size.y = 33
 			col.add_child(pc)
 			var r := HBoxContainer.new()
 			pc.add_child(r)
@@ -483,6 +544,8 @@ func _fill_room() -> void:
 			n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			r.add_child(n)
 			r.add_child(UiKit.label("房主" if p.peer == 1 else ("已准备" if p.ready else "未准备"), 16, UiKit.GOOD if p.ready else UiKit.DIM))
+			if own and p.peer != 1:
+				r.add_child(_kick_button(p.peer, _fill_room))
 
 func _show_practice() -> void:
 	var v := _panel("训练场")
@@ -511,8 +574,15 @@ func _show_setup() -> void:
 	_row(v, "阵营", _choice(["进攻方", "防守方", "随机"], Settings.team, func(i: int) -> void: Settings.team = i))
 	_row(v, "机器人难度", _choice(["简单", "普通", "困难"], Settings.difficulty, func(i: int) -> void: Settings.difficulty = i))
 	_row(v, "每队人数", _choice(["1", "2", "3", "4", "5"], Settings.bots_per_team - 1, func(i: int) -> void: Settings.bots_per_team = i + 1))
-	v.add_child(UiKit.label("先赢 13 回合获胜，第 12 回合后攻守互换，12:12 进入加时。", 17, UiKit.DIM))
+	var tip := UiKit.label(_length_tip(Settings.first_to), 17, UiKit.DIM)
+	_row(v, "先赢几回合", _choice(Settings.LENGTHS.map(func(x: int) -> String: return str(x)), Settings.LENGTHS.find(Settings.first_to), func(i: int) -> void:
+		Settings.first_to = Settings.LENGTHS[i]
+		tip.text = _length_tip(Settings.first_to)))
+	v.add_child(tip)
 	_start_button(v, "进入比赛", func() -> void: start_requested.emit())
+
+func _length_tip(n: int) -> String:
+	return "先赢 %d 回合获胜，第 %d 回合后攻守互换，%d:%d 进入加时。" % [n, n - 1, n - 1, n - 1]
 
 func _settings_tabs(v: VBoxContainer, cur: int) -> void:
 	if mode == "room":
@@ -605,6 +675,8 @@ func _show_settings() -> void:
 		Settings.volume = x
 		Settings.apply()))
 	_row(v, "显示帧率", _choice(["关", "开"], int(Settings.show_fps), func(i: int) -> void: Settings.show_fps = i == 1))
+	_row(v, "命中标记", _choice(["关", "开"], int(Settings.hit_marker), func(i: int) -> void: Settings.hit_marker = i == 1))
+	_row(v, "命中提示音", _choice(["关", "开"], int(Settings.hit_sound), func(i: int) -> void: Settings.hit_sound = i == 1))
 	_row(v, "准星颜色", _choice(["绿", "青", "黄", "粉", "白"], Settings.crosshair_color, func(i: int) -> void: Settings.crosshair_color = i))
 	_row(v, "动态准星", _choice(["关", "开"], int(Settings.crosshair_dynamic), func(i: int) -> void: Settings.crosshair_dynamic = i == 1))
 

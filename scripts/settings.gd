@@ -17,6 +17,8 @@ var vsync := false
 var crosshair_color := 0
 var crosshair_dynamic := true
 var show_fps := true
+var hit_marker := true     # 打中敌人时准星处的标记
+var hit_sound := true      # 打中、爆头、击杀的提示音
 var difficulty := 1
 var team := 2               # 0 T 1 CT 2 随机
 var bots_per_team := 5
@@ -25,15 +27,18 @@ var practice_mode := 2      # 靶子 0 静止 1 移动 2 混合
 var practice_count := 4
 var practice_armor := false
 var dm_minutes := 10
+var first_to := 13         # 爆破：先赢几回合
 var player_name := ""      # 联机时显示的名字
+var net_token := ""        # 随机生成的身份，只发给所在房间的房主：断线后凭它回到原位
 var net_dm := false
 var net_bots := true
 var last_ip := ""
 
 const CROSS_COLORS: Array[Color] = [Color(0.35, 1.0, 0.45), Color(0.3, 0.95, 1.0), Color(1.0, 0.95, 0.35), Color(1.0, 0.45, 0.9), Color.WHITE]
 const SCALES: Array[int] = [50, 60, 75, 85, 100]
+const LENGTHS: Array[int] = [5, 7, 9, 13]
 const CAPS: Array[int] = [60, 120, 144, 240, 0]
-const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_dm", "net_bots", "last_ip"]
+const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "last_ip"]
 
 func _ready() -> void:
 	binds = default_binds()
@@ -47,6 +52,9 @@ func _ready() -> void:
 	_check()
 	if player_name == "":
 		player_name = "玩家%d" % randi_range(10, 99)
+	if net_token.length() != 32:
+		net_token = Crypto.new().generate_random_bytes(16).hex_encode()
+		save()
 	apply_binds()
 	apply()
 
@@ -62,6 +70,8 @@ func _check() -> void:
 		render_scale = 100
 	if fps_cap not in CAPS:
 		fps_cap = 0
+	if first_to not in LENGTHS:
+		first_to = 13
 	if dm_minutes not in [5, 10, 15]:
 		dm_minutes = 10
 	if not GameMap.LIST.any(func(m: Dictionary) -> bool: return m.id == map_id):

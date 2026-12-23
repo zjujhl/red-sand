@@ -15,6 +15,8 @@ var map_id := ""
 var amb := AudioStreamPlayer.new()
 var _loading: Control
 var _chat: LineEdit          # 联机时的聊天输入框
+var _retrying := false        # 正在自动重连
+var _retry_why := ""
 var _net_gen := 0            # 第几次联机开局；载入途中又变了就放弃旧的
 
 func _ready() -> void:
@@ -175,6 +177,7 @@ func start_match(kind := "") -> void:
 		Dummy.armored = Settings.practice_armor
 		game.start_practice(side, Settings.practice_count)
 	else:
+		game.set_length(Settings.first_to)
 		game.start_match(side, Settings.bots_per_team, Settings.difficulty, true, Settings.dm_minutes if kind == "dm" else 0.0)
 	_enter()
 
@@ -238,6 +241,7 @@ func _net_begin() -> void:
 	h.game = game
 	game.add_child(h)
 	Net.host = h
+	game.set_length(lb.first_to)
 	game.start_net(lb.players, lb.per_team, lb.diff, lb.minutes if lb.dm else 0.0, lb.bots)
 	for p: Dictionary in lb.players:
 		if p.peer != 1 and p.loaded:
@@ -270,10 +274,45 @@ func _net_back() -> void:
 	menu_cam.make_current()
 
 func _net_lost(why: String) -> void:
-	_net_gen += 1
-	_loading.visible = false
+	if _retrying:
+		_retry_why = why
+		return
+	var again := Net.retry_to
 	to_menu()
-	menu.show_lan(why, true)
+	if again != "":
+		_reconnect(again)
+	else:
+		menu.show_lan(why, true)
+
+## 比赛中掉线：自动重试，成功后由正常的中途加入流程进场，回到原来的位置
+func _reconnect(addr: String) -> void:
+	_net_gen += 1
+	var gen := _net_gen
+	var end := Time.get_ticks_msec() + 25000
+	_retrying = true
+	_retry_why = ""
+	_cover("与房主的连接断开了，正在重新连接 …", true)
+	while gen == _net_gen and Time.get_ticks_msec() < end:
+		if Net.join_room(addr) != "":
+			break
+		while gen == _net_gen and Net.mode == Net.Mode.CLIENT and Net.me().is_empty() and Time.get_ticks_msec() < end:
+			await get_tree().process_frame
+		if gen != _net_gen:
+			break
+		if not Net.me().is_empty():
+			_retrying = false
+			if not Net.lobby.started:            # 房主已经回到房间
+				_loading.visible = false
+				menu.show_room()
+			return
+		if Net.refused:
+			break
+		await get_tree().create_timer(1.0, true).timeout
+	_retrying = false
+	if gen == _net_gen:
+		var why := _retry_why if Net.refused else "与房主的连接断开了，没能重新连上"
+		to_menu()
+		menu.show_lan(why, true)
 
 func _make_chat() -> LineEdit:
 	var e := LineEdit.new()

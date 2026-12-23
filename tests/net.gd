@@ -66,6 +66,8 @@ func _ready() -> void:
 		await _bots()
 	elif A.kind == "over":
 		await _over()
+	elif A.kind == "rejoin":
+		await _rejoin()
 	elif A.role == "host":
 		if A.kind == "rules":
 			await _host_rules()
@@ -479,8 +481,84 @@ func _over() -> void:
 		ok(not Net.active() and main.menu.mode == "main" and not main._loading.visible, "从等待画面离开")
 		return
 	t0 = Time.get_ticks_msec()
-	ok(await until(func() -> bool: return not Net.active(), 40), "发现房主崩溃")
-	ok(Time.get_ticks_msec() - t0 < 22000 and main.menu.visible and not main._loading.visible, "%.0f 秒后回到联机页" % ((Time.get_ticks_msec() - t0) / 1000.0))
+	ok(await until(func() -> bool: return main._retrying, 22), "%.0f 秒后发现房主崩溃，开始重连" % ((Time.get_ticks_msec() - t0) / 1000.0))
+	ok(await until(func() -> bool: return not main._retrying, 30) and not Net.active() and main.menu.visible and not main._loading.visible, "连不上就回到联机页")
+
+# ---------- 掉线重连回原位、快速重进、移出玩家 ----------
+
+func _rejoin() -> void:
+	if A.role == "host":
+		Settings.net_bots = true
+		Settings.bots_per_team = 3
+		Settings.first_to = 5
+		await open()
+		Net.start_match()
+		ok(await until(func() -> bool: return main.game != null and Net.host.live.size() == 2, 60), "开局")
+		var g: Game = main.game
+		for c in g.chars:                 # 机器人不动手
+			if not c.is_player:
+				c.controller.set_physics_process(false)
+		ok(g.target == 5, "先赢 5 回合")
+		var a := g.chars.filter(func(c: Character) -> bool: return c.display_name == "一号")[0] as Character
+		var b := g.chars.filter(func(c: Character) -> bool: return c.display_name == "二号")[0] as Character
+		var cid := a.cid
+		a.kills = 6
+		a.deaths = 2
+		a.money = 4321
+		g.time_left = 60.0                # 一直在准备时间，不会结束回合
+		await wait(1.0)
+		Net.say("cut")
+		ok(await until(func() -> bool: return not a.is_player, 25), "发现掉线，机器人接替")
+		ok(Net.host.seats.values()[0][0] == cid, "留着位置")
+		g.time_left = 60.0
+		ok(await until(func() -> bool: return a.is_player and a.display_name == "一号", 40), "自动重连回到原位")
+		ok(a.kills == 6 and a.deaths == 2 and a.money == 4321, "战绩和金钱还在 %d/%d $%d" % [a.kills, a.deaths, a.money])
+		await wait(1.5)
+		Net.say("crash")
+		g.time_left = 60.0
+		var was := a.peer
+		ok(await until(func() -> bool: return a.is_player and a.peer != was and a.peer > 1, 30), "没等超时就重新进来，仍是原位")
+		ok(Net.lobby.players.size() == 3, "没有多出一个人")
+		await wait(2.0)
+		Net.say("kick")
+		await wait(0.3)
+		Net.kick(b.peer)
+		ok(not b.is_player and Net.lobby.players.size() == 2, "移出后机器人接替")
+		await wait(3.5)
+		ok(not Net.lobby.players.any(func(x: Dictionary) -> bool: return x.name.begins_with("二号")), "移出的人进不来")
+		return
+	Settings.player_name = "一号" if A.id == "1" else "二号"
+	Settings.net_token = ("%032d" % int(A.id))
+	await find()
+	ok(await until(func() -> bool: return main.game != null and main.game.player.alive, 60), "进场")
+	ok(main.game.target == 5, "赛制同步")
+	var addr := Net._addr
+	if A.id == "2":
+		ok(await until(func() -> bool: return heard("kick"), 90), "等到移出")
+		ok(await until(func() -> bool: return not Net.active(), 3) and main.menu.visible and not main._retrying, "被移出后回到联机页")
+		Net.join_room(addr)
+		ok(await until(func() -> bool: return not Net.active(), 8) and Net.refused, "再进被拒绝")
+		return
+	var cid: int = main.game.player.cid
+	ok(await until(func() -> bool: return heard("cut"), 20), "准备断网")
+	Net.set_physics_process(false)            # 相当于拔网线
+	await wait(16.0)
+	Net.set_physics_process(true)
+	ok(await until(func() -> bool: return main._retrying, 10) and main._loading.visible, "发现断线，自动重连")
+	ok(await until(func() -> bool: return main.game != null and main.game.player.alive, 40) and not main._loading.visible, "自动回到比赛")
+	ok(main.game.player.cid == cid and main.game.player.kills == 6 and main.game.target == 5, "还是原来的位置和战绩")
+	ok(await until(func() -> bool: return heard("crash"), 20), "准备强退")
+	var zombie := Net.peer                    # 旧连接留着不动，房主收不到告别
+	zombie.peer_disconnected.disconnect(Net._on_gone)
+	Net.peer = null
+	await wait(2.0)
+	main.to_menu()
+	ok(Net.join_room(addr) == "", "重新进入")
+	ok(await until(func() -> bool: return main.game != null and main.game.player.alive, 40), "很快回到比赛")
+	ok(main.game.player.cid == cid, "仍是原位")
+	ok(await until(func() -> bool: return heard("kick"), 20), "看到移出")
+	await wait(2.5)
+	ok(Net.active() and main.game.chars.filter(func(c: Character) -> bool: return c.is_player).size() == 2, "自己不受影响")
 
 # ---------- 不补机器人，第三人在比赛开始后加入 ----------
 

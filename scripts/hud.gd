@@ -19,6 +19,11 @@ var _money_shown := 0.0
 var _white := 0.0
 var _vignette: GradientTexture2D
 var nums: Array = []          # 训练场伤害数字 {pos, n, head, t, off}
+var _got := {}                # 这一帧打中的结果，多颗弹丸合并 {n, head, kill}
+var mark := {}                # 命中标记 {head, kill, t}
+var rep := {}                 # 阵亡信息
+var _rep_t := 0.0
+var _blind := 0.0
 var chat: Array = []          # 无线电 {who, team, text, t}
 
 func setup(g: Game, p: PlayerControl) -> void:
@@ -53,6 +58,11 @@ func setup(g: Game, p: PlayerControl) -> void:
 						q.head = q.head or head
 						return
 				nums.append({v = v, pos = v.head_pos() + Vector3.UP * 0.25, n = n, head = head, t = 1.1, off = randf_range(-14, 14)}))
+	game.dealt.connect(func(n: int, head: bool, kill: bool) -> void:
+		_got = {n = _got.get("n", 0) + n, head = _got.get("head", false) or head, kill = _got.get("kill", false) or kill})
+	game.died.connect(func(r: Dictionary) -> void:
+		rep = r
+		_rep_t = 0.0)
 	pc.hurt.connect(func(_n: int, from: Vector3) -> void: hits.append({from = from, t = 1.4}))
 	var gr := Gradient.new()
 	gr.set_color(0, Color(1, 1, 1, 0))
@@ -92,12 +102,36 @@ func _process(dt: float) -> void:
 	chat = chat.filter(func(q: Dictionary) -> bool: return q.t > 0.0)
 	if not ban.is_empty():
 		ban.t += dt
+	_feedback(dt)
 	show_score = board if game.state == Game.State.OVER else Input.is_action_pressed("score")
 	var c := pc.c
 	_hp_lag = maxf(float(c.hp), move_toward(_hp_lag, c.hp, dt * 60.0))
 	_dyn = lerpf(_dyn, c.spread(), 1.0 - exp(-dt * 22.0))
 	_money_shown = lerpf(_money_shown, c.money, 1.0 - exp(-dt * 12.0))
 	queue_redraw()
+
+## 命中提示：同一帧只响一次，取最重要的一种
+func _feedback(dt: float) -> void:
+	if not mark.is_empty():
+		mark.t -= dt
+		if mark.t <= 0.0:
+			mark = {}
+	if not _got.is_empty():
+		if Settings.hit_marker and (mark.is_empty() or not mark.kill or _got.kill or mark.t < 0.25):
+			mark = {head = _got.head, kill = _got.kill, t = 0.5 if _got.kill else 0.22}
+		if Settings.hit_sound:
+			Sfx.ui("mark_head" if _got.head else "mark_hit", -5.0 if _got.head else -8.0, 0.03)
+			if _got.kill:
+				Sfx.ui("mark_kill", -6.0)
+		_got = {}
+	var b := pc.c.blind_t
+	if b > _blind + 0.8 and pc.c.alive:
+		Sfx.ui("ear_ring", lerpf(-16.0, -6.0, clampf(b / 4.0, 0.0, 1.0)))
+	_blind = b
+	if not rep.is_empty():
+		_rep_t += dt
+		if pc.c.alive and _rep_t > (3.5 if game.dm else 0.3):
+			rep = {}
 
 # ---------- 绘制工具 ----------
 
@@ -141,6 +175,7 @@ func _draw() -> void:
 		_scope(c, s)
 	if c.alive:
 		_crosshair(c, s)
+		_marker(s)
 		_ally_name(c, s)
 		_damage_dirs(c, s)
 		_status(c, s)
@@ -148,6 +183,7 @@ func _draw() -> void:
 		_progress(c, s)
 	else:
 		_spectate(c, s)
+	_death(c, s)
 	_radar(c)
 	_chat(s)
 	if game.practice:
@@ -250,6 +286,64 @@ func _crosshair(c: Character, s: Vector2) -> void:
 		var b: Vector2 = m + d * (gap + ln)
 		draw_line(a - d, b + d, Color(0, 0, 0, 0.55), 4.0)
 		draw_line(a, b, col, 2.0)
+
+## 命中标记：白色为命中，橙色为爆头，红色为击杀
+func _marker(s: Vector2) -> void:
+	if mark.is_empty():
+		return
+	var m := s * 0.5
+	var k: float = mark.t / (0.5 if mark.kill else 0.22)
+	var col := Color(1.0, 0.27, 0.18) if mark.kill else (Color(1.0, 0.72, 0.25) if mark.head else Color.WHITE)
+	var gap := 7.0 + (6.0 * (1.0 - k) if mark.kill else 0.0)
+	var ln := 10.0 if mark.kill else 7.0
+	for d in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+		var n: Vector2 = d.normalized()
+		draw_line(m + n * (gap - 1.0), m + n * (gap + ln + 1.0), Color(0, 0, 0, 0.5 * minf(k * 2.0, 1.0)), 4.5)
+		draw_line(m + n * gap, m + n * (gap + ln), Color(col, minf(k * 2.0, 1.0)), 2.2)
+
+## 阵亡信息
+func _death(c: Character, s: Vector2) -> void:
+	if rep.is_empty() or game.state == Game.State.OVER:
+		return
+	var al := 1.0
+	if c.alive:
+		al = clampf(3.5 - _rep_t, 0.0, 1.0)
+	var rows: Array = rep.rows.filter(func(r: Array) -> bool: return r[0] < game.chars.size()).slice(0, 5)
+	var w := 520.0
+	var h := 74.0 + (42.0 + rows.size() * 27.0 if not rows.is_empty() else 0.0)
+	var o := Vector2(s.x * 0.5 - w * 0.5, s.y - 126 - h)
+	var by: Character = game.chars[rep.by] if rep.by >= 0 and rep.by < game.chars.size() else null
+	var col := _team_col(by.team) if by else UiKit.BAD
+	_panel(Rect2(o, Vector2(w, h)), Color(0.04, 0.04, 0.04, 0.84 * al))
+	draw_rect(Rect2(o, Vector2(4, h)), Color(col, al))
+	var tc := Color(UiKit.TEXT, al)
+	var dc := Color(UiKit.DIM, al)
+	if by:
+		var x := o.x + 20
+		x += _text(Vector2(x, o.y + 32), by.display_name, 23, Color(col, al)) + 10
+		x += _text(Vector2(x, o.y + 32), "击倒了你", 19, tc) + 16
+		if WeaponModel.GUNS.has(rep.w):
+			var len: float = WeaponModel.GUNS[rep.w].len
+			WeaponModel.draw_icon(self, rep.w, Rect2(o.x + w - 96, o.y + 13, 78, 26) if len > 0.4 else Rect2(o.x + w - 62, o.y + 13, 44, 26), Color(1, 1, 1, 0.92 * al))
+		var how: String = Weapons.d(rep.w).name + ("  ·  爆头" if rep.head else "") + ("  ·  穿墙" if rep.wall else "") + "  ·  %.0f 米" % rep.dist
+		_text(Vector2(o.x + 20, o.y + 60), how, 17, dc)
+		_text(Vector2(o.x + w - 18, o.y + 60), "对方剩余 生命 %d  护甲 %d" % [rep.hp, rep.armor] if rep.hp > 0 else "对方也已阵亡", 17, dc, 2)
+	else:
+		_text(Vector2(o.x + 20, o.y + 32), "你已阵亡", 23, Color(col, al))
+		_text(Vector2(o.x + 20, o.y + 60), "被自己的手雷炸到" if rep.own else {"bomb": "被炸药包炸到", "fall": "从高处坠落"}.get(rep.w, "阵亡"), 17, dc)
+	if rows.is_empty():
+		return
+	var y := o.y + 76
+	draw_line(Vector2(o.x + 20, y), Vector2(o.x + w - 18, y), Color(1, 1, 1, 0.12 * al))
+	_text(Vector2(o.x + 300, y + 23), "你造成", 15, dc, 1)
+	_text(Vector2(o.x + 440, y + 23), "你受到", 15, dc, 1)
+	for r: Array in rows:
+		y += 27
+		var e: Character = game.chars[r[0]]
+		_text(Vector2(o.x + 20, y + 25), e.display_name, 18, Color(_team_col(e.team), al))
+		for k in 2:
+			var n: int = r[1 + k * 2]
+			_text(Vector2(o.x + 300 + k * 140, y + 25), "%d（%d 次）" % [n, r[2 + k * 2]] if n > 0 else "—", 18, tc if n > 0 else Color(tc, 0.35 * al), 1)
 
 ## 准星指向队友时显示名字
 func _ally_name(c: Character, s: Vector2) -> void:
@@ -537,7 +631,7 @@ func _topbar(s: Vector2) -> void:
 				draw_line(Vector2(px + 6, 25), Vector2(px - 6, 37), Color(1, 1, 1, 0.25), 2.0)
 			if c == pc.c:
 				draw_rect(r, Color(1, 1, 1, 0.75), false, 1.5)
-	_text(Vector2(x, 84), "第 %d 回合" % game.round_no, 15, UiKit.DIM, 1)
+	_text(Vector2(x, 84), "第 %d 回合 · 先赢 %d" % [game.round_no, game.target], 15, UiKit.DIM, 1)
 
 func _feed(s: Vector2) -> void:
 	var y := 24.0

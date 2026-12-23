@@ -180,6 +180,8 @@ type flaky struct {
 	errs   int // 前几次直接 502
 	stall  bool
 	apiErr bool
+	idx    []byte // 增量更新的索引
+	sent   int    // 发布包一共发出去多少字节
 }
 
 func (s *flaky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -195,25 +197,41 @@ func (s *flaky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a := func(n, st string) string {
 			return fmt.Sprintf(`{"name":%q,"size":%d,"state":%q,"digest":"sha256:%s","browser_download_url":"%s/f"}`, n, len(s.data), st, sha, host)
 		}
+		pkg := a("RedSand-0.3.0-windows.zip", "uploaded")
+		if s.idx != nil {
+			h := sha256.Sum256(s.idx)
+			pkg += fmt.Sprintf(`,{"name":"RedSand-0.3.0-index.json.gz","size":%d,"state":"uploaded","digest":"sha256:%x","browser_download_url":"%s/idx"}`, len(s.idx), h, host)
+		}
 		fmt.Fprintf(w, `[{"tag_name":"v0.9.0","draft":true,"assets":[%s]},{"tag_name":"v0.8.0","assets":[%s]},{"tag_name":"v0.3.0","assets":[%s,%s]},{"tag_name":"v0.10.0","assets":[%s]}]`,
-			a("RedSand-0.9.0-windows.zip", "uploaded"), a("RedSand-0.8.0-windows.zip", "starter"), a("RedSand-Setup.exe", "uploaded"), a("RedSand-0.3.0-windows.zip", "uploaded"), a("RedSand-Setup.exe", "uploaded"))
+			a("RedSand-0.9.0-windows.zip", "uploaded"), a("RedSand-0.8.0-windows.zip", "starter"), a("RedSand-Setup.exe", "uploaded"), pkg, a("RedSand-Setup.exe", "uploaded"))
 	case strings.HasSuffix(r.URL.Path, "/releases"):
 		fmt.Fprint(w, `<a href="/x/releases/tag/v0.2.1"><a href="/x/releases/tag/v0.3.0">`)
 	case strings.Contains(r.URL.Path, "/expanded_assets/v0.3.0"):
+		if s.idx != nil {
+			fmt.Fprintf(w, `<a href="/r/releases/download/v0.3.0/RedSand-0.3.0-index.json.gz">sha256:%x`, sha256.Sum256(s.idx))
+		}
 		fmt.Fprintf(w, `<a href="/r/releases/download/v0.3.0/RedSand-0.3.0-windows.zip">sha256:%s<a href="/r/releases/download/v0.3.0/RedSand-Setup.exe">sha256:%064d`, sha, 1)
+	case r.URL.Path == "/idx" || strings.HasSuffix(r.URL.Path, "/RedSand-0.3.0-index.json.gz"):
+		w.Write(s.idx)
 	default:
 		s.reqs++
 		if s.reqs <= s.errs {
 			w.WriteHeader(502)
 			return
 		}
-		from := 0
+		from, to := 0, len(s.data)
 		if h := r.Header.Get("Range"); h != "" && !s.noR {
-			from, _ = strconv.Atoi(strings.Split(strings.TrimPrefix(h, "bytes="), "-")[0])
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(s.data)-1, len(s.data)))
+			ft := strings.Split(strings.TrimPrefix(h, "bytes="), "-")
+			from, _ = strconv.Atoi(ft[0])
+			if ft[1] != "" {
+				to, _ = strconv.Atoi(ft[1])
+				to++
+			}
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, to-1, len(s.data)))
 			w.WriteHeader(206)
 		}
-		b := s.data[from:]
+		b := s.data[from:to]
+		s.sent += min(len(b), max(s.cut, 0)+len(b)*b2i(s.cut == 0))
 		if s.cut > 0 && len(b) > s.cut {
 			w.Write(b[:s.cut])
 			w.(http.Flusher).Flush()
@@ -224,6 +242,13 @@ func (s *flaky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Write(b)
 	}
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func serve(t *testing.T, s *flaky) *Release {

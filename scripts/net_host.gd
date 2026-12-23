@@ -12,6 +12,7 @@ var _pending: Array[int] = []
 var _queue: Array = []          # [事件, 跳过谁, 谁造成的]
 var _direct := {}               # peer -> 只给他的事件
 var _poses := {}                # cid -> Array of [tick, epoch, pos, yaw, pitch, crouch]
+var seats := {}                # 身份 -> [角色编号, 当时的钱]：掉线的人回来时接回自己的位置
 var winner := -1               # 已结束时的胜方
 var _sc := {}                   # cid -> 上次发送的计分数据
 
@@ -66,11 +67,26 @@ func on_loaded(peer: int) -> void:
 		return
 	var p := Net.player(peer)
 	if game.by_peer(peer) == null:
-		if game.join(peer, p.name) == null:
+		var c := game.join(peer, p.name, seat_of(Net._tokens.get(peer, "")), seats.values().map(func(x: Array) -> int: return x[0]))
+		if c == null:
 			return
+		var kept: Array = seats.get(Net._tokens.get(peer, ""), [])
+		if not kept.is_empty() and kept[0] == c.cid:
+			c.money = maxi(c.money, kept[1])       # 接替的机器人花掉的不算他的
+		seats.erase(Net._tokens.get(peer, ""))
+		p.team = game.group(c)
+		Net.push_lobby()
 	_pending.append(peer)
 
-func on_leave(peer: int) -> void:
+## 掉线前的位置；已被别的真人占用则为 -1
+func seat_of(token: String) -> int:
+	var cid: int = seats.get(token, [-1])[0]
+	return cid if token != "" and cid >= 0 and not game.chars[cid].is_player else -1
+
+func on_leave(peer: int, token := "") -> void:
+	var c := game.by_peer(peer)
+	if c and token != "":
+		seats[token] = [c.cid, c.money]
 	live.erase(peer)
 	_pending.erase(peer)
 	_direct.erase(peer)
@@ -233,7 +249,7 @@ func _sight() -> void:
 ## 新进场者需要的全部现状
 func full_state(peer: int) -> Dictionary:
 	var me := game.by_peer(peer)
-	return {tick = Net.tick, me = me.cid, dm = game.dm, map = game.map_id, swapped = game.swapped, round_no = game.round_no, state = game.state, winner = winner, score = game.score,
+	return {tick = Net.tick, me = me.cid, dm = game.dm, map = game.map_id, swapped = game.swapped, round_no = game.round_no, state = game.state, winner = winner, score = game.score, first_to = game.first_to, target = game.target,
 		chars = game.chars.map(char_info), scores = game.chars.map(score_info), items = game.items.map(game.item_info), bomb = game.bomb_info(),
 		smokes = game.smokes.map(func(x: Dictionary) -> Array: return [x.pos - Vector3.UP * 1.3, x.end - game.clock]),
 		history = game.history.map(game.hist_info), loadout = me.loadout}

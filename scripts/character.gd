@@ -50,7 +50,8 @@ var assists := 0
 var mvps := 0
 var alive := false
 var round_kills := 0
-var damage_from := {}      # Character -> 本回合受到其伤害，用于助攻
+var damage_from := {}      # Character -> 本回合受到其伤害，用于助攻与阵亡信息
+var hits_from := {}        # Character -> [命中次数, 最近一次的时刻]；同一枪的多颗弹丸算一次
 
 var weapons: Array = [null, null, null]   # PRIMARY SECONDARY KNIFE
 var nades: Array[String] = []
@@ -158,6 +159,7 @@ func spawn(pos: Vector3, y: float) -> void:
 	_auto_t = 0.0
 	round_kills = 0
 	damage_from.clear()
+	hits_from.clear()
 	if weapons[2] == null:
 		reset_gear()
 	for w: Weapons.Inst in weapons:

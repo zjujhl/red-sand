@@ -206,6 +206,17 @@ def impacts():
                       (thud(.25, 120, 50, .06, 700, .04, 1), 1.0, .38)), .6)
 
 
+def marks():
+    """给自己听的命中提示：短、干、不刺耳"""
+    save("mark_hit", mix(.12, (thud(.09, 260, 120, .016, 2400, .010, .7), .8, 0), (click(.04, 3400, .003, 1500), .45, .001)), .6)
+    d = .34
+    ring = sum(tone(d, f, tau) * a for f, tau, a in ((2480, .070, 1), (3710, .050, .6), (5150, .035, .35), (1540, .040, .35)))
+    save("mark_head", mix(d, (ring, .55, .001), (nz(.04, 3000, 11000) * env(.04, .004), .6, 0), (thud(.08, 280, 130, .016, 1500, .01, .5), .6, 0)), .7)
+    d = .42
+    save("mark_kill", mix(d, (thud(.16, 170, 62, .035, 900, .02, .5), .9, 0), (tone(.3, 622, .060, .004), .42, .035), (tone(.3, 1244, .035, .004), .14, .035),
+                          (tone(.3, 932, .085, .004), .46, .105), (tone(.3, 1864, .045, .004), .14, .105)), .65)
+
+
 def nades():
     d = .3
     save("nade_throw", mix(d, (click(.05, 4200, .006, 1900), .5, 0),
@@ -368,8 +379,8 @@ def noise_like(r, d):
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    only = [f for f in (guns, ambience) if f.__name__ in sys.argv[1:]]
-    for fn in only or (guns, handling, movement, impacts, nades, events, ambience):
+    only = [f for f in (guns, marks, ambience) if f.__name__ in sys.argv[1:]]
+    for fn in only or (guns, handling, movement, impacts, nades, events, ambience, marks):
         fn()
     files = sorted(f for f in os.listdir(OUT) if f.endswith(".wav"))
     print(len(files), "files", sum(os.path.getsize(os.path.join(OUT, f)) for f in files) // 1024, "KB")

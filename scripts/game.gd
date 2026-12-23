@@ -11,6 +11,8 @@ signal round_began()
 signal match_over(winner_group: int)
 signal bomb_event(kind: String)
 signal damaged(v: Character, a: Character, amount: int, head: bool)
+signal dealt(amount: int, head: bool, kill: bool)   # 本机玩家打中了敌人
+signal died(report: Dictionary)                       # 本机玩家阵亡，见 death_report
 signal radio(who: Character, text: String)
 
 const PLANT_TIME := 3.2
@@ -20,7 +22,6 @@ const FREEZE_TIME := 10.0
 const BUY_TIME := 20.0
 const POST_TIME := 5.5
 const MAX_MONEY := 16000
-const HALF := 12
 const NAMES := ["老沙", "青松", "石头", "阿飞", "铁锤", "小北", "长风", "黑子", "大鹏", "秋刀", "白狼", "山雀", "陈皮", "快刀", "夜航", "老六"]
 const TEAM_NAMES := ["赤砂武装", "蓝盾特勤"]
 const TEAM_COLORS := [Color(0.93, 0.62, 0.28), Color(0.42, 0.68, 0.98)]
@@ -36,8 +37,9 @@ var buy_left := 0.0
 var round_no := 0
 var score := [0, 0]            # 按 group
 var loss_streak := [1, 1]
-var target := 13
-var next_swap := HALF
+var first_to := 13             # 先赢几回合；前一回合数打完换边
+var target := 13               # 加时会提高
+var next_swap := 12
 var difficulty := 1
 var swapped := false
 var bomb := {}                 # {state:"dropped/planted", node, pos, t, beep}
@@ -106,10 +108,13 @@ func take_over(p: Character, b: Character) -> bool:
 		return false
 	var rk := p.round_kills
 	var keep := p.damage_from.duplicate()
+	var hk := p.hits_from.duplicate()
 	p.spawn(b.global_position, b.yaw)
 	p.round_kills = rk
 	p.damage_from = keep
 	p.damage_from.merge(b.damage_from)
+	p.hits_from = hk
+	p.hits_from.merge(b.hits_from)
 	p.pitch = b.pitch
 	p.crouch = b.crouch
 	p.hp = b.hp
@@ -141,6 +146,12 @@ func setup(m: GameMap) -> void:
 	map = m
 	fx = Effects.new()
 	add_child(fx)
+
+## 开局前设定赛制
+func set_length(n: int) -> void:
+	first_to = n
+	target = n
+	next_swap = n - 1
 
 func start_match(player_team: int, per_team: int, diff: int, with_player := true, dm_minutes := 0.0) -> void:
 	dm = dm_minutes > 0.0
@@ -239,17 +250,21 @@ func by_peer(peer: int) -> Character:
 			return c
 	return null
 
-## 中途加入：接替人少一方的机器人；没有机器人时新增一人，下回合上场
-func join(peer: int, who: String) -> Character:
+## 中途加入：掉线的人回到原位 seat；其他人接替人少一方的机器人，尽量不占别人留着的位置 kept；没有机器人时新增一人，下回合上场
+func join(peer: int, who: String, seat := -1, kept := []) -> Character:
+	if seat >= 0:
+		_make_human(chars[seat], peer, who)
+		chars[seat].epoch += 1
+		return chars[seat]
 	var humans := [0, 0]
 	for c in chars:
 		if c.is_player:
 			humans[c.team] += 1
 	var order := [0, 1] if humans[0] < humans[1] or humans[0] == humans[1] and randf() < 0.5 else [1, 0]
-	for want_alive: bool in [true, false]:
+	for pass_: Array in [[true, true], [false, true], [true, false], [false, false]]:      # [要活着的, 避开留着的位置]
 		for t: int in order:
 			for c in chars:
-				if c.team == t and not c.is_player and c.alive == want_alive and (humans[t] <= humans[1 - t] or team_chars(1 - t, false).all(func(o: Character) -> bool: return o.is_player)):
+				if c.team == t and not c.is_player and c.alive == pass_[0] and not (pass_[1] and c.cid in kept) and (humans[t] <= humans[1 - t] or team_chars(1 - t, false).all(func(o: Character) -> bool: return o.is_player)):
 					_make_human(c, peer, who)
 					c.epoch += 1
 					return c
@@ -315,7 +330,7 @@ func _start_dm(minutes: float) -> void:
 	time_left = minutes * 60.0
 	_dm_points()
 	if Net.host:
-		Net.host.ev(["round"])
+		Net.host.ev(["round", target])
 	for c in chars:
 		_dm_spawn(c)
 	round_began.emit()
@@ -472,7 +487,7 @@ func _start_round() -> void:
 	_mvp_reason = ""
 	_sweep()
 	if Net.host:
-		Net.host.ev(["round"])
+		Net.host.ev(["round", target])
 	for t in 2:
 		var sp := map.spawns(t)
 		sp.shuffle()
@@ -508,7 +523,7 @@ func _sweep() -> void:
 
 func _swap_sides() -> void:
 	swapped = not swapped
-	var ot := round_no >= 24
+	var ot := round_no >= 2 * (first_to - 1)
 	next_swap = round_no + 3 if ot else 9999   # 加时每 3 回合换边
 	loss_streak = [1, 1]
 	for c in chars:
@@ -557,7 +572,7 @@ func _end_round(win_team: int, reason: String) -> void:
 		Net.host.ev(["banner", "%s 获胜" % TEAM_NAMES[win_team], sub, win_team])
 	if player:
 		Sfx.ui("round_win" if player.team == win_team else "round_lose", -4.0)
-	# 12:12 进入加时
+	# 平在赛点（如 12:12）进入加时
 	if score[0] == target - 1 and score[1] == target - 1:
 		target += 3
 		next_swap = round_no
@@ -1065,6 +1080,14 @@ func _damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Ve
 	if a and a.team != v.team:
 		v.damage_from[a] = v.damage_from.get(a, 0) + real
 		a.rec.on_damage(id, real)
+		var hf: Array = v.hits_from.get_or_add(a, [0, -1.0])
+		if hf[1] != clock:
+			hf[0] += 1
+			hf[1] = clock
+		if a == player:
+			dealt.emit(real, grp == 0, v.hp <= 0)
+		elif a.peer > 1 and Net.host:
+			Net.host.ev(["dealt", real, grp == 0, v.hp <= 0], a.peer)
 	var src := a.global_position if a else v.global_position - dir * 3.0
 	v.hurt.emit(real, src)
 	if v.peer > 1 and Net.host:
@@ -1093,6 +1116,12 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 		if dm:
 			score[group(a)] += 1
 		add_money(a, Weapons.DATA[id].get("reward", 300) if Weapons.DATA.has(id) else 300)
+	if v == player or v.peer > 1:
+		var rep := death_report(v, a, id, head, wallbang)
+		if v == player:
+			died.emit(rep)
+		elif Net.host:
+			Net.host.ev(["died", rep], v.peer)
 	if v.has_bomb:
 		v.has_bomb = false
 		v.die(dir)
@@ -1113,6 +1142,23 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 	killed.emit({victim = v, attacker = a, weapon = id, head = head, wall = wallbang, assist = assist})
 	if not free_buy():
 		brain[v.team].on_ally_down(v)
+
+## 阵亡信息：被谁、用什么、多远打倒，以及与每个敌人的互相伤害 rows: [[cid, 你造成, 命中次数, 你受到, 命中次数]]
+func death_report(v: Character, a: Character, id: String, head: bool, wallbang: bool) -> Dictionary:
+	var rows := []
+	for e in chars:
+		if e.team == v.team:
+			continue
+		var gave: int = e.damage_from.get(v, 0)
+		var took: int = v.damage_from.get(e, 0)
+		if gave > 0 or took > 0 or e == a:
+			rows.append([e.cid, gave, e.hits_from.get(v, [0])[0], took, v.hits_from.get(e, [0])[0]])
+	rows.sort_custom(func(x: Array, y: Array) -> bool:
+		if a and (x[0] == a.cid) != (y[0] == a.cid):
+			return x[0] == a.cid
+		return x[1] + x[3] > y[1] + y[3])
+	var by := a if a and a != v else null
+	return {by = by.cid if by else -1, w = id, head = head, wall = wallbang, own = a == v, dist = by.global_position.distance_to(v.global_position) if by else 0.0, hp = by.hp if by else 0, armor = by.armor if by else 0, rows = rows}
 
 # ---------- 投掷物 ----------
 
