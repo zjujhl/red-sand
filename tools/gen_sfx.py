@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""程序化生成全部音效 -> assets/sfx/*.wav（44.1kHz / 16bit / 单声道）。
+用法: python3 tools/gen_sfx.py"""
+import os, wave
+import numpy as np
+
+SR = 44100
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "sfx")
+rng = np.random.default_rng(20240607)
+
+
+def T(d):
+    return np.arange(int(SR * d)) / SR
+
+
+def noise(d):
+    return rng.uniform(-1, 1, int(SR * d))
+
+
+def filt(x, lo=None, hi=None, order=2):
+    """频域巴特沃斯式滤波，lo=低切 hi=高切。"""
+    n = len(x)
+    X = np.fft.rfft(x, n * 2)
+    f = np.fft.rfftfreq(n * 2, 1 / SR)
+    g = np.ones_like(f)
+    if lo:
+        g *= 1 / np.sqrt(1 + (lo / np.maximum(f, 1e-3)) ** (2 * order))
+    if hi:
+        g *= 1 / np.sqrt(1 + (f / hi) ** (2 * order))
+    return np.fft.irfft(X * g)[:n]
+
+
+def nz(d, lo=None, hi=None):
+    """带通噪声，按 RMS 归一，避免窄带层被低频淹没。"""
+    x = filt(noise(d), lo, hi)
+    return x / np.sqrt((x ** 2).mean()) * 0.38
+
+
+def env(d, tau, attack=0.0005):
+    t = T(d)
+    return np.minimum(t / attack, 1) * np.exp(-t / tau)
+
+
+def sweep(d, f0, f1, tau, phase=0.0):
+    t = T(d)
+    f = f1 + (f0 - f1) * np.exp(-t / tau)
+    return np.sin(2 * np.pi * np.cumsum(f) / SR + phase)
+
+
+def tone(d, f, tau, attack=0.001):
+    return np.sin(2 * np.pi * f * T(d)) * env(d, tau, attack)
+
+
+def mix(d, *parts):
+    """parts: (信号, 增益, 起始秒)"""
+    out = np.zeros(int(SR * d))
+    for s, g, at in parts:
+        i = int(at * SR)
+        n = min(len(s), len(out) - i)
+        if n > 0:
+            out[i:i + n] += s[:n] * g
+    return out
+
+
+def reverb(x, d, tau, wet=0.3, lo=150, hi=4500, pre=0.012):
+    """早期反射 + 指数衰减噪声卷积。"""
+    ir = np.zeros(int(SR * d))
+    for _ in range(9):
+        k = int(SR * (pre + rng.uniform(0, 0.06)))
+        if k < len(ir):
+            ir[k] += rng.choice([-1, 1]) * rng.uniform(0.4, 1.0)
+    tail = nz(d, lo, hi) * np.exp(-T(d) / tau)
+    tail[:int(pre * SR)] = 0
+    ir += tail * 0.22
+    n = len(x) + len(ir)
+    y = np.fft.irfft(np.fft.rfft(x, n) * np.fft.rfft(ir, n), n)
+    y /= max(np.abs(y).max(), 1e-9)
+    out = np.zeros(n)
+    out[:len(x)] = x
+    return out + y * wet * np.abs(x).max()
+
+
+def sat(x, k=1.5):
+    return np.tanh(x * k) / np.tanh(k)
+
+
+def save(name, x, peak=0.9, fade=0.02):
+    x = np.asarray(x, float)
+    x = x - x.mean()
+    # 截掉尾部静音
+    a = np.abs(x) / max(np.abs(x).max(), 1e-9)
+    idx = np.nonzero(a > 0.0015)[0]
+    x = x[: idx[-1] + 1].copy()
+    n = min(int(fade * SR), len(x))
+    x[-n:] *= np.linspace(1, 0, n)
+    x = x / np.abs(x).max() * peak
+    with wave.open(os.path.join(OUT, name + ".wav"), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
+        w.writeframes((x * 32767).astype("<i2").tobytes())
+
+
+def click(d=0.05, f=2600, tau=0.006, body=900):
+    """金属机件咔嗒声"""
+    s = nz(d, f * 0.6, f * 2.2) * env(d, tau, 0.0002)
+    for k, a in ((1, .5), (1.63, .35), (2.41, .22), (3.17, .12)):
+        s += tone(d, body * k, tau * 1.8, 0.0003) * a
+    return s
+
+
+def gun(body=110, crack=5000, blast=0.05, tail=0.25, boom=0.7, bright=1.0, mech=0.25,
+        length=0.9, room=0.3, hi=9000, k=2.2):
+    d = 0.45
+    snap = nz(d, 1800, 14000) * env(d, 0.004, 0.0001) * bright
+    crk = nz(d, 500, crack) * env(d, blast * 0.45, 0.0003)
+    bl = nz(d, 90, 1700) * env(d, blast, 0.0006)
+    low = sweep(d, body * 3.2, body * 0.55, 0.02) * env(d, blast * 1.5, 0.0008)
+    x = mix(length, (snap, 1.1, 0), (crk, 1.35, 0.0004), (bl, .8, .001), (low, boom * .62, .0005))
+    x = sat(x, k)
+    x += mix(length, (click(), mech, .035), (click(f=3400, body=1300), mech * .7, .062))
+    x = reverb(x, length, tail, room)
+    return filt(x[:int(length * SR)], 60, hi)
+
+
+def thud(d, f0, f1, tau, n_hi, n_tau, n_gain):
+    return sweep(d, f0, f1, .02) * env(d, tau, .001) + nz(d, 60, n_hi) * env(d, n_tau, .001) * n_gain
+
+
+def guns():
+    save("shot_g9", gun(160, 6000, .028, .13, .5, 1.0, .3, .55, .22), .74)
+    save("shot_u45", gun(120, 3600, .036, .14, .75, .6, .3, .6, .24, 7000), .76)
+    save("shot_hawk", gun(85, 5200, .07, .26, 1.0, 1.1, .22, .95, .36, k=3), .92)
+    save("shot_v10", gun(175, 6500, .023, .1, .45, .9, .35, .42, .2), .7)
+    save("shot_k47", gun(98, 5200, .055, .2, .95, 1.1, .28, .8, .32, k=2.8), .88)
+    save("shot_r4", gun(118, 3000, .034, .12, .7, .28, .42, .5, .2, 5200, 1.8), .68)
+    x = gun(62, 6000, .11, .5, 1.25, 1.4, .1, 1.9, .5, k=3.6)
+    e = mix(1.9, (filt(x[:int(.35 * SR)], 80, 1300), .28, .23), (filt(x[:int(.35 * SR)], 80, 900), .16, .47))
+    save("shot_n96", sat(x / np.abs(x).max() + e / np.abs(x).max(), 1.3), .99, .1)
+
+
+def handling():
+    d = .22
+    t = T(d)
+    w = nz(d, 500, 3800) * np.sin(np.pi * np.clip(t / .19, 0, 1)) ** 2.5
+    save("knife_swing", w, .45)
+    save("knife_hit", mix(.25, (thud(.2, 190, 70, .035, 1600, .025, .9), 1, .004),
+                          (nz(.1, 2500, 9000) * env(.1, .012), .5, 0)), .7)
+    save("dry", mix(.12, (click(.06, 3200, .004, 1500), 1, 0), (click(.05, 2400, .004, 1000), .4, .03)), .45)
+    slide = lambda d, a, b: nz(d, a, b) * np.sin(np.pi * T(d) / d) ** 1.2
+    save("reload_out", reverb(mix(.32, (click(.06, 2300, .007, 700), .9, 0), (slide(.13, 900, 5000), .28, .03),
+                                  (click(.06, 1500, .009, 420), .5, .15)), .12, .03, .12), .55)
+    save("reload_in", reverb(mix(.32, (slide(.09, 700, 4200), .25, 0), (click(.08, 1700, .011, 520), 1.1, .085),
+                                 (thud(.08, 210, 110, .015, 1300, .01, .5), .6, .085)), .12, .03, .12), .6)
+    save("bolt", reverb(mix(.5, (click(.06, 2600, .007, 850), .8, 0), (slide(.12, 1200, 6500), .35, .03),
+                            (click(.07, 2100, .009, 700), .8, .14), (slide(.1, 1200, 6500), .35, .22),
+                            (click(.08, 1800, .012, 560), 1.1, .32)), .15, .035, .14), .6)
+    save("draw", mix(.3, (slide(.18, 300, 2200), .5, 0), (click(.05, 2500, .005, 900), .5, .14)), .4)
+
+
+def movement():
+    for i in range(4):
+        f = (92, 84, 100, 88)[i]
+        d = .2
+        heel = thud(d, f * 1.9, f, .022, 900, .014, .8)
+        toe = nz(d, 300, 2600 + 300 * i) * env(d, .018, .003)
+        grit = nz(d, 2200, 7500) * env(d, .03, .006) * (rng.random(int(SR * d)) > .82)
+        save(f"step{i + 1}", mix(.24, (heel, .45, 0), (toe, .6, .035 + .004 * i), (grit, .65, .012)), .6)
+    save("land", mix(.32, (thud(.28, 150, 55, .05, 800, .03, .9), 1, 0),
+                     (nz(.2, 1500, 6500) * env(.2, .04, .005), .3, .01)), .7)
+    save("jump", mix(.22, (thud(.15, 140, 80, .02, 1100, .02, .7), .6, 0),
+                     (nz(.18, 350, 1900) * np.sin(np.pi * T(.18) / .18) ** 2, .45, .02)), .45)
+
+
+def impacts():
+    save("hit_flesh", mix(.2, (thud(.18, 200, 75, .03, 900, .025, 1.1), 1, 0),
+                          (nz(.1, 800, 3500) * env(.1, .012), .4, .003)), .7)
+    save("hit_head", mix(.28, (thud(.15, 260, 100, .025, 1500, .02, 1), .9, 0),
+                         (nz(.1, 1800, 7000) * env(.1, .01), .8, 0), (tone(.2, 1180, .02), .3, .001)), .8)
+    d = .5
+    ring = sum(tone(d, f, tau) * a for f, tau, a in
+               ((2350, .09, 1), (3870, .06, .7), (5230, .045, .45), (6910, .03, .3), (1420, .05, .4)))
+    save("hit_helmet", mix(d, (ring, .6, 0), (nz(.05, 2500, 12000) * env(.05, .004), .9, 0),
+                           (thud(.1, 240, 110, .02, 1200, .01, .5), .5, 0)), .85)
+    save("impact_stone", mix(.3, (nz(.12, 900, 8000) * env(.12, .012, .0002), 1, 0),
+                             (thud(.1, 320, 140, .015, 1500, .01, .6), .6, 0),
+                             (nz(.25, 2500, 9000) * env(.25, .06) * (rng.random(int(SR * .25)) > .95), 1.0, .02)), .55)
+    save("impact_wood", mix(.22, (tone(.15, 410, .022), .7, 0), (tone(.15, 655, .016), .45, 0),
+                            (tone(.15, 1130, .009), .3, 0), (nz(.1, 500, 5000) * env(.1, .01), .7, 0)), .55)
+    d = .45
+    t = T(d)
+    f = 3300 * np.exp(-t * 2.1) + 90 * np.sin(2 * np.pi * 31 * t)
+    whine = np.sin(2 * np.pi * np.cumsum(f) / SR) * env(d, .11, .004)
+    save("ricochet", mix(d, (whine, .55, .003), (filt(whine * noise(d), 1500, 7000), .5, 0),
+                         (nz(.05, 2000, 10000) * env(.05, .005), .9, 0)), .5)
+    d = .16
+    t = T(d)
+    c = np.exp(-((t - .045) / .02) ** 2)
+    save("whiz", nz(d, 1500, 6500) * c + sweep(d, 3800, 1200, .06) * c * .15
+         + mix(d, (nz(.02, 2500, 12000) * env(.02, .002, .0001), .9, .04)), .55)
+    d = .55
+    t = T(d)
+    voice = sum(np.sin(2 * np.pi * np.cumsum(h * (165 - 90 * t / d)) / SR) / h for h in range(1, 9))
+    grunt = filt(voice, 220, 1100) * np.minimum(t / .02, 1) * np.exp(-t / .13)
+    save("death", mix(.7, (grunt, .5, 0), (nz(d, 400, 1800) * env(d, .1, .02), .4, 0),
+                      (thud(.25, 120, 50, .06, 700, .04, 1), 1.0, .38)), .6)
+
+
+def nades():
+    d = .3
+    save("nade_throw", mix(d, (click(.05, 4200, .006, 1900), .5, 0),
+                           (nz(.2, 400, 2600) * np.sin(np.pi * T(.2) / .2) ** 2, .7, .06)), .45)
+    save("nade_bounce", mix(.25, (click(.1, 2600, .012, 620), .9, 0), (tone(.2, 1720, .035), .3, 0),
+                            (thud(.1, 220, 120, .015, 900, .01, .5), .5, 0)), .5)
+
+    def boom(f, tau, length, tail, k=3):
+        d = length
+        x = sat(mix(d, (sweep(d, f * 4, f * .6, .05) * env(d, tau, .001), .9, 0),
+                    (nz(d, 40, 900) * env(d, tau * .8, .001), 1.3, 0),
+                    (nz(d, 600, 7000) * env(d, .06, .0002), 1.5, 0)), k)
+        deb = nz(d, 900, 6000) * env(d, tau * 1.8, .1) * (rng.random(len(T(d))) > .985)
+        return filt(reverb(x + deb * .8, d, tail, .45, 60, 2600)[:int(d * SR)], 28, 9000)
+
+    save("he_explode", boom(58, .16, 1.8, .4), .95, .15)
+    save("bomb_explode", boom(38, .55, 3.6, .9, 4), .99, .5)
+    x = boom(120, .06, 1.0, .22, 3)
+    ring = sum(tone(1.0, f, .25, .002) for f in (3150, 4400)) * .08
+    save("flash_explode", x / np.abs(x).max() + ring, .92, .1)
+    d = 1.5
+    hiss = nz(d, 700, 5200) * (np.minimum(T(d) / .04, 1) * np.exp(-T(d) / .5))
+    save("smoke_pop", mix(d, (thud(.25, 190, 70, .05, 1100, .035, 1), 1, 0), (hiss, .55, .03)), .65, .2)
+    d = 2.6
+    t = T(d)
+    r = np.sin(2 * np.pi * 3420 * t) + .55 * np.sin(2 * np.pi * 3433 * t) + .2 * np.sin(2 * np.pi * 5120 * t)
+    save("ear_ring", r * np.minimum(t / .03, 1) * (1 - t / d) ** 1.6, .4, .3)
+
+
+def beep(f, d, sq=.25, tau=None):
+    t = T(d)
+    x = np.sin(2 * np.pi * f * t) + sq * np.sin(2 * np.pi * 3 * f * t)
+    e = np.minimum(np.minimum(t / .003, (d - t) / .012), 1)
+    return x * e * (np.exp(-t / tau) if tau else 1)
+
+
+def events():
+    save("bomb_beep", beep(2093, .09), .6)
+    save("bomb_plant_key", mix(.12, (beep(1568, .06, .15), .7, .006), (click(.05, 3000, .004, 1200), .5, 0)), .45)
+    save("bomb_planted", reverb(mix(.8, *[(beep(f, .11), .8, i * .13) for i, f in enumerate((1175, 1175, 1760))]),
+                                .3, .07, .15), .65)
+    save("defuse_start", reverb(mix(.5, (click(.08, 2400, .01, 800), 1, 0), (beep(988, .07, .1), .35, .1),
+                                    (click(.07, 3400, .007, 1500), .8, .2)), .15, .03, .15), .55)
+    save("bomb_defused", reverb(mix(1.0, *[(beep(f, .16, .1, .1), .7, i * .11) for i, f in
+                                           enumerate((1046, 1318, 1568, 2093))]), .4, .1, .2), .65)
+    save("buy", mix(.3, (click(.06, 2100, .008, 650), 1, 0), (click(.06, 3000, .007, 1050), .8, .075)), .5)
+    save("buy_fail", mix(.3, (beep(196, .1, .5), .6, 0), (beep(165, .13, .5), .6, .12)), .4)
+    save("pickup", mix(.25, (nz(.12, 400, 2800) * np.sin(np.pi * T(.12) / .12), .4, 0),
+                       (click(.06, 2300, .008, 760), 1, .07)), .5)
+    save("ui_click", click(.04, 3600, .003, 1700), .35)
+
+    def horn(notes, d, bright=2400):
+        """铜管/弦乐感的短和弦"""
+        out = np.zeros(int(SR * d))
+        for f, at, ln, g in notes:
+            t = T(ln)
+            s = np.zeros_like(t)
+            for det in (-.004, 0, .0045):
+                for h in range(1, 10):
+                    if f * h < 9000:
+                        s += np.sin(2 * np.pi * f * h * (1 + det) * t + h * det * 700) / h
+            e = np.minimum(t / .025, 1) * np.exp(-t / (ln * .45)) * np.minimum((ln - t) / .06, 1)
+            out += mix(d, (filt(s, 60, bright) * e, g, at))
+        hit = thud(.4, 130, 48, .1, 500, .05, .7)
+        return reverb(out / np.abs(out).max() + mix(d, (hit, .5, 0)), .8, .2, .25)[:int(d * SR)]
+
+    save("round_start", horn([(146.8, 0, .5, 1), (220, 0, .5, .8), (293.7, .22, .8, 1), (440, .22, .8, .5)], 1.2), .55, .15)
+    save("round_win", horn([(196, 0, .35, 1), (293.7, 0, .35, .8), (261.6, .18, .4, 1), (329.6, .36, 1.2, 1),
+                            (392, .36, 1.2, .9), (523.3, .36, 1.2, .6), (130.8, .36, 1.2, .9)], 1.7, 3000), .6, .25)
+    save("round_lose", horn([(220, 0, .45, 1), (261.6, 0, .45, .8), (196, .25, .5, 1), (146.8, .5, 1.1, 1),
+                             (174.6, .5, 1.1, .8), (220, .5, 1.1, .6)], 1.7, 1500), .6, .25)
+
+
+if __name__ == "__main__":
+    os.makedirs(OUT, exist_ok=True)
+    for fn in (guns, handling, movement, impacts, nades, events):
+        fn()
+    files = sorted(f for f in os.listdir(OUT) if f.endswith(".wav"))
+    print(len(files), "files", sum(os.path.getsize(os.path.join(OUT, f)) for f in files) // 1024, "KB")

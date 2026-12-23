@@ -1,0 +1,703 @@
+class_name Game
+extends Node3D
+## 比赛规则：回合、经济、炸药包、伤害结算。
+
+enum State { IDLE, FREEZE, LIVE, POST, OVER }
+
+signal killed(info: Dictionary)
+signal banner(title: String, sub: String, team: int)
+signal notice(text: String)
+signal round_began()
+signal match_over(winner_group: int)
+signal bomb_event(kind: String)
+
+const PLANT_TIME := 3.2
+const BOMB_TIME := 40.0
+const ROUND_TIME := 115.0
+const FREEZE_TIME := 10.0
+const BUY_TIME := 20.0
+const POST_TIME := 5.5
+const MAX_MONEY := 16000
+const HALF := 12
+const NAMES := ["老沙", "青松", "石头", "阿飞", "铁锤", "小北", "长风", "黑子", "大鹏", "秋刀", "白狼", "山雀", "陈皮", "快刀", "夜航", "老六"]
+const TEAM_NAMES := ["赤砂武装", "蓝盾特勤"]
+const TEAM_COLORS := [Color(0.93, 0.62, 0.28), Color(0.42, 0.68, 0.98)]
+
+var map: GameMap
+var fx: Effects
+var chars: Array[Character] = []
+var player: Character
+var state := State.IDLE
+var time_left := 0.0
+var buy_left := 0.0
+var round_no := 0
+var score := [0, 0]            # 按 group
+var loss_streak := [1, 1]
+var target := 13
+var next_swap := HALF
+var difficulty := 1
+var swapped := false
+var bomb := {}                 # {state:"dropped/planted", node, pos, t, beep}
+var items: Array = []          # {inst, node, pos}
+var smokes: Array = []         # {pos, born, end}
+var brain := [TeamBrain.new(), TeamBrain.new()]
+var spotted := {}              # Character -> 截止时间，用于雷达
+var clock := 0.0
+var _tick := 0
+var _mvp_reason := ""
+var _mvp: Character
+var _defuser: Character
+var history: Array = []        # 每回合 {winner_team, reason}
+var stats := {plants = 0, defuses = 0, explosions = 0, shots = 0, hits = 0, heads = 0}
+
+func setup(m: GameMap) -> void:
+	map = m
+	fx = Effects.new()
+	add_child(fx)
+
+func start_match(player_team: int, per_team: int, diff: int, with_player := true) -> void:
+	difficulty = diff
+	var names := NAMES.duplicate()
+	names.shuffle()
+	for g in 2:
+		for i in per_team:
+			var c := Character.new()
+			c.game = self
+			c.team = g
+			c.set_meta("group", g)
+			c.bot_index = i
+			if with_player and g == player_team and i == 0:
+				c.is_player = true
+				c.display_name = "你"
+				player = c
+			else:
+				c.display_name = names.pop_back()
+				var b := Bot.new()
+				b.setup(c, self, diff)
+				c.controller = b
+				c.add_child(b)
+			add_child(c)
+			chars.append(c)
+	for t in 2:
+		brain[t].game = self
+		brain[t].team = t
+	_start_round()
+
+func group(c: Character) -> int:
+	return c.get_meta("group")
+
+func side_score(team: int) -> int:
+	return score[team if not swapped else 1 - team]
+
+func is_frozen() -> bool:
+	return state == State.FREEZE
+
+func team_chars(t: int, only_alive := true) -> Array[Character]:
+	var out: Array[Character] = []
+	for c in chars:
+		if c.team == t and (c.alive or not only_alive):
+			out.append(c)
+	return out
+
+func alive_count(t: int) -> int:
+	var n := 0
+	for c in chars:
+		if c.team == t and c.alive:
+			n += 1
+	return n
+
+# ---------- 回合 ----------
+
+func _start_round() -> void:
+	if round_no == next_swap:
+		_swap_sides()
+	round_no += 1
+	state = State.FREEZE
+	time_left = FREEZE_TIME
+	buy_left = FREEZE_TIME + BUY_TIME
+	_mvp = null
+	_mvp_reason = ""
+	for it: Dictionary in items:
+		it.node.queue_free()
+	items.clear()
+	_clear_bomb()
+	smokes.clear()
+	spotted.clear()
+	fx.clear()
+	for n in get_children():
+		if n is Nade:
+			n.queue_free()
+	for t in 2:
+		var sp := map.spawns(t)
+		sp.shuffle()
+		var i := 0
+		for c in team_chars(t, false):
+			if not c.alive:
+				c.reset_gear()
+			c.has_bomb = false
+			c.spawn(sp[i % sp.size()], map.spawn_yaw(t))
+			i += 1
+	var ts := team_chars(0)
+	if not ts.is_empty():
+		ts.pick_random().has_bomb = true
+	for t in 2:
+		brain[t].new_round()
+	round_began.emit()
+	if player and player.has_bomb:
+		notice.emit("你携带着炸药包，前往 A 或 B 包点安放")
+
+func _swap_sides() -> void:
+	swapped = not swapped
+	var ot := round_no >= 24
+	next_swap = round_no + 3 if ot else 9999   # 加时每 3 回合换边
+	loss_streak = [1, 1]
+	for c in chars:
+		c.set_team(1 - c.team)
+		c.money = 10000 if ot else 800
+		c.reset_gear()
+		c.alive = false
+	notice.emit("攻守互换")
+
+func _end_round(win_team: int, reason: String) -> void:
+	if state != State.LIVE:
+		return
+	state = State.POST
+	time_left = POST_TIME
+	var wg := win_team if not swapped else 1 - win_team
+	score[wg] += 1
+	history.append({team = win_team, reason = reason, round = round_no})
+	var win_money := 3500 if reason in ["bomb", "defuse"] else 3250
+	loss_streak[1 - wg] = mini(loss_streak[1 - wg] + 1, 5)
+	loss_streak[wg] = maxi(loss_streak[wg] - 1, 0)
+	var lose_money := loss_bonus(1 - wg)
+	for c in chars:
+		if c.team == win_team:
+			add_money(c, win_money)
+		elif reason == "time" and c.team == 0 and c.alive:
+			pass  # T 方存活却没下包，不给钱
+		else:
+			add_money(c, lose_money + (800 if c.team == 0 and bomb.get("state", "") in ["planted", "defused"] else 0))
+	if _mvp == null or _mvp.team != win_team:
+		for c in chars:
+			if c.team == win_team and (_mvp == null or _mvp.team != win_team or c.round_kills > _mvp.round_kills):
+				_mvp = c
+		_mvp_reason = "击杀 %d 人" % _mvp.round_kills if _mvp else ""
+	if _mvp:
+		_mvp.mvps += 1
+	var why: String = {"bomb": "炸药包已引爆", "defuse": "炸药包已拆除", "elim": "敌方全灭", "time": "时间耗尽"}[reason]
+	var sub := why
+	if _mvp:
+		sub += "   MVP  %s · %s" % [_mvp.display_name, _mvp_reason]
+	banner.emit("%s 获胜" % TEAM_NAMES[win_team], sub, win_team)
+	if player:
+		Sfx.ui("round_win" if player.team == win_team else "round_lose", -4.0)
+	# 12:12 进入加时
+	if score[0] == target - 1 and score[1] == target - 1:
+		target += 3
+		next_swap = round_no
+
+## 连败奖励：1400 起，每多输一局加 500，封顶 3400
+func loss_bonus(g: int) -> int:
+	return 1400 + 500 * clampi(loss_streak[g] - 1, 0, 4)
+
+func add_money(c: Character, n: int) -> void:
+	c.money = clampi(c.money + n, 0, MAX_MONEY)
+
+func _physics_process(dt: float) -> void:
+	if state == State.IDLE or state == State.OVER:
+		return
+	clock += dt
+	_tick += 1
+	time_left -= dt
+	buy_left -= dt
+	match state:
+		State.FREEZE:
+			if time_left <= 0.0:
+				state = State.LIVE
+				time_left = ROUND_TIME
+				Sfx.ui("round_start", -8.0)
+		State.LIVE:
+			if bomb.get("state", "") != "planted" and time_left <= 0.0:
+				_end_round(1, "time")
+			else:
+				_check_elim()
+		State.POST:
+			if time_left <= 0.0:
+				if maxi(score[0], score[1]) >= target:
+					state = State.OVER
+					match_over.emit(0 if score[0] > score[1] else 1)
+					return
+				_start_round()
+				return
+	_bomb_tick(dt)
+	if _tick % 8 == 0:
+		_items_tick()
+		smokes = smokes.filter(func(s: Dictionary) -> bool: return s.end > clock)
+	for t in 2:
+		brain[t].tick(dt)
+
+func _check_elim() -> void:
+	var t := alive_count(0)
+	var ct := alive_count(1)
+	if ct == 0:
+		_end_round(0, "elim")
+	elif t == 0 and bomb.get("state", "") != "planted":
+		_end_round(1, "elim")
+
+# ---------- 炸药包 ----------
+
+func _clear_bomb() -> void:
+	if bomb.has("node") and is_instance_valid(bomb.node):
+		bomb.node.queue_free()
+	bomb = {}
+
+func _bomb_node(pos: Vector3, yaw: float) -> Node3D:
+	var n := WeaponModel.create("bomb")
+	add_child(n)
+	n.global_position = pos
+	n.rotation.y = yaw
+	n.reset_physics_interpolation()
+	return n
+
+func floor_at(p: Vector3) -> Vector3:
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.6, p + Vector3.DOWN * 12.0, 1)
+	var h := get_world_3d().direct_space_state.intersect_ray(q)
+	return h.position if not h.is_empty() else Vector3(p.x, 0, p.z)
+
+func drop_bomb(c: Character) -> void:
+	var p := floor_at(c.global_position + c.aim_dir() * Vector3(1, 0, 1) * (0.9 if c.alive else 0.2))
+	_clear_bomb()
+	bomb = {state = "dropped", node = _bomb_node(p + Vector3.UP * 0.035, c.yaw), pos = p, t = 0.8}
+	bomb_event.emit("dropped")
+	if player and player.team == 0:
+		notice.emit("炸药包掉落")
+
+func can_plant(c: Character) -> bool:
+	return state == State.LIVE and c.has_bomb and map.site_at(c.global_position) >= 0
+
+func plant(c: Character) -> void:
+	var p := floor_at(c.global_position)
+	_clear_bomb()
+	bomb = {state = "planted", node = _bomb_node(p + Vector3.UP * 0.035, c.yaw), pos = p, t = BOMB_TIME, beep = 0.0, site = map.site_at(p)}
+	stats.plants += 1
+	add_money(c, 300)
+	_mvp = c
+	_mvp_reason = "安放炸药包"
+	Sfx.at("bomb_planted", p, 60.0)
+	bomb_event.emit("planted")
+	notice.emit("炸药包已安放在 %s 点" % ["A", "B"][bomb.site])
+
+func can_defuse(c: Character) -> bool:
+	if bomb.get("state", "") != "planted" or state != State.LIVE:
+		return false
+	return c.eye().distance_to(bomb.pos) < 2.4 and Vector2(c.global_position.x - bomb.pos.x, c.global_position.z - bomb.pos.z).length() < 1.5 and (not c.is_player or c.aim_dir().dot((bomb.pos - c.eye()).normalized()) > 0.72)
+
+func defused(c: Character) -> void:
+	bomb.state = "defused"
+	stats.defuses += 1
+	add_money(c, 300)
+	_mvp = c
+	_mvp_reason = "拆除炸药包"
+	Sfx.at("bomb_defused", bomb.pos, 60.0)
+	bomb_event.emit("defused")
+	_end_round(1, "defuse")
+
+func _bomb_tick(dt: float) -> void:
+	match bomb.get("state", ""):
+		"dropped":
+			bomb.t -= dt
+			if bomb.t > 0.0 or state == State.POST:
+				return
+			for c in chars:
+				if c.alive and c.team == 0 and c.global_position.distance_to(bomb.pos) < 1.2:
+					_clear_bomb()
+					c.has_bomb = true
+					Sfx.at("pickup", c.global_position, 12.0)
+					if c.is_player:
+						notice.emit("你捡起了炸药包")
+					return
+		"planted":
+			bomb.t -= dt
+			bomb.beep -= dt
+			if bomb.beep <= 0.0:
+				bomb.beep = lerpf(0.14, 1.0, clampf(bomb.t / BOMB_TIME, 0.0, 1.0))
+				Sfx.at("bomb_beep", bomb.pos, 45.0, 0.0, 0.0)
+				fx.light(bomb.pos + Vector3.UP * 0.25, Color(1, 0.1, 0.05), 1.2, 2.5, 0.12)
+			if bomb.t <= 0.0:
+				_explode_bomb()
+
+func _explode_bomb() -> void:
+	bomb.state = "exploded"
+	bomb.node.visible = false
+	stats.explosions += 1
+	fx.explosion(bomb.pos + Vector3.UP * 0.5, true)
+	Sfx.at("bomb_explode", bomb.pos, 260.0, 8.0, 0.0)
+	bomb_event.emit("exploded")
+	_end_round(0, "bomb")
+	for c in chars:
+		if c.alive:
+			var d := c.global_position.distance_to(bomb.pos)
+			if d < 26.0:
+				var k := 1.0 - d / 26.0
+				damage(c, null, int(500.0 * k * k), "bomb", 3, (c.chest_pos() - bomb.pos).normalized())
+	_shake(bomb.pos, 60.0, 1.6)
+
+func _shake(pos: Vector3, r: float, amt: float) -> void:
+	if player:
+		var cam := get_viewport().get_camera_3d()
+		if cam:
+			fx.shake = maxf(fx.shake, amt * clampf(1.0 - cam.global_position.distance_to(pos) / r, 0.0, 1.0))
+
+# ---------- 购买 ----------
+
+func can_buy(c: Character) -> bool:
+	return c.alive and state in [State.FREEZE, State.LIVE] and buy_left > 0.0 and map.in_buy_zone(c.global_position, c.team)
+
+func price_of(c: Character, id: String) -> int:
+	if id == "helmet":
+		if c.armor >= 100 and not c.helmet:
+			return 350
+		return 1000
+	if Weapons.GEAR.has(id):
+		return Weapons.GEAR[id].price
+	return Weapons.d(id).price
+
+## 返回空串表示成功，否则为失败原因
+func buy(c: Character, id: String) -> String:
+	if not can_buy(c):
+		return "不在购买时间或购买区"
+	var p := price_of(c, id)
+	match id:
+		"kevlar":
+			if c.armor >= 100:
+				return "已有护甲"
+		"helmet":
+			if c.armor >= 100 and c.helmet:
+				return "已有护甲"
+		"kit":
+			if c.team != 1:
+				return "仅防守方可用"
+			if c.kit:
+				return "已有拆弹器"
+		_:
+			var w := Weapons.d(id)
+			if w.team >= 0 and w.team != c.team:
+				return "本方不可购买"
+			if id in Weapons.NADES:
+				if c.nades.count(id) >= w.max or c.nades.size() >= 4:
+					return "携带数量已满"
+			elif c.has_item(id):
+				return "已拥有"
+	if c.money < p:
+		return "资金不足"
+	c.money -= p
+	match id:
+		"kevlar":
+			c.armor = 100
+		"helmet":
+			c.armor = 100
+			c.helmet = true
+		"kit":
+			c.kit = true
+		_:
+			c.give(id)
+	return ""
+
+# ---------- 掉落物 ----------
+
+func drop_weapon(c: Character, w: Weapons.Inst) -> void:
+	var p := floor_at(c.global_position + c.aim_dir() * Vector3(1, 0, 1) * (1.1 if c.alive else 0.35))
+	var n := WeaponModel.create(w.id)
+	add_child(n)
+	n.global_position = p + Vector3.UP * 0.045
+	n.rotation = Vector3(0, randf() * TAU, PI / 2)
+	n.reset_physics_interpolation()
+	items.append({inst = w, node = n, pos = p, t = clock + 0.7})
+	if items.size() > 24:
+		items[0].node.queue_free()
+		items.pop_front()
+
+func nearest_item(c: Character) -> Dictionary:
+	var best := {}
+	var bd := 1.7
+	for it: Dictionary in items:
+		var d := c.global_position.distance_to(it.pos)
+		if d < bd and it.t < clock:
+			bd = d
+			best = it
+	return best
+
+func take_item(c: Character, it: Dictionary) -> void:
+	var s: int = it.inst.data().slot
+	var old: Weapons.Inst = c.weapons[s]
+	items.erase(it)
+	it.node.queue_free()
+	c.take_inst(it.inst)
+	if old:
+		drop_weapon(c, old)
+	Sfx.at("pickup", c.global_position, 12.0)
+
+func _items_tick() -> void:
+	for c in chars:
+		if not c.alive or state == State.POST and not c.is_player:
+			continue
+		var it := nearest_item(c)
+		if it.is_empty() or c.global_position.distance_to(it.pos) > 1.1:
+			continue
+		var s: int = it.inst.data().slot
+		var own: Weapons.Inst = c.weapons[s]
+		if own == null:
+			take_item(c, it)
+		elif not c.is_player and it.inst.data().price > own.data().price and it.inst.ammo > 3 and it.inst.id != "n96" and c.reload_t <= 0.0:
+			take_item(c, it)
+
+# ---------- 伤害 ----------
+
+func _world_ray(a: Vector3, b: Vector3) -> Dictionary:
+	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1))
+
+func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String) -> void:
+	var w := Weapons.d(id)
+	stats.shots += 1
+	var dmg := float(w.dmg)
+	var pen: float = w.wall
+	var start := from
+	var traveled := 0.0
+	var walls := 0
+	var final := from + dir * 140.0
+	var hit_chars := []
+	for seg in 4:
+		var far := start + dir * (140.0 - traveled)
+		var h := _world_ray(start, far)
+		var end: Vector3 = far if h.is_empty() else h.position
+		var hits := []
+		for c in chars:
+			if c.alive and c != sh and c.team != sh.team and not c in hit_chars:
+				var r := c.ray_hit(start, end)
+				if not r.is_empty():
+					r.c = c
+					hits.append(r)
+		hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t < b.t)
+		for r: Dictionary in hits:
+			var c: Character = r.c
+			hit_chars.append(c)
+			var dist: float = traveled + start.distance_to(r.pos)
+			var dd: float = dmg * pow(w.range, dist / 12.7) * [4.0, 1.0, 1.25, 0.75][r.group]
+			stats.hits += 1
+			if r.group == 0:
+				stats.heads += 1
+			_hit_feedback(sh, c, r, dir)
+			damage(c, sh, int(dd), id, r.group, dir, walls > 0)
+			dmg *= 0.55
+		if h.is_empty():
+			break
+		final = end
+		var mat := str(h.collider.get_meta("mat", "stone"))
+		fx.impact(end, h.normal, mat, dir)
+		if seg == 0 or randf() < 0.5:
+			Sfx.at("impact_wood" if mat == "wood" else "impact_stone", end, 22.0, -6.0, 0.12)
+			if mat != "wood" and randf() < 0.14:
+				Sfx.at("ricochet", end, 28.0, -8.0, 0.15)
+		traveled += start.distance_to(end)
+		var k: float = {"wood": 1.6, "metal": 0.45, "stone": 0.55}.get(mat, 0.5)
+		var reach := pen * k
+		if reach < 0.06:
+			break
+		var back := _world_ray(end + dir * reach, end)
+		if back.is_empty():
+			break
+		var thick: float = end.distance_to(back.position)
+		pen -= thick / k
+		dmg *= 0.82 * (1.0 - 0.45 * thick / reach)
+		walls += 1
+		fx.impact(back.position, back.normal, mat, dir)
+		start = back.position + dir * 0.01
+		traveled += thick
+	var supp := id == "r4" or id == "u45"
+	var mz := sh.model.muzzle_world()
+	if sh.is_player and sh.controller and sh.controller.has_method("muzzle_world"):
+		mz = sh.controller.muzzle_world()
+	fx.muzzle(mz, dir, {"n96": 1.7, "hawk": 1.3, "k47": 1.15}.get(id, 0.9), supp)
+	if not supp or randf() < 0.4:
+		fx.tracer(mz, final)
+	# 子弹掠过：机器人警觉，玩家听到呼啸
+	for c in chars:
+		if c.alive and c.team != sh.team and not c in hit_chars:
+			var near := Geometry3D.get_closest_point_to_segment(c.eye(), from, final)
+			if near.distance_to(c.eye()) < 1.6 and near.distance_to(from) > 2.0:
+				if c.is_player:
+					Sfx.at("whiz", near, 12.0, -2.0, 0.1)
+				elif c.controller:
+					c.controller.on_threat(sh.global_position, sh)
+
+func _hit_feedback(_sh: Character, c: Character, r: Dictionary, dir: Vector3) -> void:
+	c.model.on_hurt()
+	if r.group == 0:
+		if c.helmet:
+			fx.helmet_spark(r.pos, dir)
+			Sfx.at("hit_helmet", r.pos, 45.0, 0.0)
+		else:
+			Sfx.at("hit_head", r.pos, 45.0, 0.0)
+		fx.blood(r.pos, dir, 1.0)
+	else:
+		fx.blood(r.pos, dir, 0.4)
+		Sfx.at("hit_flesh", r.pos, 24.0, -4.0)
+
+func knife_attack(c: Character, heavy: bool) -> void:
+	var a := c.eye()
+	var b := a + c.aim_dir() * Character.KNIFE_RANGE
+	var h := _world_ray(a, b)
+	if not h.is_empty():
+		b = h.position
+	var best: Character = null
+	var bd := 9.0
+	for e in chars:
+		if e.alive and e.team != c.team:
+			var ax := e.global_position + Vector3(0, 0.5, 0)
+			var p := Geometry3D.get_closest_points_between_segments(a, b, ax, ax + Vector3(0, 1.1, 0))
+			if p[0].distance_to(p[1]) < 0.5 and a.distance_to(p[0]) < bd:
+				bd = a.distance_to(p[0])
+				best = e
+	if best:
+		var facing := Basis(Vector3.UP, best.yaw) * Vector3.FORWARD
+		var to := (best.global_position - c.global_position).normalized()
+		var behind := facing.dot(to) > 0.6
+		var dmg := (180 if behind else 65) if heavy else (90 if behind else 40)
+		Sfx.at("knife_hit", best.chest_pos(), 20.0)
+		fx.blood(best.chest_pos(), to, 0.8)
+		damage(best, c, dmg, "knife", 1, to)
+	elif not h.is_empty():
+		Sfx.at("impact_stone", b, 14.0, -8.0)
+		fx.impact(b, h.normal, str(h.collider.get_meta("mat", "stone")), c.aim_dir())
+
+func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vector3, wallbang := false) -> void:
+	if not v.alive or dmg <= 0:
+		return
+	var hpd := float(dmg)
+	var pen: float = Weapons.DATA[id].get("pen", 0.6) if Weapons.DATA.has(id) else 1.0
+	var covered := v.armor > 0 and (grp in [1, 2] or grp == 0 and v.helmet or id == "he")
+	if covered and id != "fall" and id != "bomb":
+		hpd = dmg * pen
+		v.armor = maxi(0, v.armor - int((dmg - hpd) * 0.5 + 0.5))
+	var real := mini(int(hpd), v.hp)
+	v.hp -= int(hpd)
+	v.tag = minf(v.tag, 0.45 if not covered else 0.62)
+	if a and a.team != v.team:
+		v.damage_from[a] = v.damage_from.get(a, 0) + real
+	var src := a.global_position if a else v.global_position - dir * 3.0
+	v.hurt.emit(real, src)
+	if a and v.controller and v.controller.has_method("on_threat"):
+		v.controller.on_threat(src, a)
+	if v.hp <= 0:
+		v.hp = 0
+		_kill(v, a, id, grp == 0, wallbang, dir)
+
+func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, dir: Vector3) -> void:
+	v.deaths += 1
+	var assist: Character = null
+	for c: Character in v.damage_from:
+		if c != a and v.damage_from[c] >= 41 and is_instance_valid(c):
+			assist = c
+			c.assists += 1
+			break
+	if a and a != v and a.team != v.team:
+		a.kills += 1
+		a.round_kills += 1
+		add_money(a, Weapons.DATA[id].get("reward", 300) if Weapons.DATA.has(id) else 300)
+	if v.has_bomb:
+		v.has_bomb = false
+		v.die(dir)
+		drop_bomb(v)
+	else:
+		v.die(dir)
+	var best: Weapons.Inst = v.weapons[0] if v.weapons[0] else v.weapons[1]
+	if best:
+		drop_weapon(v, best)
+	v.weapons = [null, null, null]
+	v.nades.clear()
+	v.armor = 0
+	v.helmet = false
+	v.kit = false
+	Sfx.at("death", v.global_position, 26.0, -3.0, 0.1)
+	killed.emit({victim = v, attacker = a, weapon = id, head = head, wall = wallbang, assist = assist})
+	brain[v.team].on_ally_down(v)
+
+# ---------- 投掷物 ----------
+
+func throw_nade(c: Character, id: String, pos: Vector3, vel: Vector3) -> void:
+	var n := Nade.new()
+	n.id = id
+	n.vel = vel
+	n.thrower = c
+	n.game = self
+	add_child(n)
+	n.global_position = pos
+	n.reset_physics_interpolation()
+
+func nade_pop(n: Nade) -> void:
+	var p := n.global_position
+	match n.id:
+		"he":
+			fx.explosion(p, false)
+			Sfx.at("he_explode", p, 150.0, 5.0)
+			_shake(p, 18.0, 0.7)
+			noise(p, 45.0, n.thrower)
+			for c in chars:
+				if not c.alive or (c.team == n.thrower.team and c != n.thrower):
+					continue
+				var d := c.chest_pos().distance_to(p)
+				if d < 9.0 and _clear(p + Vector3.UP * 0.1, c.chest_pos()):
+					damage(c, n.thrower, int(98.0 * exp(-d * d / 18.0)), "he", 1, (c.chest_pos() - p).normalized())
+		"flash":
+			fx.flash_burst(p)
+			Sfx.at("flash_explode", p, 110.0, 3.0)
+			for c in chars:
+				if not c.alive:
+					continue
+				var d := c.eye().distance_to(p)
+				if d > 40.0 or not _clear(p, c.eye()) or smoke_blocks(p, c.eye()):
+					continue
+				var facing := c.aim_dir().dot((p - c.eye()).normalized())
+				var k := clampf(1.15 - d / 42.0, 0.0, 1.0)
+				var t := (4.6 if facing > 0.5 else (2.6 if facing > -0.1 else 0.8)) * k
+				if c.team == n.thrower.team and c != n.thrower and not c.is_player:
+					t *= 0.4   # 机器人队友会提前背闪
+				if t > 0.2:
+					c.blind(t)
+		"smoke":
+			var gp := floor_at(p)
+			smokes.append({pos = gp + Vector3.UP * 1.3, born = clock, end = clock + 18.0})
+			fx.smoke_cloud(gp, 18.0)
+			Sfx.at("smoke_pop", p, 50.0)
+
+func _clear(a: Vector3, b: Vector3) -> bool:
+	return _world_ray(a, b).is_empty()
+
+## 视线是否被烟雾遮挡
+func smoke_blocks(a: Vector3, b: Vector3) -> bool:
+	for s: Dictionary in smokes:
+		if clock - s.born < 0.35:
+			continue
+		var p := Geometry3D.get_closest_point_to_segment(s.pos, a, b)
+		var d := p.distance_to(s.pos)
+		if d < 3.4 and 2.0 * sqrt(3.4 * 3.4 - d * d) > 1.8:
+			return true
+	return false
+
+func in_smoke(p: Vector3) -> float:
+	var v := 0.0
+	for s: Dictionary in smokes:
+		v = maxf(v, clampf((3.5 - p.distance_to(s.pos)) / 1.0, 0.0, 1.0) * clampf((clock - s.born) / 0.7, 0.0, 1.0) * clampf((s.end - clock) / 0.8 + 0.3, 0.0, 1.0))
+	return v
+
+func visible_between(a: Vector3, b: Vector3) -> bool:
+	return not smoke_blocks(a, b) and _clear(a, b)
+
+func noise(pos: Vector3, radius: float, src: Character) -> void:
+	for c in chars:
+		if c.alive and c.team != src.team and c.controller and c.controller.has_method("on_noise"):
+			if c.global_position.distance_to(pos) < radius:
+				c.controller.on_noise(pos, src)
+
+func mark_spotted(c: Character) -> void:
+	spotted[c] = clock + 1.2

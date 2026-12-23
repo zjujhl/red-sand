@@ -1,0 +1,258 @@
+class_name MeshKit
+extends RefCounted
+## 程序化低多边形网格工具：倒角盒、柱体、材质缓存，以及按材质合批的 Batch。
+
+static var _mesh_cache := {}
+static var _mat_cache := {}
+
+
+static func mat(color: Color, rough := 0.8, metal := 0.0) -> StandardMaterial3D:
+	var key := "%s|%.3f|%.3f" % [color.to_html(), rough, metal]
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = rough
+	m.metallic = metal
+	if color.a < 1.0:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_cache[key] = m
+	return m
+
+
+## 倒角盒，中心在原点。
+static func bevel_box(size: Vector3, bevel := 0.02) -> ArrayMesh:
+	var key := "b%.4v|%.4f" % [size, bevel]
+	if _mesh_cache.has(key):
+		return _mesh_cache[key]
+	var h := size * 0.5
+	var b := minf(bevel, minf(h.x, minf(h.y, h.z)) * 0.95)
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	for axis in 3:
+		var u := (axis + 1) % 3
+		var v := (axis + 2) % 3
+		for s: float in [-1.0, 1.0]:
+			var n := Vector3.ZERO
+			n[axis] = s
+			var quad := PackedVector3Array()
+			for c: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+				var p := Vector3.ZERO
+				p[axis] = s * h[axis]
+				p[u] = c.x * (h[u] - b)
+				p[v] = c.y * (h[v] - b)
+				quad.append(p)
+			_poly(verts, norms, quad, n)
+	if b > 0.0:
+		# 12 条棱
+		for axis in 3:
+			var u := (axis + 1) % 3
+			var v := (axis + 2) % 3
+			for su: float in [-1.0, 1.0]:
+				for sv: float in [-1.0, 1.0]:
+					var n := Vector3.ZERO
+					n[u] = su
+					n[v] = sv
+					var quad := PackedVector3Array()
+					for k: Vector2 in [Vector2(-1, 0), Vector2(1, 0), Vector2(1, 1), Vector2(-1, 1)]:
+						var p := Vector3.ZERO
+						p[axis] = k.x * (h[axis] - b)
+						p[u] = su * (h[u] - (b if k.y > 0.5 else 0.0))
+						p[v] = sv * (h[v] - (0.0 if k.y > 0.5 else b))
+						quad.append(p)
+					_poly(verts, norms, quad, n.normalized())
+		# 8 个角
+		for sx: float in [-1.0, 1.0]:
+			for sy: float in [-1.0, 1.0]:
+				for sz: float in [-1.0, 1.0]:
+					var s := Vector3(sx, sy, sz)
+					var tri := PackedVector3Array()
+					for a in 3:
+						var p := Vector3.ZERO
+						for k in 3:
+							p[k] = s[k] * (h[k] - (0.0 if k == a else b))
+						tri.append(p)
+					_poly(verts, norms, tri, s.normalized())
+	var m := _commit(verts, norms)
+	_mesh_cache[key] = m
+	return m
+
+
+## 沿 Y 轴的柱/锥台，中心在原点。
+static func cylinder(r_top: float, r_bot: float, h: float, sides := 10) -> ArrayMesh:
+	var key := "c%.4f|%.4f|%.4f|%d" % [r_top, r_bot, h, sides]
+	if _mesh_cache.has(key):
+		return _mesh_cache[key]
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var top := PackedVector3Array()
+	var bot := PackedVector3Array()
+	for i in sides:
+		var a := TAU * (i + 0.5) / sides
+		var d := Vector3(cos(a), 0, sin(a))
+		top.append(d * r_top + Vector3.UP * h * 0.5)
+		bot.append(d * r_bot + Vector3.DOWN * h * 0.5)
+	var slope := (r_bot - r_top) / maxf(h, 0.0001)
+	for i in sides:
+		var j := (i + 1) % sides
+		var am := TAU * (i + 1.0) / sides
+		var n := Vector3(cos(am), slope, sin(am)).normalized()
+		if r_top <= 0.0001:
+			_poly(verts, norms, PackedVector3Array([bot[i], bot[j], top[i]]), n)
+		elif r_bot <= 0.0001:
+			_poly(verts, norms, PackedVector3Array([bot[i], top[j], top[i]]), n)
+		else:
+			_poly(verts, norms, PackedVector3Array([bot[i], bot[j], top[j], top[i]]), n)
+	if r_top > 0.0001:
+		_poly(verts, norms, top, Vector3.UP)
+	if r_bot > 0.0001:
+		_poly(verts, norms, bot, Vector3.DOWN)
+	var m := _commit(verts, norms)
+	_mesh_cache[key] = m
+	return m
+
+
+## 任意凸多边形面表：faces 为 Array[PackedVector3Array]，法线自动朝外（相对 center）。
+static func convex(faces: Array, center := Vector3.ZERO) -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	for f: PackedVector3Array in faces:
+		var n := (f[1] - f[0]).cross(f[2] - f[0]).normalized()
+		if n.dot(f[0] - center) < 0.0:
+			n = -n
+		_poly(verts, norms, f, n)
+	return _commit(verts, norms)
+
+
+## 半圆板（门楣），圆心在原点，向 +y 隆起，厚度沿 z。
+static func half_disc(r: float, depth: float, sides := 12) -> ArrayMesh:
+	var key := "h%.4f|%.4f|%d" % [r, depth, sides]
+	if _mesh_cache.has(key):
+		return _mesh_cache[key]
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	for f: float in [-1.0, 1.0]:
+		var ring := PackedVector3Array()
+		for i in sides + 1:
+			var a := PI * i / sides
+			ring.append(Vector3(cos(a) * r, sin(a) * r, f * depth * 0.5))
+		_poly(verts, norms, ring, Vector3(0, 0, f))
+	for i in sides:
+		var a0 := PI * i / sides
+		var a1 := PI * (i + 1) / sides
+		var p0 := Vector3(cos(a0) * r, sin(a0) * r, 0)
+		var p1 := Vector3(cos(a1) * r, sin(a1) * r, 0)
+		var d := Vector3(0, 0, depth * 0.5)
+		_poly(verts, norms, PackedVector3Array([p0 - d, p1 - d, p1 + d, p0 + d]), (p0 + p1).normalized())
+	var m := _commit(verts, norms)
+	_mesh_cache[key] = m
+	return m
+
+
+## 拱腹填充：跨度沿 x，顶边 y=0，两端下垂 rise，中央收到 0。
+static func arch(span: float, rise: float, depth: float, sides := 16) -> ArrayMesh:
+	var key := "a%.4f|%.4f|%.4f|%d" % [span, rise, depth, sides]
+	if _mesh_cache.has(key):
+		return _mesh_cache[key]
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var pts: Array[Vector2] = []
+	for i in sides + 1:
+		var a := PI * i / sides
+		pts.append(Vector2(-cos(a) * span * 0.5, (sin(a) - 1.0) * rise - 0.004))
+	for i in sides:
+		var a := pts[i]
+		var b := pts[i + 1]
+		for f: float in [-1.0, 1.0]:
+			var z := f * depth * 0.5
+			_poly(verts, norms, PackedVector3Array([Vector3(a.x, a.y, z), Vector3(b.x, b.y, z), Vector3(b.x, 0, z), Vector3(a.x, 0, z)]), Vector3(0, 0, f))
+		var t := b - a
+		_poly(verts, norms, PackedVector3Array([Vector3(a.x, a.y, -depth * 0.5), Vector3(b.x, b.y, -depth * 0.5), Vector3(b.x, b.y, depth * 0.5), Vector3(a.x, a.y, depth * 0.5)]), Vector3(t.y, -t.x, 0).normalized())
+	var m := _commit(verts, norms)
+	_mesh_cache[key] = m
+	return m
+
+
+## 凸多边形扇形三角化；按 Godot 约定（正面顺时针）自动校正绕序。
+static func _poly(verts: PackedVector3Array, norms: PackedVector3Array, p: PackedVector3Array, n: Vector3) -> void:
+	var area := Vector3.ZERO
+	for i in range(1, p.size() - 1):
+		area += (p[i] - p[0]).cross(p[i + 1] - p[0])
+	var flip := area.dot(n) > 0.0
+	for i in range(1, p.size() - 1):
+		verts.append(p[0])
+		if flip:
+			verts.append(p[i + 1])
+			verts.append(p[i])
+		else:
+			verts.append(p[i])
+			verts.append(p[i + 1])
+		norms.append(n)
+		norms.append(n)
+		norms.append(n)
+
+
+static func _commit(verts: PackedVector3Array, norms: PackedVector3Array) -> ArrayMesh:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+
+## 合批器：同材质、同区块的网格并成一个 MeshInstance3D，颜色走顶点色。
+## lod 决定阴影与可视距离：SOLID 投影；DETAIL 不投影、中距离淘汰；MICRO 不投影、近距离淘汰；FAR 远景，不投影。
+class Batch:
+	enum { SOLID, DETAIL, MICRO, FAR }
+	const CHUNK := 16.0
+	var lod := SOLID
+	var nodes: Array[Array] = [[], [], [], []]
+	var _mats := {}
+	var _bins := {}
+	var _arrays := {}
+
+	func material(key: String, m: Material) -> void:
+		_mats[key] = m
+
+	func add(key: String, mesh: ArrayMesh, xf: Transform3D, color := Color.WHITE) -> void:
+		var chunk := CHUNK * 4.0 if lod == FAR else CHUNK
+		var bin := "%s|%d|%d|%d" % [key, lod, floori(xf.origin.x / chunk), floori(xf.origin.z / chunk)]
+		if not _bins.has(bin):
+			_bins[bin] = {key = key, lod = lod, v = PackedVector3Array(), n = PackedVector3Array(), c = PackedColorArray()}
+		if not _arrays.has(mesh):
+			_arrays[mesh] = mesh.surface_get_arrays(0)
+		var src: Array = _arrays[mesh]
+		var b: Dictionary = _bins[bin]
+		var v: PackedVector3Array = src[Mesh.ARRAY_VERTEX]
+		b.v.append_array(xf * v)
+		b.n.append_array(Transform3D(xf.basis.orthonormalized(), Vector3.ZERO) * (src[Mesh.ARRAY_NORMAL] as PackedVector3Array))
+		var c := PackedColorArray()
+		c.resize(v.size())
+		c.fill(color)
+		b.c.append_array(c)
+
+	func box(key: String, center: Vector3, size: Vector3, color := Color.WHITE, bevel := 0.0, basis := Basis.IDENTITY) -> void:
+		add(key, MeshKit.bevel_box(size, bevel), Transform3D(basis, center), color)
+
+	func flush(parent: Node3D) -> void:
+		for bin: String in _bins:
+			var b: Dictionary = _bins[bin]
+			var arr := []
+			arr.resize(Mesh.ARRAY_MAX)
+			arr[Mesh.ARRAY_VERTEX] = b.v
+			arr[Mesh.ARRAY_NORMAL] = b.n
+			arr[Mesh.ARRAY_COLOR] = b.c
+			var m := ArrayMesh.new()
+			m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			m.surface_set_material(0, _mats[b.key])
+			var mi := MeshInstance3D.new()
+			mi.name = "Batch_" + bin.replace("|", "_")
+			mi.mesh = m
+			if b.lod != SOLID:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			parent.add_child(mi)
+			nodes[b.lod].append(mi)
+		_bins.clear()
+		_arrays.clear()

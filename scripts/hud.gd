@@ -1,0 +1,539 @@
+class_name Hud
+extends Control
+## 比赛中的全部 HUD，自绘。
+
+var game: Game
+var pc: PlayerControl
+var font: Font
+var feed: Array = []          # {info 快照, t}
+var hits: Array = []          # {from, t}
+var note := ""
+var note_t := 0.0
+var ban := {}                 # {title, sub, team, t}
+var show_score := false
+var radar_tex: Texture2D
+var _hp_lag := 100.0
+var _dyn := 0.0
+var _money_shown := 0.0
+var _white := 0.0
+var _vignette: GradientTexture2D
+
+func setup(g: Game, p: PlayerControl) -> void:
+	game = g
+	pc = p
+	font = get_theme_default_font()
+	radar_tex = game.map.radar_texture()
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	game.killed.connect(_on_kill)
+	game.notice.connect(func(t: String) -> void:
+		note = t
+		note_t = 4.0)
+	game.banner.connect(func(a: String, b: String, t: int) -> void: ban = {title = a, sub = b, team = t, t = 0.0})
+	game.round_began.connect(func() -> void:
+		ban = {}
+		hits.clear()
+		_white = 0.0)
+	pc.hurt.connect(func(_n: int, from: Vector3) -> void: hits.append({from = from, t = 1.4}))
+	var gr := Gradient.new()
+	gr.set_color(0, Color(1, 1, 1, 0))
+	gr.set_color(1, Color(1, 1, 1, 1))
+	gr.add_point(0.62, Color(1, 1, 1, 0.0))
+	_vignette = GradientTexture2D.new()
+	_vignette.gradient = gr
+	_vignette.fill = GradientTexture2D.FILL_RADIAL
+	_vignette.fill_from = Vector2(0.5, 0.5)
+	_vignette.fill_to = Vector2(1.05, 1.05)
+
+func _on_kill(i: Dictionary) -> void:
+	var a: Character = i.attacker
+	var v: Character = i.victim
+	feed.append({an = a.display_name if a else "", at = a.team if a else -1, vn = v.display_name, vt = v.team, w = i.weapon, head = i.head, wall = i.wall, asn = i.assist.display_name if i.assist else "", me = (a and a.is_player) or v.is_player, mine = a and a.is_player, t = 6.0})
+	if feed.size() > 6:
+		feed.pop_front()
+
+func _process(dt: float) -> void:
+	if game == null:
+		return
+	note_t -= dt
+	for f: Dictionary in feed:
+		f.t -= dt
+	feed = feed.filter(func(f: Dictionary) -> bool: return f.t > 0.0)
+	for h: Dictionary in hits:
+		h.t -= dt
+	hits = hits.filter(func(h: Dictionary) -> bool: return h.t > 0.0)
+	if not ban.is_empty():
+		ban.t += dt
+	show_score = Input.is_action_pressed("score") or game.state == Game.State.OVER
+	var c := pc.c
+	_hp_lag = maxf(float(c.hp), move_toward(_hp_lag, c.hp, dt * 60.0))
+	_dyn = lerpf(_dyn, c.spread(), 1.0 - exp(-dt * 22.0))
+	_money_shown = lerpf(_money_shown, c.money, 1.0 - exp(-dt * 12.0))
+	queue_redraw()
+
+# ---------- 绘制工具 ----------
+
+func _text(p: Vector2, s: String, size_: int, col: Color, align := 0, shadow := true) -> float:
+	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_).x
+	if align == 1:
+		p.x -= w * 0.5
+	elif align == 2:
+		p.x -= w
+	if shadow:
+		draw_string(font, p + Vector2(1, 1.5), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_, Color(0, 0, 0, 0.6 * col.a))
+	draw_string(font, p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_, col)
+	return w
+
+func _w(s: String, size_: int) -> float:
+	return font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_).x
+
+func _panel(r: Rect2, col := UiKit.BG, cut := 8.0) -> void:
+	var a := r.position
+	var b := r.end
+	draw_colored_polygon(PackedVector2Array([a, Vector2(b.x - cut, a.y), Vector2(b.x, a.y + cut), b, Vector2(a.x + cut, b.y), Vector2(a.x, b.y - cut)]), col)
+
+func _team_col(t: int) -> Color:
+	return Game.TEAM_COLORS[t] if t >= 0 else UiKit.TEXT
+
+func _draw() -> void:
+	if game == null or pc == null:
+		return
+	var c := pc.c
+	var s := size
+	_overlays(c, s)
+	if c.alive and c.zoom > 0:
+		_scope(c, s)
+	if c.alive:
+		_crosshair(c, s)
+		_ally_name(c, s)
+		_damage_dirs(c, s)
+		_status(c, s)
+		_weapons(c, s)
+		_progress(c, s)
+	else:
+		_spectate(c, s)
+	_radar(c)
+	_topbar(s)
+	_feed(s)
+	_messages(c, s)
+	if show_score:
+		_scoreboard(s)
+
+func _overlays(c: Character, s: Vector2) -> void:
+	var cam := pc.cam
+	var sm := game.in_smoke(cam.global_position)
+	if sm > 0.0:
+		draw_rect(Rect2(Vector2.ZERO, s), Color(0.66, 0.65, 0.63, 0.97 * sm))
+	if c.alive:
+		var low := clampf((35.0 - c.hp) / 35.0, 0.0, 1.0)
+		var h := 0.0
+		for d: Dictionary in hits:
+			h = maxf(h, d.t / 1.4)
+		var a := maxf(low * (0.32 + 0.08 * sin(game.clock * 4.0)), h * 0.42)
+		if a > 0.01:
+			draw_texture_rect(_vignette, Rect2(Vector2.ZERO, s), false, Color(0.65, 0.04, 0.02, a))
+		if c.blind_t > 0.0:
+			_white = clampf(c.blind_t / minf(c.blind_total, 2.2) * 1.35, 0.0, 1.0)
+			draw_rect(Rect2(Vector2.ZERO, s), Color(1, 1, 1, _white))
+
+func _scope(c: Character, s: Vector2) -> void:
+	var m := s * 0.5
+	var r := s.y * 0.46
+	var pts := PackedVector2Array()
+	for i in 65:
+		var a := TAU * i / 64.0
+		pts.append(m + Vector2(cos(a), sin(a)) * r)
+	# 遮罩：左右矩形 + 上下弧形填充
+	var blk := Color(0.012, 0.012, 0.014, 1)
+	draw_rect(Rect2(0, 0, m.x - r, s.y), blk)
+	draw_rect(Rect2(m.x + r, 0, m.x - r, s.y), blk)
+	for i in 32:
+		var p0 := pts[i]
+		var p1 := pts[i + 1]
+		if absf(p0.x - p1.x) > 0.01:
+			draw_colored_polygon(PackedVector2Array([p0, p1, Vector2(p1.x, s.y), Vector2(p0.x, s.y)]), blk)
+		var q0 := pts[i + 32]
+		var q1 := pts[i + 33]
+		if absf(q0.x - q1.x) > 0.01:
+			draw_colored_polygon(PackedVector2Array([q0, q1, Vector2(q1.x, 0), Vector2(q0.x, 0)]), blk)
+	draw_arc(m, r, 0, TAU, 96, Color(0, 0, 0, 0.9), 5.0, true)
+	for i in 10:
+		draw_arc(m, r - 3 - i * 3.0, 0, TAU, 96, Color(0, 0, 0, 0.30 * (1.0 - i / 10.0)), 4.0)
+	var blur := clampf(_dyn * 4.0, 0.0, 26.0)
+	var lc := Color(0, 0, 0, 0.92 if blur < 3.0 else 0.35)
+	var lw := 1.4 + blur * 0.35
+	draw_line(Vector2(m.x - r, m.y), Vector2(m.x + r, m.y), lc, lw)
+	draw_line(Vector2(m.x, m.y - r), Vector2(m.x, m.y + r), lc, lw)
+	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.DOWN]:
+		draw_line(m + d * r * 0.42, m + d * r, Color(0, 0, 0, 0.95), 4.0)
+	if blur < 3.0:
+		draw_circle(m, 1.6, Color(0.9, 0.12, 0.08))
+
+func _crosshair(c: Character, s: Vector2) -> void:
+	if c.cur == "n96" or c.zoom > 0:
+		return
+	var m := s * 0.5
+	var col: Color = Settings.CROSS_COLORS[Settings.crosshair_color]
+	var gap := 4.0
+	if Settings.crosshair_dynamic and Weapons.d(c.cur).has("spread"):
+		gap = 3.0 + tan(deg_to_rad(_dyn)) / tan(deg_to_rad(pc.cam.fov * 0.5)) * s.y * 0.5
+		gap = minf(gap, 90.0)
+	var ln := 7.0
+	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		var a: Vector2 = m + d * gap
+		var b: Vector2 = m + d * (gap + ln)
+		draw_line(a - d, b + d, Color(0, 0, 0, 0.55), 4.0)
+		draw_line(a, b, col, 2.0)
+
+## 准星指向队友时显示名字
+func _ally_name(c: Character, s: Vector2) -> void:
+	var a := c.eye()
+	var d := c.aim_dir()
+	for o in game.chars:
+		if o == c or not o.alive or o.team != c.team:
+			continue
+		var to := o.chest_pos() - a
+		var l := to.length()
+		if l < 45.0 and to.dot(d) > 0.0 and (to - d * to.dot(d)).length() < 0.7 and game._clear(a, o.chest_pos()):
+			_text(Vector2(s.x * 0.5, s.y * 0.5 + 62), "%s  %d" % [o.display_name, o.hp], 18, _team_col(o.team), 1)
+			return
+
+func _damage_dirs(c: Character, s: Vector2) -> void:
+	var m := s * 0.5
+	for h: Dictionary in hits:
+		var to: Vector3 = h.from - c.global_position
+		var a := atan2(-to.x, -to.z) - pc.look.x
+		var dir := Vector2(-sin(a), -cos(a))
+		var al := clampf(h.t, 0.0, 1.0)
+		var base := m + dir * 120.0
+		var t := dir.orthogonal()
+		draw_colored_polygon(PackedVector2Array([base + dir * 20.0, base + t * 34.0 - dir * 4.0, base + dir * 6.0, base - t * 34.0 - dir * 4.0]), Color(0.92, 0.16, 0.10, 0.85 * al))
+
+func _status(c: Character, s: Vector2) -> void:
+	var y := s.y - 74.0
+	_panel(Rect2(24, y, 356, 50))
+	var hc := UiKit.TEXT if c.hp > 30 else UiKit.BAD
+	# 十字图标
+	draw_rect(Rect2(43, y + 17, 6, 18), hc)
+	draw_rect(Rect2(37, y + 23, 18, 6), hc)
+	_text(Vector2(66, y + 37), str(c.hp), 33, hc)
+	var bar := Rect2(128, y + 22, 74, 7)
+	draw_rect(bar, Color(1, 1, 1, 0.12))
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * _hp_lag / 100.0, 7)), Color(0.9, 0.25, 0.15, 0.7))
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * c.hp / 100.0, 7)), hc)
+	# 护甲图标
+	var o := Vector2(222, y + 16)
+	var ac := UiKit.TEXT if c.armor > 0 else Color(UiKit.TEXT, 0.3)
+	draw_colored_polygon(PackedVector2Array([o, o + Vector2(9, -3), o + Vector2(18, 0), o + Vector2(17, 11), o + Vector2(9, 20), o + Vector2(1, 11)]), ac)
+	if c.helmet:
+		draw_arc(o + Vector2(9, 5), 13.0, PI * 1.08, TAU * 0.96, 16, UiKit.ACC, 2.5, true)
+	_text(Vector2(250, y + 37), str(c.armor), 33, ac)
+	draw_rect(Rect2(312, y + 22, 52, 7), Color(1, 1, 1, 0.12))
+	draw_rect(Rect2(312, y + 22, 52.0 * c.armor / 100.0, 7), ac)
+	# 金钱
+	var ib := game.can_buy(c)
+	_text(Vector2(28, y - 14), "$ %d" % roundi(_money_shown), 25, UiKit.GOOD if ib else Color(UiKit.GOOD, 0.72))
+	if ib:
+		_text(Vector2(136, y - 15), "[B] 购买  %d" % ceili(game.buy_left), 17, UiKit.DIM)
+	var x := 388.0
+	if c.kit:
+		_panel(Rect2(x, y + 9, 74, 32), UiKit.BG, 5)
+		_text(Vector2(x + 37, y + 31), "拆弹器", 17, Game.TEAM_COLORS[1], 1)
+	if c.has_bomb:
+		var at := game.map.site_at(c.global_position) >= 0
+		var bl := at and fmod(game.clock, 0.7) < 0.42
+		_panel(Rect2(x, y + 9, 82, 32), Color(UiKit.ACC, 0.9) if bl else UiKit.BG, 5)
+		_text(Vector2(x + 41, y + 31), "炸药包", 17, Color.WHITE if bl else UiKit.ACC, 1)
+
+func _weapons(c: Character, s: Vector2) -> void:
+	var it := c.inst()
+	var y := s.y - 74.0
+	if it and it.id != "knife":
+		_panel(Rect2(s.x - 24 - 236, y, 236, 50))
+		var low: bool = it.ammo <= it.data().mag * 0.25
+		_text(Vector2(s.x - 128, y + 38), str(it.ammo), 37, UiKit.BAD if low else UiKit.TEXT, 2)
+		_text(Vector2(s.x - 118, y + 37), "/ %d" % it.reserve, 21, UiKit.DIM)
+		if c.reload_t > 0.0:
+			var k: float = 1.0 - c.reload_t / it.data().reload
+			draw_rect(Rect2(s.x - 252, y + 44, 220.0 * k, 3), UiKit.ACC)
+	# 武器列表
+	var rows: Array = []
+	for i in 3:
+		if c.weapons[i]:
+			rows.append([str(i + 1), c.weapons[i].id, c.cur == c.weapons[i].id])
+	var yy := y - 18.0
+	if c.has_bomb:
+		yy -= 40
+		_slot_row(s, yy, "5", "bomb", c.cur == "bomb")
+	if not c.nades.is_empty():
+		yy -= 40
+		var x := s.x - 34.0
+		for n: String in Weapons.NADES:
+			for k in c.nades.count(n):
+				x -= 30
+				WeaponModel.draw_icon(self, n, Rect2(x, yy + 2, 24, 30), Color(0, 0, 0, 0.5))
+				WeaponModel.draw_icon(self, n, Rect2(x, yy, 24, 30), UiKit.ACC if c.cur == n else Color(UiKit.TEXT, 0.62))
+		_text(Vector2(x - 12, yy + 22), "4", 15, UiKit.DIM, 2)
+	for i in range(rows.size() - 1, -1, -1):
+		yy -= 44
+		_slot_row(s, yy, rows[i][0], rows[i][1], rows[i][2])
+	# 换枪时显示名称
+	if c.draw_t > 0.0 or c.next_fire > 1.0 and c.cur != "n96":
+		_text(Vector2(s.x - 272, y + 34), Weapons.d(c.cur).name, 20, UiKit.TEXT, 2)
+	var near := game.nearest_item(c)
+	if not near.is_empty() and not game.can_defuse(c):
+		_text(Vector2(s.x * 0.5, s.y * 0.66), "[E] 捡起 %s" % near.inst.data().name, 20, UiKit.TEXT, 1)
+
+func _slot_row(s: Vector2, y: float, key: String, id: String, on: bool) -> void:
+	var len: float = WeaponModel.GUNS[id].len
+	var w := clampf(len * 122.0, 42.0, 132.0)
+	var r := Rect2(s.x - 38 - w, y, w, 36)
+	WeaponModel.draw_icon(self, id, Rect2(r.position + Vector2(1, 2), r.size), Color(0, 0, 0, 0.5))
+	WeaponModel.draw_icon(self, id, r, UiKit.TEXT if on else Color(UiKit.TEXT, 0.42))
+	_text(Vector2(r.position.x - 12, y + 24), key, 15, UiKit.ACC if on else UiKit.DIM, 2)
+	if on:
+		draw_rect(Rect2(s.x - 28, y + 4, 3, 28), UiKit.ACC)
+
+func _progress(c: Character, s: Vector2) -> void:
+	var k := 0.0
+	var label := ""
+	if c.plant_t > 0.0:
+		k = c.plant_t / Game.PLANT_TIME
+		label = "正在安放炸药包"
+	elif c.defuse_t > 0.0:
+		k = c.defuse_t / c.defuse_need()
+		label = "正在拆除炸药包  %.1f" % (c.defuse_need() - c.defuse_t)
+	elif c.team == 1 and game.can_defuse(c):
+		_text(Vector2(s.x * 0.5, s.y * 0.66), "按住 [E] 拆除炸药包", 21, UiKit.TEXT, 1)
+		return
+	elif c.cur == "bomb" and game.state == Game.State.LIVE:
+		_text(Vector2(s.x * 0.5, s.y * 0.66), "按住 [左键] 安放" if game.can_plant(c) else "必须在 A 或 B 包点内安放", 21, UiKit.TEXT, 1)
+		return
+	else:
+		return
+	var r := Rect2(s.x * 0.5 - 150, s.y * 0.66, 300, 9)
+	_text(Vector2(s.x * 0.5, r.position.y - 12), label, 20, UiKit.TEXT, 1)
+	draw_rect(r.grow(2), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(r.position, Vector2(300.0 * k, 9)), UiKit.ACC)
+
+func _spectate(c: Character, s: Vector2) -> void:
+	var sp := pc.spec
+	if sp and pc._dead_t >= 2.2 and is_instance_valid(sp) and sp.alive:
+		var r := Rect2(s.x * 0.5 - 190, s.y - 104, 380, 72)
+		_panel(r)
+		draw_rect(Rect2(r.position, Vector2(4, 72)), _team_col(sp.team))
+		_text(r.position + Vector2(20, 31), "观战  " + sp.display_name, 23, _team_col(sp.team))
+		_text(r.position + Vector2(20, 58), "生命 %d   护甲 %d   %s" % [sp.hp, sp.armor, Weapons.d(sp.cur).name], 18, UiKit.DIM)
+		_text(Vector2(s.x * 0.5, s.y - 12), "鼠标左 / 右键切换", 15, UiKit.DIM, 1)
+	elif game.state == Game.State.LIVE:
+		_text(Vector2(s.x * 0.5, s.y - 60), "你已阵亡", 26, UiKit.BAD, 1)
+
+func _radar(c: Character) -> void:
+	var r := 104.0
+	var m := Vector2(24 + r, 24 + r)
+	var focus: Character = c
+	if not c.alive and pc.spec and is_instance_valid(pc.spec) and pc.spec.alive:
+		focus = pc.spec
+	draw_circle(m, r + 3, Color(0, 0, 0, 0.55))
+	draw_circle(m, r, Color(0.09, 0.09, 0.09, 0.80))
+	var ppm := 2.35      # 像素每米
+	var yaw := pc.look.x if c.alive else focus.yaw
+	var pos := focus.global_position
+	# 圆形裁剪的雷达底图：多边形 + UV
+	var pts := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	var world := Vector2(GameMap.W, GameMap.H) * GameMap.CELL
+	for i in 48:
+		var a := TAU * i / 48.0
+		var d := Vector2(cos(a), sin(a)) * r
+		pts.append(m + d)
+		var wd := d.rotated(-yaw) / ppm
+		uvs.append((Vector2(pos.x, pos.z) + wd) / world)
+	draw_polygon(pts, PackedColorArray([Color(1, 1, 1, 0.92)]), uvs, radar_tex)
+	var to_r := func(p: Vector3) -> Vector2:
+		var d := (Vector2(p.x - pos.x, p.z - pos.z) * ppm).rotated(yaw)
+		return m + d.limit_length(r - 6)
+	for i in 2:
+		var sp: Vector2 = to_r.call(game.map.site_center(i))
+		_text(sp + Vector2(0, 8), ["A", "B"][i], 22, Color(1.0, 0.78, 0.4), 1)
+	var st: String = game.bomb.get("state", "")
+	if st != "" and (st == "planted" or focus.team == 0):
+		var bp: Vector2 = to_r.call(game.bomb.pos)
+		var on := fmod(game.clock, 0.8) < 0.5 or st == "dropped"
+		draw_rect(Rect2(bp - Vector2(5, 4), Vector2(10, 8)), Color(1.0, 0.25, 0.12) if on else Color(0.5, 0.1, 0.05))
+	for o in game.chars:
+		if not o.alive or o == focus:
+			continue
+		var ally := o.team == focus.team
+		if not ally and game.spotted.get(o, 0.0) < game.clock:
+			continue
+		var p: Vector2 = to_r.call(o.global_position)
+		if ally:
+			_arrow(p, yaw - o.yaw, Game.TEAM_COLORS[o.team], 6.0)
+			if o.has_bomb:
+				draw_arc(p, 9.0, 0, TAU, 16, Color(1.0, 0.45, 0.15), 2.0)
+		else:
+			draw_circle(p, 5.0, Color(0.95, 0.16, 0.10))
+	_arrow(m, 0.0, Color.WHITE, 8.0)
+	draw_arc(m, r + 1.5, 0, TAU, 64, Color(1, 1, 1, 0.16), 1.5, true)
+	_text(Vector2(m.x, m.y + r + 26), game.map.area_name(pos), 18, UiKit.TEXT, 1)
+
+func _arrow(p: Vector2, a: float, col: Color, k: float) -> void:
+	var pts := PackedVector2Array([Vector2(0, -k * 1.15), Vector2(k * 0.8, k * 0.8), Vector2(0, k * 0.35), Vector2(-k * 0.8, k * 0.8)])
+	var o := PackedVector2Array()
+	for v in pts:
+		o.append(p + v.rotated(a))
+	draw_colored_polygon(o, col)
+	o.append(o[0])
+	draw_polyline(o, Color(0, 0, 0, 0.7), 1.0)
+
+func _topbar(s: Vector2) -> void:
+	var x := s.x * 0.5
+	_panel(Rect2(x - 62, 14, 124, 50), UiKit.BG, 6)
+	var planted: bool = game.bomb.get("state", "") == "planted"
+	if planted:
+		var k := 0.5 + 0.5 * sin(game.clock * lerpf(14.0, 4.0, game.bomb.t / Game.BOMB_TIME))
+		WeaponModel.draw_icon(self, "bomb", Rect2(x - 26, 24, 52, 30), Color(1.0, 0.25, 0.12, 0.45 + 0.55 * k))
+	else:
+		var t := maxi(0, ceili(game.time_left))
+		var tc := UiKit.TEXT
+		if game.state == Game.State.LIVE and t <= 10:
+			tc = UiKit.BAD
+		elif game.state == Game.State.FREEZE:
+			tc = UiKit.ACC
+		if game.state == Game.State.POST:
+			t = 0
+		_text(Vector2(x, 50), "%d:%02d" % [t / 60, t % 60], 31, tc, 1)
+	for t in 2:
+		var d := -1.0 if t == 0 else 1.0
+		var bx := x + d * 62.0 + (-60.0 if t == 0 else 4.0)
+		_panel(Rect2(bx, 14, 56, 50), Color(_team_col(t), 0.28).blend(Color(0, 0, 0, 0.45)), 6)
+		_text(Vector2(bx + 28, 51), str(game.side_score(t)), 33, _team_col(t), 1)
+		# 存活指示
+		var list := game.team_chars(t, false)
+		for i in list.size():
+			var px := bx + (28.0 + d * (52.0 + i * 32.0))
+			var c := list[i]
+			var r := Rect2(px - 14, 16, 28, 30)
+			var col := _team_col(t)
+			if c.alive:
+				draw_rect(r, Color(col, 0.30))
+				draw_circle(Vector2(px, 26), 5.5, col)
+				draw_colored_polygon(PackedVector2Array([Vector2(px - 9, 45), Vector2(px - 7, 35), Vector2(px + 7, 35), Vector2(px + 9, 45)]), col)
+				draw_rect(Rect2(px - 14, 48, 28.0 * c.hp / 100.0, 3), col if c.team == pc.c.team else Color(col, 0.0))
+			else:
+				draw_rect(r, Color(0, 0, 0, 0.35))
+				draw_line(Vector2(px - 6, 25), Vector2(px + 6, 37), Color(1, 1, 1, 0.25), 2.0)
+				draw_line(Vector2(px + 6, 25), Vector2(px - 6, 37), Color(1, 1, 1, 0.25), 2.0)
+			if c == pc.c:
+				draw_rect(r, Color(1, 1, 1, 0.75), false, 1.5)
+	_text(Vector2(x, 84), "第 %d 回合" % game.round_no, 15, UiKit.DIM, 1)
+
+func _feed(s: Vector2) -> void:
+	var y := 24.0
+	for f: Dictionary in feed:
+		var a := clampf(f.t, 0.0, 1.0)
+		var sz := 19
+		var an: String = f.an + (" + " + f.asn if f.asn != "" else "")
+		var icon: bool = WeaponModel.GUNS.has(f.w)
+		var iw := 58.0 if icon else _w("坠落", sz)
+		var w := 24.0 + iw + 14.0 + _w(f.vn, sz)
+		if an != "":
+			w += _w(an, sz) + 12.0
+		if f.head:
+			w += 26.0
+		if f.wall:
+			w += 22.0
+		var r := Rect2(s.x - 24 - w, y, w, 32)
+		_panel(r, Color(0.05, 0.05, 0.05, 0.78 * a), 5)
+		if f.me:
+			draw_rect(r, Color(UiKit.ACC if f.mine else UiKit.BAD, 0.9 * a), false, 1.8)
+		var x := r.position.x + 12
+		if an != "":
+			x += _text(Vector2(x, y + 23), an, sz, Color(_team_col(f.at), a), 0, false) + 12
+		if icon:
+			var len: float = WeaponModel.GUNS[f.w].len
+			WeaponModel.draw_icon(self, f.w, Rect2(x, y + 6, iw - 4, 20) if len > 0.4 else Rect2(x + 10, y + 5, 36, 22), Color(1, 1, 1, 0.92 * a))
+		else:
+			_text(Vector2(x, y + 23), "坠落", sz, Color(1, 1, 1, a), 0, false)
+		x += iw + 4
+		if f.wall:
+			draw_rect(Rect2(x + 6, y + 7, 4, 18), Color(1, 1, 1, 0.8 * a))
+			draw_line(Vector2(x, y + 16), Vector2(x + 16, y + 16), Color(1, 1, 1, 0.8 * a), 2)
+			x += 22
+		if f.head:
+			var hp := Vector2(x + 10, y + 16)
+			draw_arc(hp, 7.0, 0, TAU, 20, Color(1, 0.35, 0.25, a), 2.0, true)
+			for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+				draw_line(hp + d * 4, hp + d * 11, Color(1, 0.35, 0.25, a), 2.0)
+			x += 26
+		_text(Vector2(x + 6, y + 23), f.vn, sz, Color(_team_col(f.vt), a), 0, false)
+		y += 37
+
+func _messages(c: Character, s: Vector2) -> void:
+	if note_t > 0.0:
+		var a := clampf(note_t, 0, 1)
+		var w := _w(note, 21) + 48
+		_panel(Rect2(s.x * 0.5 - w * 0.5, s.y * 0.76, w, 40), Color(0.05, 0.05, 0.05, 0.7 * a), 6)
+		_text(Vector2(s.x * 0.5, s.y * 0.76 + 28), note, 21, Color(UiKit.TEXT, a), 1)
+	if game.state == Game.State.FREEZE:
+		var side := "进攻方 · 赤砂武装" if c.team == 0 else "防守方 · 蓝盾特勤"
+		var goal := "在 A 或 B 包点安放炸药包，或消灭全部敌人" if c.team == 0 else "守住 A、B 两个包点，或消灭全部敌人"
+		_panel(Rect2(s.x * 0.5 - 250, 112, 500, 82), Color(0.05, 0.05, 0.05, 0.62), 8)
+		_text(Vector2(s.x * 0.5, 150), side, 30, _team_col(c.team), 1)
+		_text(Vector2(s.x * 0.5, 180), goal, 18, UiKit.DIM, 1)
+	if not ban.is_empty() and game.state != Game.State.OVER:
+		var k := clampf(ban.t / 0.25, 0, 1)
+		k = 1.0 - pow(1.0 - k, 3)
+		var h := 96.0
+		var y := s.y * 0.20
+		var hw := 380.0 * k
+		var col := _team_col(ban.team)
+		draw_rect(Rect2(s.x * 0.5 - hw, y, hw * 2, h), Color(0.05, 0.05, 0.05, 0.86))
+		draw_rect(Rect2(s.x * 0.5 - hw, y, hw * 2, 4), col)
+		if k > 0.7:
+			_text(Vector2(s.x * 0.5, y + 48), ban.title, 36, col, 1)
+			_text(Vector2(s.x * 0.5, y + 80), ban.sub, 19, UiKit.TEXT, 1)
+
+func _scoreboard(s: Vector2) -> void:
+	var w := 900.0
+	var rows := maxi(game.team_chars(0, false).size(), game.team_chars(1, false).size())
+	var rh := 36.0
+	var th := 58.0 + rows * rh
+	var tot := th * 2 + 40
+	var o := Vector2(s.x * 0.5 - w * 0.5, s.y * 0.5 - tot * 0.5 + 20)
+	draw_rect(Rect2(o - Vector2(24, 24), Vector2(w + 48, tot + 48)), Color(0.04, 0.04, 0.04, 0.93))
+	var my := pc.c.team
+	for n in 2:
+		var t := my if n == 0 else 1 - my
+		var y := o.y + n * (th + 40)
+		var col := _team_col(t)
+		draw_rect(Rect2(o.x, y, w, 46), Color(col, 0.20))
+		draw_rect(Rect2(o.x, y, 5, 46), col)
+		_text(Vector2(o.x + 20, y + 33), Game.TEAM_NAMES[t], 25, col)
+		_text(Vector2(o.x + 200, y + 34), str(game.side_score(t)), 31, UiKit.TEXT)
+		var cols := [["金钱", 460], ["击杀", 560], ["助攻", 640], ["死亡", 720], ["MVP", 800]]
+		for c: Array in cols:
+			_text(Vector2(o.x + c[1], y + 31), c[0], 16, UiKit.DIM, 1)
+		var list := game.team_chars(t, false)
+		list.sort_custom(func(a: Character, b: Character) -> bool: return a.kills > b.kills if a.kills != b.kills else a.deaths < b.deaths)
+		for i in list.size():
+			var c := list[i]
+			var ry := y + 50 + i * rh
+			if c == pc.c:
+				draw_rect(Rect2(o.x, ry, w, rh - 2), Color(1, 1, 1, 0.10))
+			elif i % 2 == 0:
+				draw_rect(Rect2(o.x, ry, w, rh - 2), Color(1, 1, 1, 0.03))
+			var tc := UiKit.TEXT if c.alive else Color(UiKit.TEXT, 0.38)
+			_text(Vector2(o.x + 20, ry + 25), c.display_name, 20, tc)
+			if not c.alive:
+				_text(Vector2(o.x + 170, ry + 24), "阵亡", 15, Color(UiKit.BAD, 0.75))
+			elif t == my and c.has_bomb:
+				_text(Vector2(o.x + 170, ry + 24), "炸药包", 15, UiKit.ACC)
+			if c.alive and t == my and c.weapons[0]:
+				WeaponModel.draw_icon(self, c.weapons[0].id, Rect2(o.x + 280, ry + 6, 84, 22), Color(tc, 0.7))
+			_text(Vector2(o.x + 460, ry + 25), "$%d" % c.money if t == my else "—", 19, Color(UiKit.GOOD, tc.a), 1)
+			_text(Vector2(o.x + 560, ry + 25), str(c.kills), 20, tc, 1)
+			_text(Vector2(o.x + 640, ry + 25), str(c.assists), 20, tc, 1)
+			_text(Vector2(o.x + 720, ry + 25), str(c.deaths), 20, tc, 1)
+			_text(Vector2(o.x + 800, ry + 25), str(c.mvps), 20, UiKit.ACC if c.mvps > 0 else Color(tc, 0.4), 1)

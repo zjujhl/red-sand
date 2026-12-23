@@ -1,0 +1,224 @@
+class_name PlayerControl
+extends Node
+## 真人玩家：鼠标键盘 -> Cmd，第一人称相机、观战相机。
+
+var c: Character
+var game: Game
+var cam := Camera3D.new()
+var vm := ViewModel.new()
+var look := Vector2.ZERO          # yaw, pitch
+var ui_block := false             # 购买菜单打开
+var _fire_q := false
+var _fire2_q := false
+var _jump_q := false
+var _eye_h := 1.63
+var _punch := Vector2.ZERO
+var _hurt_kick := Vector2.ZERO
+var spec: Character
+var _dead_t := 0.0
+var _spec_yaw := 0.0
+var _spec_pitch := 0.0
+var _cam_vis := false
+var _fov := 74.0
+
+signal hurt(amount: int, from: Vector3)
+
+func setup(ch: Character, g: Game) -> void:
+	c = ch
+	game = g
+	c.controller = self
+	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	cam.near = 0.05
+	cam.far = 500.0
+	add_child(cam)
+	cam.add_child(vm)
+	cam.make_current()
+	vm.setup_light(game.map.sun)
+	c.fired.connect(_on_fired)
+	c.weapon_changed.connect(_on_weapon)
+	c.reload_started.connect(func(_i: String, t: float) -> void: vm.on_reload(t))
+	c.knife_swung.connect(vm.on_knife)
+	c.hurt.connect(_on_hurt)
+
+func on_spawn() -> void:
+	look = Vector2(c.yaw, 0)
+	spec = null
+	_dead_t = 0.0
+	vm.build_arms(c.team)
+	vm.set_weapon(c.cur)
+	_eye_h = Character.EYE_STAND
+	_punch = Vector2.ZERO
+	_model_visible(false)
+
+func _model_visible(on: bool) -> void:
+	_cam_vis = on
+	var mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	for n in c.model.find_children("*", "GeometryInstance3D", true, false):
+		n.cast_shadow = mode
+
+func _on_weapon(id: String) -> void:
+	vm.set_weapon(id)
+	_model_visible(false)
+
+func _on_fired(id: String) -> void:
+	vm.on_fire(id)
+	if id in Weapons.NADES:
+		return
+	# 抛壳
+	if id != "n96":
+		var b := cam.global_basis
+		game.fx.shell(cam.global_transform * (Vector3(0.16, -0.09, -0.42)), b * Vector3(randf_range(1.4, 2.2), randf_range(1.0, 1.6), randf_range(-0.2, 0.3)) + c.velocity, 0.6)
+
+func _on_hurt(n: int, from: Vector3) -> void:
+	_hurt_kick += Vector2(randf_range(-1, 1), randf_range(0.4, 1.0)) * minf(n * 0.055, 2.6)
+	hurt.emit(n, from)
+
+func on_noise(_p: Vector3, _s: Character) -> void:
+	pass
+
+func on_threat(_p: Vector3, _s: Character) -> void:
+	pass
+
+func muzzle_world() -> Vector3:
+	# 武器用固定视角渲染，换算到主相机视角，曳光才会从枪口出来
+	if c.zoom > 0:
+		return cam.global_transform * Vector3(0, -0.12, -0.6)
+	var p := vm.transform * vm.muzzle_local()
+	var k := tan(deg_to_rad(cam.fov * 0.5)) / tan(deg_to_rad(WeaponModel.FP_FOV * 0.5))
+	return cam.global_transform * Vector3(p.x * k, p.y * k, p.z)
+
+func captured() -> bool:
+	return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+
+func _unhandled_input(ev: InputEvent) -> void:
+	if ev is InputEventMouseMotion and captured():
+		var s := 0.022 * Settings.sensitivity
+		if c.alive and c.zoom > 0:
+			s *= cam.fov / Settings.fov * Settings.zoom_sens
+		var r: Vector2 = ev.screen_relative
+		look.x = wrapf(look.x - deg_to_rad(r.x * s), -PI, PI)
+		look.y = clampf(look.y - deg_to_rad(r.y * s), -1.55, 1.55)
+		vm.add_sway(r)
+		return
+	if not captured():
+		return
+	if ev.is_action_pressed("fire"):
+		_fire_q = true
+		if not c.alive:
+			_next_spec(1)
+	elif ev.is_action_pressed("fire2"):
+		_fire2_q = true
+		if not c.alive:
+			_next_spec(-1)
+	elif ev.is_action_pressed("jump"):
+		_jump_q = true
+	if not c.alive:
+		return
+	for i in 5:
+		if ev.is_action_pressed("slot%d" % (i + 1)):
+			c.select_slot(i)
+	if ev.is_action_pressed("next"):
+		c.cycle(1)
+	elif ev.is_action_pressed("prev"):
+		c.cycle(-1)
+	elif ev.is_action_pressed("lastweapon"):
+		c.select(c.last_cur)
+	elif ev.is_action_pressed("drop") and not game.is_frozen():
+		c.drop_current()
+	elif ev.is_action_pressed("use"):
+		var it := game.nearest_item(c)
+		if not it.is_empty() and not game.can_defuse(c):
+			game.take_item(c, it)
+
+func think(_dt: float) -> void:
+	var m := c.cmd
+	m.yaw = look.x
+	m.pitch = look.y
+	if not captured():
+		m.move = Vector2.ZERO
+		m.jump = false
+		m.fire = false
+		m.fire2 = false
+		m.reload = false
+		m.use = false
+		m.walk = false
+		_fire_q = false
+		_fire2_q = false
+		_jump_q = false
+		# 购买菜单打开时仍可走动
+		if ui_block:
+			m.move = Input.get_vector("left", "right", "back", "fwd")
+		return
+	m.move = Vector2(Input.get_axis("left", "right"), Input.get_axis("back", "fwd"))
+	m.jump = Input.is_action_pressed("jump") or _jump_q
+	m.crouch = Input.is_action_pressed("crouch")
+	m.walk = Input.is_action_pressed("walk")
+	m.fire = Input.is_action_pressed("fire") or _fire_q
+	m.fire2 = Input.is_action_pressed("fire2") or _fire2_q
+	m.reload = Input.is_action_pressed("reload")
+	m.use = Input.is_action_pressed("use")
+	_fire_q = false
+	_fire2_q = false
+	_jump_q = false
+
+func _next_spec(dir: int) -> void:
+	var list := game.team_chars(c.team)
+	if list.is_empty():
+		spec = null
+		return
+	var i := list.find(spec)
+	spec = list[posmod(i + dir, list.size())]
+
+func _process(dt: float) -> void:
+	if c == null or not is_instance_valid(c):
+		return
+	var sh := game.fx.shake
+	var shake := Vector3(sin(game.clock * 71.0), sin(game.clock * 83.0 + 1.0), sin(game.clock * 63.0 + 2.0)) * sh * sh * 0.035
+	if c.alive:
+		if _cam_vis:
+			_model_visible(false)
+		var base := c.get_global_transform_interpolated().origin
+		_eye_h = lerpf(_eye_h, c.eye_height(), 1.0 - exp(-dt * 30.0))
+		cam.global_position = base + Vector3(0, _eye_h, 0)
+		_punch = _punch.lerp(c.recoil * 0.5, 1.0 - exp(-dt * 26.0))
+		_hurt_kick = _hurt_kick.lerp(Vector2.ZERO, 1.0 - exp(-dt * 9.0))
+		cam.rotation = Vector3(look.y + deg_to_rad(_punch.y + _hurt_kick.y), look.x - deg_to_rad(_punch.x + _hurt_kick.x), 0) + shake
+		var want := Settings.fov
+		if c.zoom > 0:
+			want = Weapons.d(c.cur).zoom[c.zoom - 1]
+		_fov = lerpf(_fov, want, 1.0 - exp(-dt * 30.0))
+		cam.fov = _fov
+		vm.visible = c.zoom == 0
+		vm.update(c, dt)
+		vm.update_light(cam.global_position, dt)
+		return
+	# 死亡与观战
+	vm.visible = false
+	cam.fov = Settings.fov
+	if not _cam_vis:
+		_model_visible(true)
+		_spec_yaw = look.x
+		_spec_pitch = -0.35
+	_dead_t += dt
+	var focus: Vector3
+	if _dead_t < 2.2:
+		focus = c.global_position + Vector3(0, 0.6, 0)
+	else:
+		if spec == null or not is_instance_valid(spec) or not spec.alive:
+			_next_spec(1)
+		if spec:
+			focus = spec.get_global_transform_interpolated().origin + Vector3(0, spec.eye_height() + 0.12, 0)
+			var k := 1.0 - exp(-dt * 8.0)
+			_spec_yaw = lerp_angle(_spec_yaw, spec.yaw, k)
+			_spec_pitch = lerpf(_spec_pitch, spec.pitch - 0.12, k)
+		else:
+			focus = c.global_position + Vector3(0, 1.2, 0)
+	var rot := Basis.from_euler(Vector3(_spec_pitch, _spec_yaw, 0))
+	var side := rot * Vector3(0.45, 0.1, 0) if spec and _dead_t >= 2.2 else Vector3.ZERO
+	var back := focus + side + rot * Vector3(0, 0, 2.4)
+	var h := game._world_ray(focus, back)
+	if not h.is_empty():
+		back = focus.lerp(h.position, 0.88)
+	cam.global_position = back
+	cam.basis = rot
+	cam.rotation += shake
