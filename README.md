@@ -19,6 +19,7 @@
 
 - 进攻方在 A 或 B 包点安放炸药包（40 秒引爆），防守方阻止或拆除。
 - 默认先赢 13 回合获胜，第 12 回合后攻守互换，12:12 进入加时；也可以选先赢 5、7 或 9 回合的短局。
+- 双耳立体声：戴耳机可以听出前后、左右和上下，隔墙变闷、室内有回声、远处枪声音色不同；用音箱时可在设置里切换。
 - 打中、爆头、击杀有提示音和准星标记（可在设置里关闭）；阵亡后显示对手、武器、距离和互相造成的伤害。
 - 每回合开始可在出生点按 `B` 购买武器、护甲、投掷物。
 - 两张地图：沙漠小镇“赤砂小镇”，晨雾货运码头“北辰港”。
@@ -90,7 +91,9 @@ godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 | `scripts/net_host.gd`、`net_control.gd` | 房主：执行远程玩家的命令，发送快照与事件，延迟补偿 |
 | `scripts/net_game.gd` | 加入者：本地预测与纠正、其他角色插值、播放事件 |
 | `scripts/hud.gd`、`buy_menu.gd`、`menu.gd` | 界面 |
+| `scripts/sfx.gd` | 音效播放：双耳方位、遮挡、混响 |
 | `tools/gen_sfx.py` | 音效生成 |
+| `tools/art/build_arms.py`、`solve_grips.py` | 第一人称手臂的生成、每把枪的握姿求解 |
 | `tools/installer/` | 联网安装程序（Go）。`tools/installer/build.sh` 生成 `build/RedSand-Setup.exe` |
 | `tools/art/` | 人物、武器的减面与烘焙脚本（需要 Blender 的 bpy 模块和原始素材） |
 | `tools/gi/` | 地图间接光烘焙。改了太阳、天空或材质底色后要重跑 `tools/gi/bake.sh` |
@@ -98,10 +101,11 @@ godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 ## 测试
 
 ```bash
-godot --headless --path . res://tests/unit.tscn                    # 规则
+godot --headless --path . res://tests/unit.tscn -- map=port        # 规则
 godot --headless --fixed-fps 64 --path . res://tests/play.tscn     # 模拟真人按键走完整流程
 godot --headless --fixed-fps 64 --path . res://tests/coop.tscn -- map=port   # 队友指令与训练场
 godot --headless --fixed-fps 64 --path . res://tests/dm.tscn -- map=port secs=60     # 死亡竞赛、统计、按键绑定
+godot --headless --path . res://tests/audio.tscn                   # 空间音频：录下混音结果，测量方位、遮挡、混响
 godot --headless --path . res://tests/ui.tscn                      # 菜单、改键、结算流程
 godot --headless --path . res://tests/hitbox.tscn                  # 命中盒与模型是否对齐
 tests/net.sh rules 2 lag=30 jit=15 loss=0.03                       # 联机：1 房主 + 2 加入者走完整流程（可模拟延迟、抖动、丢包）

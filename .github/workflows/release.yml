@@ -86,6 +86,7 @@ jobs:
           godot --headless --path . res://tests/unit.tscn -- map=port
           godot --headless --path . res://tests/ui.tscn
           godot --headless --path . res://tests/guard.tscn
+          godot --headless --path . res://tests/audio.tscn
           godot --headless --fixed-fps 64 --path . res://tests/play.tscn
       - name: 导出与打包
         run: tools/release/pack.sh

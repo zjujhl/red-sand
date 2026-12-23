@@ -1015,9 +1015,9 @@ func _hit_feedback(_sh: Character, c: Character, r: Dictionary, dir: Vector3) ->
 	if r.group == 0:
 		if c.helmet:
 			_fx("helmet_spark", [r.pos, dir])
-			Sfx.at("hit_helmet", r.pos, 45.0, 0.0)
+			Sfx.at("hit_helmet", r.pos, 70.0, 0.0)
 		else:
-			Sfx.at("hit_head", r.pos, 45.0, 0.0)
+			Sfx.at("hit_head", r.pos, 70.0, 0.0)
 		_fx("blood", [r.pos, dir, 1.0])
 	else:
 		_fx("blood", [r.pos, dir, 0.4])

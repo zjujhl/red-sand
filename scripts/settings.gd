@@ -18,6 +18,7 @@ var crosshair_color := 0
 var crosshair_dynamic := true
 var show_fps := true
 var hit_marker := true     # 打中敌人时准星处的标记
+var headphones := true     # 双耳立体声（耳机）；关掉则按音箱做左右声像
 var hit_sound := true      # 打中、爆头、击杀的提示音
 var difficulty := 1
 var team := 2               # 0 T 1 CT 2 随机
@@ -38,7 +39,7 @@ const CROSS_COLORS: Array[Color] = [Color(0.35, 1.0, 0.45), Color(0.3, 0.95, 1.0
 const SCALES: Array[int] = [50, 60, 75, 85, 100]
 const LENGTHS: Array[int] = [5, 7, 9, 13]
 const CAPS: Array[int] = [60, 120, 144, 240, 0]
-const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "last_ip"]
+const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "headphones", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "last_ip"]
 
 func _ready() -> void:
 	binds = default_binds()
@@ -87,6 +88,7 @@ func save() -> void:
 	cf.save(PATH)
 
 func apply() -> void:
+	Sfx.spatial = headphones
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(volume, 0.0001)))
 	if DisplayServer.get_name() != "headless":
 		var want := DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED

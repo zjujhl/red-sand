@@ -76,6 +76,7 @@ func _load_map(id: String) -> void:
 func _play_ambience() -> void:
 	if not amb.is_inside_tree() or not Sfx.enabled:
 		return
+	amb.bus = "Air"
 	amb.stream = Sfx.stream(map.ambience())
 	if amb.stream:
 		amb.play()

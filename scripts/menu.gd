@@ -674,6 +674,9 @@ func _show_settings() -> void:
 	_row(v, "音量", _slider(0, 1, 0.01, Settings.volume, "%.2f", func(x: float) -> void:
 		Settings.volume = x
 		Settings.apply()))
+	_row(v, "声音输出", _choice(["音箱", "耳机"], int(Settings.headphones), func(i: int) -> void:
+		Settings.headphones = i == 1
+		Settings.apply()))
 	_row(v, "显示帧率", _choice(["关", "开"], int(Settings.show_fps), func(i: int) -> void: Settings.show_fps = i == 1))
 	_row(v, "命中标记", _choice(["关", "开"], int(Settings.hit_marker), func(i: int) -> void: Settings.hit_marker = i == 1))
 	_row(v, "命中提示音", _choice(["关", "开"], int(Settings.hit_sound), func(i: int) -> void: Settings.hit_sound = i == 1))

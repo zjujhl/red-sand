@@ -399,7 +399,7 @@ func update(c: Character, dt: float) -> void:
 				_swing = -1.0
 	elif w.has("bomb"):
 		if c.plant_t > 0.0:
-			pos += Vector3(0, -0.02 + 0.004 * sin(c.plant_t * 14.0), 0.02)
+			pos += Vector3(0, 0.035 + 0.004 * sin(c.plant_t * 14.0), 0.02)
 			rot.x += 0.45
 			right = alt.b[0] + Vector3(0.022 * sin(floorf(c.plant_t * 7.0 / PI) * 2.4), 0.014 * absf(sin(c.plant_t * 7.0)), 0.014 * cos(floorf(c.plant_t * 7.0 / PI) * 3.7))
 			rf = alt.b[1]

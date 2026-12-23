@@ -126,6 +126,7 @@ func _feedback(dt: float) -> void:
 		_got = {}
 	var b := pc.c.blind_t
 	if b > _blind + 0.8 and pc.c.alive:
+		Sfx.daze(b / 3.5)
 		Sfx.ui("ear_ring", lerpf(-16.0, -6.0, clampf(b / 4.0, 0.0, 1.0)))
 	_blind = b
 	if not rep.is_empty():

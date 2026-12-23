@@ -372,6 +372,49 @@ def ambience(D=16.0):
     write("amb_port", x + far(ev, 2.2, 2100, .8) * 1.5, .055)
 
 
+def load(name):
+    with wave.open(os.path.join(OUT, name + ".wav")) as w:
+        return np.frombuffer(w.readframes(w.getnframes()), "<i2") / 32768.0
+
+
+def distant():
+    """远处听到的枪声和爆炸：高频被空气吃掉，先到一声闷响，再是楼宇间的回声和长尾。由近处音效推出，不影响其他音效。"""
+    global rng
+    keep, rng = rng, np.random.default_rng(77)
+    for n, hi, d, pk in (("shot_g9", 1500, 1.3, .55), ("shot_hawk", 1500, 1.6, .75), ("shot_v10", 1600, 1.2, .55), ("shot_k47", 1400, 1.6, .75),
+                         ("shot_r4", 1100, 1.1, .45), ("shot_u45", 1100, 1.0, .42), ("shot_s12", 1200, 1.8, .85), ("shot_n96", 1500, 2.2, .95), ("he_explode", 900, 2.4, .95)):
+        x = load(n)
+        dry = filt(x, 55, hi, 1)
+        out = np.zeros(int(SR * d))
+        for at, g, f in ((0, 1, hi), (.085, .34, hi * .8), (.150, .26, hi * .7), (.262, .20, hi * .55), (.410, .12, hi * .45)):
+            y = filt(dry, None, f, 1)
+            i = int(at * SR); m = min(len(y), len(out) - i)
+            out[i:i + m] += y[:m] * g
+        out = reverb(out, d, .42 * d / 1.6, .55, 80, hi * .8, .03)[:len(out)]
+        save(n + "_far", out, pk, .3)
+    rng = keep
+
+
+def surfaces():
+    """木板、石板和铁皮上的脚步"""
+    global rng
+    keep, rng = rng, np.random.default_rng(78)
+    for i in range(4):
+        d = .26
+        f = (150, 138, 162, 145)[i]
+        knock = sum(tone(d, f * k, .030 / k ** .5, .0015) * g for k, g in ((1, 1), (1.72, .55), (2.64, .30), (4.1, .14)))
+        heel = thud(d, 170, 84, .024, 1300, .012, .7)
+        board = nz(d, 500, 2400) * env(d, .012, .002)
+        creak = sweep(d, 520 + 40 * i, 390, .06) * env(d, .035, .02) * (.10 if i % 2 else .03)
+        save(f"step_wood{i + 1}", mix(d, (knock, .55, .001), (heel, .5, 0), (board, .45, .030 + .004 * i), (creak, 1, .04)), .62)
+        base = (243, 228, 259, 236)[i]
+        ring = sum(tone(d, base * k, t, .0008) * g for k, t, g in ((1, .055, .8), (1.51, .048, .6), (2.32, .040, .5), (3.77, .030, .32), (5.9, .020, .2), (8.3, .012, .12)))
+        save(f"step_stone{i + 1}", mix(.2, (thud(.18, 210 + 9 * i, 96, .015, 1500, .008, 1), .55, 0), (nz(.1, 1400, 6000) * env(.1, .005, .0008), .5, .001),
+                                      (nz(.1, 700, 3400) * env(.1, .010, .002), .42, .034 + .004 * i)), .58)
+        save(f"step_metal{i + 1}", mix(d, (ring, .42, .001), (thud(d, 150, 70, .026, 2200, .010, .9), .55, 0), (nz(d, 2500, 9000) * env(d, .008, .001), .35, .002)), .66)
+    rng = keep
+
+
 def noise_like(r, d):
     x = r.standard_normal(int(SR * d))
     return x * np.sin(np.pi * np.arange(len(x)) / len(x))
@@ -379,8 +422,8 @@ def noise_like(r, d):
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    only = [f for f in (guns, marks, ambience) if f.__name__ in sys.argv[1:]]
-    for fn in only or (guns, handling, movement, impacts, nades, events, ambience, marks):
+    only = [f for f in (guns, marks, ambience, distant, surfaces) if f.__name__ in sys.argv[1:]]
+    for fn in only or (guns, handling, movement, impacts, nades, events, ambience, marks, distant, surfaces):
         fn()
     files = sorted(f for f in os.listdir(OUT) if f.endswith(".wav"))
     print(len(files), "files", sum(os.path.getsize(os.path.join(OUT, f)) for f in files) // 1024, "KB")

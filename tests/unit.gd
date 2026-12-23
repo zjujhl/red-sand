@@ -1,5 +1,5 @@
 extends Node
-## 规则单元测试：godot --headless --path . res://tests/unit.tscn
+## 规则单元测试：godot --headless --path . res://tests/unit.tscn -- map=town|port
 var fails := 0
 var n := 0
 var g: Game
@@ -23,7 +23,11 @@ func fresh(per := 2) -> void:
 
 func _ready() -> void:
 	seed(3)
-	var map := GameMap.new()
+	var id := "town"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("map="):
+			id = a.substr(4)
+	var map := GameMap.create(id)
 	add_child(map)
 	map.build(0)
 	await get_tree().physics_frame
