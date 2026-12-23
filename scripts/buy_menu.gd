@@ -4,7 +4,7 @@ extends Control
 
 const COLS := [
 	["手枪", ["g9", "u45", "hawk"]],
-	["长枪", ["v10", "s12", "c9", "k47", "r4", "n96"]],
+	["长枪", ["v10", "k47", "r4", "n96", "s12", "c9"]],
 	["投掷物", ["flash", "smoke", "he", "molly", "inc"]],
 	["装备", ["kevlar", "helmet", "kit"]],
 ]

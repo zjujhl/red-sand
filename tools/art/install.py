@@ -57,5 +57,8 @@ for g in sorted(glob.glob(src + "/*.glb")):
         w, h = np.ptp(y), np.ptp(z); S = 4; s = min(500 / w, 190 / h) * S if w > .4 else min(250 / w, 190 / h) * S
         W, H = int(w * s) + 6 * S, int(h * s) + 6 * S; im = Image.new("L", (W, H), 0); d = ImageDraw.Draw(im)
         for t in T: d.polygon([((y.max() - p[1]) * s + 3 * S, (z.max() - p[2]) * s + 3 * S) for p in t], fill=255)
+        if n == "inc":      # 与烟雾弹外形相近，罐身镂空一朵火焰
+            r = im.crop((0, im.height // 2, im.width, im.height)).getbbox(); b = (r[0], 0, r[2], im.height); cx, w = (b[0] + b[2]) / 2, (b[2] - b[0]) * .30; y1 = b[3] - (b[3] - b[1]) * .10; h = (b[3] - b[1]) * .42
+            ImageDraw.Draw(im).polygon([(cx + x * w, y1 - y * h) for x, y in ((0, 0), (-.55, .06), (-.92, .28), (-.80, .52), (-.50, .66), (-.42, .46), (-.18, .72), (.02, 1), (.22, .78), (.50, .58), (.56, .40), (.72, .56), (.92, .34), (.62, .08))], fill=0)
         a = im.resize((W // S, H // S), Image.LANCZOS); o = Image.new("RGBA", a.size, (255, 255, 255, 0)); o.putalpha(a); o.save(f"{dst}/icon_{n}.png")
         if not os.path.exists(f"{dst}/icon_{n}.png.import"): open(f"{dst}/icon_{n}.png.import", "w").write((IMP % 0).replace("compress/mode=2", "compress/mode=0"))

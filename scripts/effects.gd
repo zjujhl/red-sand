@@ -167,7 +167,7 @@ func impact(pos: Vector3, n: Vector3, mat: String, dir: Vector3) -> void:
 	var b := Basis.looking_at(-n, up).rotated(n, randf() * TAU)
 	var s := randf_range(0.075, 0.10) * (0.8 if mat == "metal" else 1.0)
 	_marks.set_instance_transform(_mark_i, Transform3D(b.scaled_local(Vector3.ONE * s), pos + n * 0.004))
-	var tint := {"wood": Color(0.9, 0.65, 0.42), "metal": Color(0.6, 0.62, 0.66), "sand": Color(0.8, 0.7, 0.52)}.get(mat, Color(0.85, 0.78, 0.66)) as Color
+	var tint := {"wood": Color(0.9, 0.65, 0.42), "metal": Color(0.6, 0.62, 0.66), "sand": Color(0.8, 0.7, 0.52), "snow": Color(0.93, 0.95, 1.0)}.get(mat, Color(0.85, 0.78, 0.66)) as Color
 	_marks.set_instance_color(_mark_i, tint)
 	_mark_i = (_mark_i + 1) % MARKS
 	var refl := dir.bounce(n)

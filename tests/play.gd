@@ -40,6 +40,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("out="):
 			out = a.substr(4)
+		if a.begins_with("map="):
+			Settings.map_id = a.substr(4)
 	seed(9)
 	PlayerControl.force_captured = DisplayServer.get_name() == "headless"
 	process_mode = Node.PROCESS_MODE_ALWAYS

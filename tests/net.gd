@@ -205,6 +205,11 @@ func _host_rules() -> void:
 	Net.say("nade")
 	t2.nades.append("smoke")
 	ok(await until(func() -> bool: return g.smokes.size() == 1, 12), "加入者投出烟雾弹")
+	Net.say("molly")
+	t2.nades.append("molly")
+	ok(await until(func() -> bool: return g.fires.size() == 1, 12), "加入者投出燃烧瓶")
+	ok(g.fires.size() == 1 and g.fires[0].by == t2, "火记在加入者名下")
+	g.put_out(g.fires[0])
 	for c in g.chars:
 		c.has_bomb = c == t2
 	var spot: Vector3 = g.map.plant_spots(0)[0]
@@ -305,6 +310,14 @@ func _client_rules() -> void:
 		await tap("fire", 0.2)
 		ok(await until(func() -> bool: return g.get_children().any(func(n: Node) -> bool: return n is Nade), 2), "看见投掷物")
 		ok(await until(func() -> bool: return g.smokes.size() == 1, 8), "看见烟雾")
+		await until(func() -> bool: return heard("molly") and "molly" in me.nades)
+		await tap("slot4")
+		ok(me.cur == "molly", "拿出燃烧瓶")
+		pc.look.x += PI                 # 背对烟雾，免得一落地就被压灭
+		await wait(0.7)
+		await tap("fire", 0.2)
+		ok(await until(func() -> bool: return g.fires.size() == 1, 8), "看见火")
+		ok(await until(func() -> bool: return g.fires.is_empty(), 5), "看见火熄灭")
 		await until(func() -> bool: return heard("plant"))
 		ok(g.can_plant(me), "被移动到包点")
 		await tap("slot5")
@@ -570,6 +583,9 @@ func _late() -> void:
 		ok(await until(func() -> bool: return main.game != null, 60), "开局")
 		var g: Game = main.game
 		ok(g.chars.size() == 2, "一对一")
+		var fp: Vector3 = g.map.site_center(0)
+		fp.y = g.map.floor_height(fp)
+		g.start_fire(999, "molly", g.spread_fire(fp, 999), 60.0, g.player)      # 第三人进来之前就在烧
 		ok(await until(func() -> bool: return g.chars.size() == 3, 40), "中途新增一人")
 		ok(not g.chars[2].alive, "本回合先观战")
 		await wait(2.0)
@@ -589,6 +605,7 @@ func _late() -> void:
 	var g: NetGame = main.game
 	if A.id == "2":
 		ok(not g.player.alive and g.chars.size() == 3, "先观战")
+		ok(await until(func() -> bool: return g.fires.size() == 1 and g.fires[0].pts.size() > 0, 5), "中途加入也看得见火")
 	ok(await until(func() -> bool: return heard("check"), 40), "第二回合")
 	ok(g.chars.size() == 3 and g.chars.all(func(c: Character) -> bool: return c.alive), "三人都活着")
 	var p := g.player.global_position

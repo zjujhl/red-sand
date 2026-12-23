@@ -84,6 +84,7 @@ jobs:
           (cd tools/installer && go test ./...)
           godot --headless --path . res://tests/unit.tscn -- map=town
           godot --headless --path . res://tests/unit.tscn -- map=port
+          godot --headless --path . res://tests/unit.tscn -- map=frost
           godot --headless --path . res://tests/ui.tscn
           godot --headless --path . res://tests/guard.tscn
           godot --headless --path . res://tests/audio.tscn

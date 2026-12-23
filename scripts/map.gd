@@ -8,8 +8,9 @@ extends Node3D
 const LIST := [
 	{id = "town", name = "赤砂小镇", desc = "烈日下的沙漠小镇：长街对枪、窄巷突进，攻守节奏分明。"},
 	{id = "port", name = "北辰港", desc = "清晨海雾中的货运码头：货轮、集装箱堆场与仓库近战。"},
+	{id = "frost", name = "霜岭镇", desc = "夕阳下的雪山小镇：教堂广场居高临下，锯木厂里近身缠斗。"},
 ]
-const _SCRIPTS := {port = "res://scripts/maps/port.gd"}
+const _SCRIPTS := {port = "res://scripts/maps/port.gd", frost = "res://scripts/maps/frost.gd"}
 
 const W := 40
 const H := 44
@@ -167,8 +168,10 @@ var _far_mat: ShaderMaterial
 var map_id := "town"
 var gi_gain := 1.12
 var gi_floor := 0.0
+var gi_glow := 0.0                 # 烘焙时发光窗的亮度（0 = 不参与）
 var prop_dust := Color(0.62, 0.53, 0.41)
 var prop_dust_k := 0.42
+var snowy := false                # 雪天地图：朝上的面积雪，脚步与弹着点用雪
 const GI_HEIGHT := 9.6
 const GI_LAYERS := 12
 var _rng := RandomNumberGenerator.new()
@@ -417,6 +420,13 @@ const SCANS := {
 	bark = [1.3, Vector3(0.3475, 0.2938, 0.2362)],
 	linen = [0.42, Vector3(0.2866, 0.4098, 0.6154)],
 	mudbrick = [2.6, Vector3(0.5627, 0.3781, 0.2174)],
+	snow = [2.6, Vector3(0.3789, 0.3783, 0.3885)],
+	cobble = [2.0, Vector3(0.2799, 0.2265, 0.1516)],
+	planks = [2.6, Vector3(0.0822, 0.0583, 0.0440)],
+	boards = [2.6, Vector3(0.0883, 0.0695, 0.0500)],
+	drystone = [2.6, Vector3(0.1197, 0.0621, 0.0311)],
+	rockface = [3.4, Vector3(0.0989, 0.0697, 0.0441)],
+	studded = [2.2, Vector3(0.1887, 0.1538, 0.1201)],
 }
 
 
@@ -466,7 +476,7 @@ func _shared_textures(noise_seed: int, extra: Callable) -> void:
 func _scan(key: String, kind: int, scans: Array, rough: float, metal := 0.0, params := {}) -> ShaderMaterial:
 	var sh := Shader.new()
 	var uv := kind in [2, 3, 5, 6]
-	sh.code = "shader_type spatial;\n%s#define KIND %d\n%s#include \"res://shaders/scan.gdshaderinc\"\n" % ["render_mode cull_back;\n", kind, "#define USE_UV\n" if uv else ""]
+	sh.code = "shader_type spatial;\n%s#define KIND %d\n%s#include \"res://shaders/scan.gdshaderinc\"\n" % ["render_mode cull_back;\n", kind, ("#define USE_UV\n" if uv else "") + ("#define SNOW\n" if snowy else "")]
 	var m := ShaderMaterial.new()
 	m.shader = sh
 	for i in scans.size():
@@ -481,6 +491,8 @@ func _scan(key: String, kind: int, scans: Array, rough: float, metal := 0.0, par
 	m.set_shader_parameter("noise_tex", _noise_tex)
 	m.set_shader_parameter("open_tex", _open_tex)
 	m.set_shader_parameter("map_size", size_m())
+	if snowy:
+		m.set_shader_parameter("snow_nrm", load("res://assets/maps/mat/snow_n.jpg"))
 	for p: String in params:
 		m.set_shader_parameter(p, params[p])
 	_gi_params(m)
@@ -581,6 +593,14 @@ func _model_mesh(id: String) -> Mesh:
 func _model_mat(id: String) -> Material:
 	if _model_mats.has(id):
 		return _model_mats[id]
+	if id.ends_with("_glow"):
+		var g := StandardMaterial3D.new()
+		g.albedo_color = Color(0.5, 0.35, 0.2)
+		g.emission_enabled = true
+		g.emission = Color(1.0, 0.66, 0.32)
+		g.emission_energy_multiplier = 2.6
+		_model_mats[id] = g
+		return g
 	if id == "sandbag":
 		var sb := ShaderMaterial.new()
 		sb.shader = load("res://shaders/sandbag.gdshader")
@@ -602,6 +622,11 @@ func _model_mat(id: String) -> Material:
 	m.set_shader_parameter("mean_lum", PROP_LUM.get(id, 0.3))
 	m.set_shader_parameter("dust", prop_dust)
 	m.set_shader_parameter("dust_k", 0.0 if id.begins_with("lamp") or id == "plant2" else (prop_dust_k * 0.5 if id == "car" else prop_dust_k))
+	if snowy and not id.begins_with("lamp"):
+		m.set_shader_parameter("snowy", true)
+		m.set_shader_parameter("open_tex", _open_tex)
+		m.set_shader_parameter("map_size", size_m())
+		m.set_shader_parameter("dust_k", 1.0)
 	if ground:
 		m.set_shader_parameter("orh_layout", true)
 		m.set_shader_parameter("nrm_k", 2.4)
@@ -720,7 +745,7 @@ func _ground_rect() -> Rect2:
 
 
 func _build_ground() -> void:
-	var b := _body("sand")
+	var b := _body("snow" if snowy else "sand")
 	var s := BoxShape3D.new()
 	var g := _ground_rect()
 	s.size = Vector3(g.size.x, 1, g.size.y)

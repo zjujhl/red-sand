@@ -4,6 +4,8 @@
 // KIND: 0 灰泥(a=旧化, 0=石料)  1 沙地/石板(a=铺石)  2 木  3 漆木  4 金属(a=锈)  5 布  6 树皮
 //       20 远景建筑（COLOR.a = 部件材质编号/15，UV = 遮蔽与随机数，CUSTOM0 = 整栋色调）
 //       10 红砖(a=风化)  11 湿柏油(a=混凝土板)  12 混凝土(a=污渍)  13 瓦楞/卷帘(a=锈)  14 玻璃(a>.5 亮灯)  15 警示漆
+//       17 按世界坐标平铺的木板墙/石墙/岩面(a=风化)  18 雪地(a=露出石板路的程度)
+// SNOW：朝上的面积雪（雪天地图），屋内除外。
 uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D open_tex : repeat_disable, filter_linear; // R: 0=墙内 1=开阔；G: 1=有顶
 uniform vec2 map_size = vec2(80.0, 88.0);
@@ -12,7 +14,7 @@ uniform sampler2D a_nrm : hint_normal, repeat_enable, filter_linear_mipmap_aniso
 uniform sampler2D a_orh : hint_default_white, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform vec3 a_mean = vec3(0.5);
 uniform float a_size = 2.0;
-#if KIND == 0 || KIND == 1 || KIND == 4 || KIND == 11 || KIND == 13 || KIND == 20
+#if KIND == 0 || KIND == 1 || KIND == 4 || KIND == 11 || KIND == 13 || KIND == 18 || KIND == 20
 uniform sampler2D b_alb : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D b_nrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D b_orh : hint_default_white, repeat_enable, filter_linear_mipmap_anisotropic;
@@ -32,6 +34,11 @@ uniform float nrm_k = 1.0;
 uniform float age_k = 1.0;
 uniform float tint_k = 1.0;
 uniform bool bump = true;
+uniform float chroma = 0.6;
+#ifdef SNOW
+uniform sampler2D snow_nrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+const vec3 SNOW_COL = vec3(0.76, 0.80, 0.86);
+#endif
 #include "res://shaders/gi.gdshaderinc"
 
 varying vec3 wpos;
@@ -423,6 +430,59 @@ void fragment() {
 	col = mix(col, vec3(0.035), mix(dark, 0.5, clamp(px / 0.36 - 0.4, 0.0, 1.0)));
 	col = mix(col * (0.75 + 0.4 * n3), vec3(0.17, 0.14, 0.12) * (0.7 + 0.6 * n3), wear * 0.85);
 	nm = xy(texture(a_nrm, q)) * 0.8;
+#elif KIND == 17
+	vec2 q = vec2(uv.x, -uv.y) / a_size;
+	vec3 s = texture(a_alb, q).rgb / a_mean;
+	vec3 o = texture(a_orh, q).rgb;
+	nm = xy(texture(a_nrm, q)) * 1.3;
+	col = tint * mix(vec3(lum(s)), s, chroma) * (0.80 + 0.40 * n1) * (0.86 + 0.28 * n2);
+	col = mix(col, vec3(lum(col)) * vec3(1.06, 1.0, 0.94) * 1.15, age * 0.7 * smoothstep(0.35, 0.65, n2));
+	ao = o.r;
+	r = mix(0.66, 0.97, o.g);
+	if (side) {      // 雪水浸过的墙脚与竖向水痕
+		float streak = n(vec2(uv.x * 0.31, uv.y * 0.028)) * 0.62 + n(vec2(uv.x * 1.3, uv.y * 0.05)) * 0.38;
+		col *= 1.0 - 0.24 * smoothstep(0.52, 0.76, streak);
+		float damp = 1.0 - smoothstep(0.0, 0.9, wpos.y + (n2 - 0.5) * 0.9);
+		col *= 1.0 - 0.32 * damp;
+		r = mix(r, 0.6, damp * 0.6);
+	}
+#elif KIND == 18
+	float open = in_map ? texture(open_tex, wpos.xz / map_size).r : 1.0;
+	float wall = 1.0 - smoothstep(0.50, 0.92, open + (n2 - 0.5) * 0.25);
+	Tile t = tile(uv, a_size, n(uv * 0.037 + 0.61));
+	vec3 oa = TEX(a_orh, t).rgb;
+	vec3 sn = TEX(a_alb, t).rgb / a_mean;
+	col = tint * mix(vec3(1.0), sn, 0.55);
+	nm = xy(TEX(a_nrm, t)) * 1.1 + xy(texture(a_nrm, vec2(uv.y, uv.x) / 5.3 + 0.3)) * 0.9;
+	// 踩实、发灰的雪：远离墙边、低频成片
+	float tread = smoothstep(0.42, 0.60, n1 * 0.55 + n2 * 0.45 - wall * 0.25) * step(0.5, a.y) * step(0.004, COLOR.a);
+	col = mix(col, col * vec3(0.74, 0.735, 0.74) * (0.85 + 0.3 * n3), tread * 0.8);
+	nm += xy(texture(a_nrm, vec2(uv.x, -uv.y) / 0.9 + 0.17)) * tread * 1.4;
+	r = mix(0.88, 0.62, tread);
+	ao = mix(1.0, oa.r, 0.7);
+	if (age > 0.01 && !side) {
+		vec2 qb = vec2(uv.x, -uv.y) / b_size;
+		vec3 ob = texture(b_orh, qb).rgb;
+		vec3 st = texture(b_alb, qb).rgb / b_mean;
+		st = vec3(0.215, 0.205, 0.200) * mix(vec3(lum(st)), st, 0.55) * (0.70 + 0.60 * n2);
+		float fill = n1 * 0.50 + n2 * 0.36 + n3 * 0.14 + wall * 0.20;
+		float hgt = fill * 1.75 - 0.70 - ob.b * 0.50;
+		float cover = max(smoothstep(-0.07, 0.07, hgt + (oa.b - 0.5) * 0.10), 1.0 - age);
+		float slush = smoothstep(-0.20, -0.02, hgt) * (1.0 - cover);       // 雪边化水发暗
+		st *= 1.0 - 0.45 * slush;
+		col = mix(st, col, cover);
+		nm = mix(xy(texture(b_nrm, qb)) * 1.3, nm, cover);
+		ao = mix(ob.r, ao, cover);
+		r = mix(mix(0.42 + 0.35 * ob.g, 0.24, slush), r, cover);
+		spec = mix(0.5, 0.3, cover);
+	}
+	// 雪晶闪点：只在近处
+	vec2 g = floor(uv * 260.0);
+	float hh = fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453);
+	float gl = step(0.9965, hh) * smoothstep(0.45, 0.95, fract(hh * 913.7 + dot(VIEW, vec3(7.0, 9.0, 5.0)))) * (1.0 - smoothstep(0.001, 0.004, px));
+	r = mix(r, 0.12, gl);
+	spec = mix(spec, 1.0, gl);
+	col *= 1.0 - 0.06 * wall;
 #elif KIND == 20
 	int id = int(COLOR.a * 15.0 + 0.5);
 	float baked = UV.x;
@@ -505,6 +565,21 @@ void fragment() {
 	if (glow > 0.0) EMISSION = mix(vec3(0.62, 0.36, 0.16), vec3(0.80, 0.56, 0.30), fract(rnd * 53.0)) * (0.35 + 0.5 * fract(rnd * 97.0)) * (0.6 + 0.6 * n3);
 #endif
 
+#if defined(SNOW) && KIND != 18 && KIND != 20
+	{
+		float cov = smoothstep(0.42, 0.75, wn.y);
+		if (side) cov = smoothstep(0.52, 0.60, n2 * 0.55 + n3 * 0.25 + 0.42 - wpos.y * 1.5) * 0.9;     // 墙脚溅雪
+		cov *= 1.0 - roofed;
+		col = mix(col, SNOW_COL * (0.90 + 0.18 * n3), cov);
+		nm = mix(nm, xy(texture(snow_nrm, uv / 1.9)) * 0.9, cov);
+		r = mix(r, 0.88, cov);
+		ao = mix(ao, 1.0, cov);
+		metallic *= 1.0 - cov;
+	#if KIND == 14
+		EMISSION *= 1.0 - cov;
+	#endif
+	}
+#endif
 	if (bump) {
 		vec3 tu = ax_u - wn * dot(ax_u, wn);
 		vec3 tv = ax_v - wn * dot(ax_v, wn);

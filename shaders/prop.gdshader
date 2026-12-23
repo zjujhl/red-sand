@@ -16,6 +16,9 @@ uniform vec3 dust : source_color = vec3(0.66, 0.58, 0.46);
 uniform float dust_k = 0.4;
 uniform bool orh_layout = false;     // 地表材质的 *_o 图：B 是高度而不是金属度
 uniform bool leafy = false;
+uniform bool snowy = false;           // 雪天：朝上的面积雪，屋内除外
+uniform sampler2D open_tex : repeat_disable, filter_linear;
+uniform vec2 map_size = vec2(80.0);
 varying vec3 wpos;
 varying vec3 wnrm;
 varying flat vec4 tint;
@@ -35,7 +38,11 @@ void fragment() {
 	vec3 gn = normalize(wnrm);
 	float n1 = texture(noise_tex, wpos.xz * 0.6 + wpos.y * 0.31).r;
 	float d = dust_k * (smoothstep(0.35, 0.95, gn.y) * smoothstep(0.30, 0.62, n1) + 0.7 * (1.0 - smoothstep(0.0, 0.35, wpos.y + (n1 - 0.5) * 0.5)) * step(-0.2, gn.y));
-	c = mix(c, dust, clamp(d, 0.0, 0.85));
+	if (snowy) {
+		float up = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
+		d = smoothstep(0.35, 0.75, up + (n1 - 0.5) * 0.5) * dust_k * (wpos.y < 7.0 ? 1.0 - smoothstep(0.35, 1.0, texture(open_tex, wpos.xz / map_size).g) : 1.0);
+	}
+	c = mix(c, dust, clamp(d, 0.0, snowy ? 0.96 : 0.85));
 	c *= 0.86 + 0.28 * n1;
 	NORMAL_MAP = texture(nrm_tex, uv).rgb;
 	NORMAL_MAP_DEPTH = nrm_k;

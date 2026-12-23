@@ -1,7 +1,8 @@
 import sys,json,numpy as np
 from PIL import Image
 D,mid,photo=sys.argv[1:4]; J=json.load(open(f"{D}/{mid}.json"))
-N=np.fromfile(f"{D}/{mid}_n.bin",np.float32).reshape(-1,3); C=np.clip(np.fromfile(f"{D}/{mid}_c.bin",np.float32).reshape(-1,3),.02,.8)
+N=np.fromfile(f"{D}/{mid}_n.bin",np.float32).reshape(-1,3); C=np.fromfile(f"{D}/{mid}_c.bin",np.float32).reshape(-1,3)
+EM=np.where(C>9,(C-10)*J.get("glow",0),0).astype(np.float32); C=np.clip(np.where(C>9,.02,C),.02,.8)
 sx,sy,sz=J["size"]; nx,ny,nz=int(sx),int(round(sy/0.8)),int(sz); T=nx*ny*nz
 z=[np.load(f"{D}/{mid}_{p}.npz") for p in (0,1)]
 order=np.argsort(np.concatenate([a["idx"] for a in z]))
@@ -15,7 +16,7 @@ def sky(d):
     k=np.clip(y/.22,0,1); k=J["haze_k"]*(1-k*k*(3-2*k)); c=c*(1-k[...,None])+np.array(J["haze"])*k[...,None]
     return np.where((y<-.01)[...,None],np.array(J["ground"])*.6,c)
 S=sky(dirs); miss=hit<0; f=np.maximum(hit,0); n=N[f]; alb=C[f]; sun=np.array(J["sun"])
-direct=(np.maximum(n@sun,0)*sv)[...,None]*np.array(J["sunc"])+lam
+em=EM[f]; direct=(np.maximum(n@sun,0)*sv)[...,None]*np.array(J["sunc"])+lam
 vol=np.zeros((T,3,4),np.float32)
 def dilate(vol):
     v=vol.reshape(nx,ny,nz,12).copy(); ok=valid.reshape(nx,ny,nz).copy()
@@ -41,7 +42,7 @@ for b in range(4):
     for s in range(0,T,8000):
         e=slice(s,s+8000); q=samp(v,hp[e],n[e]).reshape(-1,R,3,4)
         E=np.maximum(q[...,0]+(q[...,1:]*n[e][:,:,None,:]).sum(-1),q[...,0]*.12)
-        L[e]=np.where(miss[e][...,None],S[e],alb[e]*(direct[e]+E))
+        L[e]=np.where(miss[e][...,None],S[e],alb[e]*(direct[e]+E)+em[e])
     vol[...,0]=L.mean(1); vol[...,1:]=2*np.einsum("prc,prk->pck",L,dirs)/R
     print(b,vol[valid][:,:,0].mean(0))
 v=dilate(vol).reshape(nx,ny,nz,3,4)

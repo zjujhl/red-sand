@@ -4,7 +4,7 @@
 
 ## 需要署名的素材（CC BY 4.0，https://creativecommons.org/licenses/by/4.0/）
 
-来自 MakeHuman 社区素材库，均有改动（减面、改形、重新上色或只用一部分）。
+来自 MakeHuman 社区素材库和 OpenGameArt，均有改动（减面、改形、重新上色或只用一部分）。
 
 | 用在哪里 | 原素材 | 作者 | 出处 |
 |---|---|---|---|
@@ -19,6 +19,7 @@
 | 防毒面具 | Gas mask | Mathias_Gredal 改编 | http://www.makehumancommunity.org/node/2715 |
 | 防毒面具的原作 | Russian GP-5 Gas Mask (Filter Damaged) | MattMakesSwords | https://sketchfab.com/3d-models/russian-gp-5-gas-mask-filter-damaged-a4cea22eddbf4e3fa7dd8d622642e635 |
 | U45 手枪 | M1911A1 | JALdMIC | http://www.makehumancommunity.org/node/3004 |
+| C9 冲锋枪（枪管加长、弹匣改短、贴图转换） | Bullpup Submachine Gun | Kutejnikov | https://opengameart.org/content/bullpup-submachine-gun |
 
 ## 公有领域素材（CC0 1.0，https://creativecommons.org/publicdomain/zero/1.0/ ，无需署名，在此致谢）
 
@@ -41,9 +42,10 @@
 | V10，以及消音器 | Micro Uzi | tamilami | https://opengameart.org/content/micro-uzi-untextured |
 | S12 | Benelli M1 | Jean PFP | https://opengameart.org/content/benelli-m1 |
 | 手雷 | Mk2 Grenade | LonesomeDucky | https://opengameart.org/content/mk2-grenade |
-| 闪光弹、烟雾弹 | High Poly Grenades | locarem | https://opengameart.org/content/high-poly-grenades-flashbang-frag-grenade-smoke-grenade-no-textures |
+| 闪光弹、烟雾弹、燃烧弹 | High Poly Grenades | locarem | https://opengameart.org/content/high-poly-grenades-flashbang-frag-grenade-smoke-grenade-no-textures |
 | 刀 | M9 Knife PBR | khairul169 | https://opengameart.org/content/m9-knife-pbr |
 | 炸药包 | Plastic Bomb Pack | Yughues | https://opengameart.org/content/plastic-bomb-pack |
+| 燃烧瓶的瓶身 | Wine Bottles 01 | Rico Cilliers、Jurita Burger | https://polyhaven.com/a/wine_bottles_01 |
 
 ### 场景
 

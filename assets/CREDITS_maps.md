@@ -27,6 +27,13 @@
 | bark_* | palm_tree_bark | Dimitrios Savva、Rico Cilliers | https://polyhaven.com/a/palm_tree_bark | CC0 |
 | linen_* | rough_linen | colormass、Rico Cilliers | https://polyhaven.com/a/rough_linen | CC0 |
 | mudbrick_* | sandstone_blocks_04 | Rob Tuytel | https://polyhaven.com/a/sandstone_blocks_04 | CC0 |
+| snow_* | snow_02 | Rob Tuytel | https://polyhaven.com/a/snow_02 | CC0 |
+| cobble_* | cobblestone_floor_04 | Rob Tuytel | https://polyhaven.com/a/cobblestone_floor_04 | CC0 |
+| planks_* | weathered_planks | Dario Barresi、Dimitrios Savva | https://polyhaven.com/a/weathered_planks | CC0 |
+| boards_* | dark_wooden_planks | Amal Kumar | https://polyhaven.com/a/dark_wooden_planks | CC0 |
+| drystone_* | stacked_stone_wall | Dimitrios Savva | https://polyhaven.com/a/stacked_stone_wall | CC0 |
+| rockface_* | rock_face_04 | Dimitrios Savva | https://polyhaven.com/a/rock_face_04 | CC0 |
+| studded_* | medieval_wood | Rob Tuytel | https://polyhaven.com/a/medieval_wood | CC0 |
 
 ## 道具模型（assets/maps/models）
 
@@ -52,6 +59,19 @@
 | generator | portable_generator | James Ray Cock | https://polyhaven.com/a/portable_generator | CC0 |
 | barrier | concrete_road_barrier | Amal Kumar | https://polyhaven.com/a/concrete_road_barrier | CC0 |
 | tote | industrial_pastic_container | Galo Benivegna | https://polyhaven.com/a/industrial_pastic_container | CC0 |
+| winebarrel | wine_barrel_01 | James Ray Cock | https://polyhaven.com/a/wine_barrel_01 | CC0 |
+| bench | painted_wooden_bench | Kirill Sannikov | https://polyhaven.com/a/painted_wooden_bench | CC0 |
+| streetlamp | street_lamp_01 | Josh Dean | https://polyhaven.com/a/street_lamp_01 | CC0 |
+| stove | barrel_stove | MP | https://polyhaven.com/a/barrel_stove | CC0 |
+| handtruck | hand_truck | Mutanzom3D | https://polyhaven.com/a/hand_truck | CC0 |
+| stump | tree_stump_01 | Rob Tuytel | https://polyhaven.com/a/tree_stump_01 | CC0 |
+| boulder | boulder_01 | Rico Cilliers | https://polyhaven.com/a/boulder_01 | CC0 |
+| axe | wooden_axe | Ulan Cabanilla | https://polyhaven.com/a/wooden_axe | CC0 |
+| lantern | wooden_lantern_01 | James Ray Cock | https://polyhaven.com/a/wooden_lantern_01 | CC0 |
+| woodpail | wooden_bucket_02 | James Ray Cock | https://polyhaven.com/a/wooden_bucket_02 | CC0 |
+| ladder | wooden_ladder | Miroslav Turura | https://polyhaven.com/a/wooden_ladder | CC0 |
+| fir0–fir3（渲染成贴图切片） | fir_tree_01 | Rob Tuytel、Rico Cilliers | https://polyhaven.com/a/fir_tree_01 | CC0 |
+| 同上 | fir_sapling_medium | Rob Tuytel、Rico Cilliers | https://polyhaven.com/a/fir_sapling_medium | CC0 |
 
 沙袋（sandbag0–sandbag5、sandbag_n、sandbag_o）为本项目自制：Blender 布料解算得到褶皱，再烘焙法线、遮蔽与缝线遮罩，脚本见 `tools/art/build_sandbags.py`；麻布细节用上表的 hessian_230。bag0–bag2 是 0.2.0 的旧版沙袋网格（同为自制），已不再使用。
 
@@ -65,6 +85,7 @@
 |---|---|---|---|---|
 | town.jpg | kloofendal_48d_partly_cloudy_puresky | Greg Zaal（拍摄）、Jarod Guest（天空处理） | https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | CC0 |
 | port.jpg | kloofendal_overcast_puresky | Greg Zaal | https://polyhaven.com/a/kloofendal_overcast_puresky | CC0 |
+| frost.jpg | qwantani_sunset_puresky | Greg Zaal、Jarod Guest | https://polyhaven.com/a/qwantani_sunset_puresky | CC0 |
 
 ## 自制数据
 

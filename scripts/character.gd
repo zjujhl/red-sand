@@ -413,7 +413,7 @@ func _move(dt: float, frozen: bool) -> void:
 				# 脚下是沙土、石板、木板还是铁皮，听得出来
 				var fl := game._world_ray(global_position + Vector3(0, 0.3, 0), global_position - Vector3(0, 0.3, 0))
 				var mt := str(fl.collider.get_meta("mat", "sand")) if not fl.is_empty() else "sand"
-				Sfx.at("%s%d" % [{"wood": "step_wood", "metal": "step_metal", "stone": "step_stone"}.get(mt, "step"), _step_i % 4 + 1], global_position, 26.0, -3.0 if not is_local() else -9.0, 0.08)
+				Sfx.at("%s%d" % [{"wood": "step_wood", "metal": "step_metal", "stone": "step_stone", "snow": "step_snow"}.get(mt, "step"), _step_i % 4 + 1], global_position, 26.0, -3.0 if not is_local() else -9.0, 0.08)
 				game.noise(global_position, 20.0, self)
 
 func _fit() -> void:

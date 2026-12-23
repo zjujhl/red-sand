@@ -379,6 +379,22 @@ def ambience(D=16.0):
     put(ev, horn, 6.9, .30)
     write("amb_port", x + far(ev, 2.2, 2100, .8) * 1.5, .055)
 
+    # 雪山小镇：屋檐间的冷风、细雪沙沙、远处教堂的钟、索道的吱呀、一声渡鸦
+    gust = swell((1, 2, 3, 5), .8, 1.3)
+    whistle = np.zeros(n)
+    for f0, w in ((410, 26), (655, 34)):
+        whistle += pnoise(f0 - w, f0 + w, 6) * swell((2, 3, 5), 1.0, 2.6) * .30
+    x = pnoise(70, 330) * gust + pnoise(300, 800) * .30 * gust ** 2 + whistle * gust + pnoise(4200, 9000) * .045 * swell((2, 5, 7), .8, 1.5)
+    ev = np.zeros(n)
+    for at in (2.2, 4.5, 6.8):
+        k = T(5.2)
+        bell = sum(np.sin(2 * np.pi * 294 * h * k + i) * g * np.exp(-k / tau) for i, (h, g, tau) in enumerate(((.5, .55, 2.1), (1, .8, 1.5), (1.19, .65, 1.1), (1.5, .3, .8), (2, .9, .9), (2.52, .3, .5), (3.01, .3, .4), (4.17, .18, .25))))
+        put(ev, bell * np.minimum(k / .003, 1) * np.minimum((5.2 - k) / .3, 1), at, .20)
+    for at, f0 in ((12.4, 610), (12.75, 575), (13.15, 560)):
+        put(ev, glide(.22, [(0, f0 * .85), (.2, f0), (1, f0 * .72)], [1, .9, .8, .6, .5, .3], .08) + .5 * noise_like(r, .22), at, .28)
+    put(ev, glide(1.1, [(0, 180), (.4, 212), (.7, 196), (1, 228)], [.3, .6, 1, .5, .4, .3], .02), 14.3, .05)
+    write("amb_frost", x + far(ev, 2.6, 1500, .85) * 1.5, .055)
+
 
 def load(name):
     with wave.open(os.path.join(OUT, name + ".wav")) as w:
@@ -420,6 +436,27 @@ def surfaces():
         save(f"step_stone{i + 1}", mix(.2, (thud(.18, 210 + 9 * i, 96, .015, 1500, .008, 1), .55, 0), (nz(.1, 1400, 6000) * env(.1, .005, .0008), .5, .001),
                                       (nz(.1, 700, 3400) * env(.1, .010, .002), .42, .034 + .004 * i)), .58)
         save(f"step_metal{i + 1}", mix(d, (ring, .42, .001), (thud(d, 150, 70, .026, 2200, .010, .9), .55, 0), (nz(d, 2500, 9000) * env(d, .008, .001), .35, .002)), .66)
+    rng = keep
+
+
+def snow():
+    """踩雪：雪粒被一层层压碎的咯吱声，先脚跟后脚掌"""
+    global rng
+    keep, rng = rng, np.random.default_rng(79)
+    for i in range(4):
+        d = .30
+        out = np.zeros(int(SR * d))
+        for at, dur, cnt, g in ((0, .075, 34, 1.0), (.085 + .008 * i, .11, 46, .8)):
+            for _ in range(cnt):
+                u = rng.beta(1.3, 1.9) * dur
+                m = rng.uniform(.004, .014)
+                f = rng.uniform(420, 2600)
+                c = nz(m, f, f * 2.4) * env(m, m * .35, .0004) * rng.uniform(.25, 1.0) * g
+                j = int((at + u) * SR)
+                k = min(len(c), len(out) - j)
+                out[j:j + k] += c[:k]
+        squeak = sweep(.11, 880 + 70 * i, 640, .05) * env(.11, .030, .02) * (1 + .8 * np.sin(2 * np.pi * 95 * T(.11)))
+        save(f"step_snow{i + 1}", mix(d, (filt(out, 160, 5200), 1.0, 0), (thud(d, 120, 62, .030, 700, .016, .6), .55, 0), (nz(d, 900, 4200) * env(d, .05, .02), .16, 0), (squeak, .07, .09)), .56)
     rng = keep
 
 
@@ -468,8 +505,8 @@ def noise_like(r, d):
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    only = [f for f in (guns, marks, ambience, distant, surfaces, fire, carbine) if f.__name__ in sys.argv[1:]]
-    for fn in only or (guns, carbine, handling, movement, impacts, nades, events, ambience, marks, distant, surfaces, fire):
+    only = [f for f in (guns, marks, ambience, distant, surfaces, snow, fire, carbine) if f.__name__ in sys.argv[1:]]
+    for fn in only or (guns, carbine, handling, movement, impacts, nades, events, ambience, marks, distant, surfaces, snow, fire):
         fn()
     files = sorted(f for f in os.listdir(OUT) if f.endswith(".wav"))
     print(len(files), "files", sum(os.path.getsize(os.path.join(OUT, f)) for f in files) // 1024, "KB")

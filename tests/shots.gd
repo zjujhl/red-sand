@@ -214,6 +214,52 @@ func set_views() -> void:
 	await snap("spectate")
 
 ## 实战视角：沿两条路线各看一眼，前方摆三个敌人
+## 任意机位看地图：环境变量 CAMS="名称:x,y,z,看向x,y,z[,视角];…"，QUAL=画质
+func set_cams() -> void:
+	Settings.quality = int(OS.get_environment("QUAL")) if OS.has_environment("QUAL") else 1
+	main.menu.visible = false
+	var map: GameMap = main.find_children("*", "GameMap", true, false)[0] if main.find_children("*", "GameMap", true, false) else null
+	if map:
+		map.apply_quality(Settings.quality)
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.far = 900.0
+	for t: String in OS.get_environment("CAMS").split(";", false):
+		var v := t.get_slice(":", 1).split_floats(",")
+		cam.position = Vector3(v[0], v[1], v[2])
+		cam.look_at(Vector3(v[3], v[4], v[5]))
+		cam.fov = v[6] if v.size() > 6 else 74.0
+		cam.make_current()
+		await frames(4)
+		await snap(t.get_slice(":", 0))
+
+## C9 的光学瞄具与购买菜单
+func set_optic() -> void:
+	var g := await begin(1)
+	for c in g.chars:
+		if c != g.player:
+			c.controller = null
+			c.cmd = Cmd.new()
+	g.player.money = 16000
+	main.buy.open()
+	await frames(3)
+	await snap("buy6")
+	main.buy.close()
+	g.state = Game.State.LIVE
+	g.time_left = 95.0
+	g.player.give("c9")
+	g.player.draw_t = 0.0
+	main.pc.vm._t_draw = 1.0
+	var s: Dictionary = g.map.hold_spots(0)[0]
+	place(g, s.pos, s.look)
+	var e := g.team_chars(0)[1]
+	var d: Vector3 = (s.look - s.pos) * Vector3(1, 0, 1)
+	e.global_position = s.pos + d.normalized() * 14.0
+	e.global_position.y = g.map.floor_height(e.global_position)
+	g.player.zoom = 1
+	await frames(12)
+	await snap("optic")
+
 func set_tour() -> void:
 	var g := await begin(0)
 	g.state = Game.State.LIVE
