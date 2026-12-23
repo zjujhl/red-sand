@@ -139,6 +139,14 @@ def guns():
     save("shot_n96", sat(x / np.abs(x).max() + e / np.abs(x).max(), 1.3), .99, .1)
 
 
+def carbine():
+    """C9：比 V10 低沉、比步枪短促"""
+    global rng
+    keep, rng = rng, np.random.default_rng(909)
+    save("shot_c9", gun(138, 5000, .030, .12, .62, .85, .42, .5, .22, 8000, 2.0), .72)
+    rng = keep
+
+
 def handling():
     d = .22
     t = T(d)
@@ -381,7 +389,7 @@ def distant():
     """远处听到的枪声和爆炸：高频被空气吃掉，先到一声闷响，再是楼宇间的回声和长尾。由近处音效推出，不影响其他音效。"""
     global rng
     keep, rng = rng, np.random.default_rng(77)
-    for n, hi, d, pk in (("shot_g9", 1500, 1.3, .55), ("shot_hawk", 1500, 1.6, .75), ("shot_v10", 1600, 1.2, .55), ("shot_k47", 1400, 1.6, .75),
+    for n, hi, d, pk in (("shot_g9", 1500, 1.3, .55), ("shot_hawk", 1500, 1.6, .75), ("shot_v10", 1600, 1.2, .55), ("shot_c9", 1450, 1.25, .55), ("shot_k47", 1400, 1.6, .75),
                          ("shot_r4", 1100, 1.1, .45), ("shot_u45", 1100, 1.0, .42), ("shot_s12", 1200, 1.8, .85), ("shot_n96", 1500, 2.2, .95), ("he_explode", 900, 2.4, .95)):
         x = load(n)
         dry = filt(x, 55, hi, 1)
@@ -415,6 +423,44 @@ def surfaces():
     rng = keep
 
 
+def fire():
+    """燃烧瓶与燃烧弹：玻璃碎裂、轰地燃起、持续燃烧（约 1.5 秒重叠播放一次）、熄灭、灼烧"""
+    global rng
+    keep, rng = rng, np.random.default_rng(606)
+    d = .7
+    shards = np.zeros(int(SR * d))
+    for _ in range(26):
+        at = rng.exponential(.085); f = rng.uniform(2600, 9200); tau = rng.uniform(.006, .035)
+        if at < d - .15:
+            y = tone(.14, f, tau, .0004) * rng.uniform(.1, .5) + tone(.14, f * 1.47, tau * .7, .0004) * .15
+            i = int(at * SR); shards[i:i + len(y)] += y
+    save("glass", mix(d, (nz(.05, 2500, 13000) * env(.05, .007, .0002), 1.1, 0), (shards, .8, .002), (thud(.12, 260, 120, .016, 1800, .012, .6), .5, 0)), .8, .1)
+
+    def crackle(d, rate):
+        x = np.zeros(int(SR * d))
+        for _ in range(int(rate * d)):
+            i = rng.integers(0, len(x) - int(.03 * SR)); y = nz(.028, rng.uniform(900, 2600), rng.uniform(4500, 11000)) * env(.028, rng.uniform(.0015, .006), .0002)
+            x[i:i + len(y)] += y * rng.pareto(2.2) * .35
+        return np.clip(x, -1.6, 1.6)
+
+    d = 1.4
+    t = T(d)
+    whoosh = nz(d, 60, 1500) * np.minimum(t / .09, 1) * np.exp(-t / .34) + .55 * nz(d, 30, 260) * np.minimum(t / .05, 1) * np.exp(-t / .22)
+    save("fire_start", mix(d, (whoosh, 1.1, 0), (crackle(d, 26), .35, .1)), .85, .3)
+    d = 2.1
+    t = T(d)
+    slow = np.interp(t, np.linspace(0, d, 26), rng.uniform(.55, 1.0, 26))      # 火势忽大忽小
+    x = nz(d, 45, 420) * slow * 1.1 + nz(d, 400, 2300) * slow ** 2 * .22 + crackle(d, 34) * .55
+    save("fire_loop", x * np.sin(np.pi * np.clip(np.minimum(t, d - t) / .6, 0, 1) / 2), .55, .01)
+    d = .9
+    t = T(d)
+    save("fire_out", nz(d, 1400, 8500) * np.minimum(t / .02, 1) * np.exp(-t / .24) + .3 * nz(d, 200, 900) * np.exp(-t / .1), .5, .2)
+    d = .3
+    t = T(d)
+    save("burn", nz(d, 1800, 7000) * np.minimum(t / .02, 1) * np.exp(-t / .07) + .5 * crackle(d, 40), .4, .05)
+    rng = keep
+
+
 def noise_like(r, d):
     x = r.standard_normal(int(SR * d))
     return x * np.sin(np.pi * np.arange(len(x)) / len(x))
@@ -422,8 +468,8 @@ def noise_like(r, d):
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    only = [f for f in (guns, marks, ambience, distant, surfaces) if f.__name__ in sys.argv[1:]]
-    for fn in only or (guns, handling, movement, impacts, nades, events, ambience, marks, distant, surfaces):
+    only = [f for f in (guns, marks, ambience, distant, surfaces, fire, carbine) if f.__name__ in sys.argv[1:]]
+    for fn in only or (guns, carbine, handling, movement, impacts, nades, events, ambience, marks, distant, surfaces, fire):
         fn()
     files = sorted(f for f in os.listdir(OUT) if f.endswith(".wav"))
     print(len(files), "files", sum(os.path.getsize(os.path.join(OUT, f)) for f in files) // 1024, "KB")

@@ -118,6 +118,81 @@ func _ready() -> void:
 	ok(pat[0] == Vector2.ZERO and pat[8].y > 3.0 and absf(pat[20].y - pat[12].y) < 1.0, "K47 弹道先上抬后横扫 %s" % str(pat[8]))
 	# --- 穿透 ---
 	g.state = Game.State.LIVE
+	# --- 火 ---
+	fresh()
+	t = g.chars[0]; ct = g.chars[2]
+	var mate := g.chars[1]
+	t.money = 5000; ct.money = 5000
+	ok(g.buy(t, "inc") == "本方不可购买" and g.buy(t, "molly") == "" and g.buy(t, "molly") == "携带数量已满", "燃烧瓶仅进攻方、最多一个")
+	ok(g.buy(ct, "molly") == "本方不可购买" and g.buy(ct, "inc") == "", "燃烧弹仅防守方")
+	g.state = Game.State.LIVE
+	var fp: Vector3 = g.floor_at(g.map.spawns(0)[0] + Vector3.UP)
+	for c in g.chars:
+		c.global_position = fp + Vector3(0, 0, 0)
+	g.chars[3].global_position = fp + Vector3(0, 40, 0)
+	ct.armor = 100
+	var nd := Nade.new()
+	nd.id = "molly"; nd.thrower = t; nd.game = g; nd.uid = 5
+	g.add_child(nd)
+	nd.global_position = fp + Vector3.UP * 0.1
+	g.nade_pop(nd)
+	ok(g.fires.size() == 1 and g.fires[0].pts.size() >= 12, "落地起火，蔓延 %d 处" % (g.fires[0].pts.size() if g.fires.size() else 0))
+	var flat := true
+	for q: Vector3 in g.fires[0].pts:
+		if g.floor_at(q + Vector3.UP * 0.1).distance_to(q) > 0.05 or Vector2(q.x - fp.x, q.z - fp.z).length() > Game.FIRE_R + 0.3:
+			flat = false
+	ok(flat, "火焰都贴在地面上且不超出范围")
+	var burn := func(sec: float) -> void:
+		for k in int(sec * 64):
+			g.clock += 1.0 / 64.0
+			g._tick += 1
+			g._burn_tick()
+	burn.call(1.0)
+	ok(ct.hp > 70 and ct.hp < 90, "踩火第一秒较轻 hp=%d" % ct.hp)
+	var h1 := ct.hp
+	burn.call(1.0)
+	ok(h1 - ct.hp >= 36 and h1 - ct.hp <= 44 and ct.armor == 100, "之后每秒约 40 点且无视护甲，扣了 %d" % (h1 - ct.hp))
+	ok(mate.hp == 100 and t.hp < 100, "队友无伤，扔的人自己会被烧")
+	ok(g.fire_dist(ct.global_position, ct) < 0.3 and g.fire_dist(mate.global_position, mate) == INF, "只对会被烧到的人算危险")
+	var sk := Nade.new()
+	sk.id = "smoke"; sk.thrower = ct; sk.game = g; sk.uid = 6
+	g.add_child(sk)
+	sk.global_position = fp + Vector3.UP * 0.1
+	g.nade_pop(sk)
+	ok(g.fires.is_empty(), "烟雾弹灭火")
+	var n2 := Nade.new()
+	n2.id = "inc"; n2.thrower = ct; n2.game = g; n2.uid = 7
+	g.add_child(n2)
+	n2.global_position = fp + Vector3(1, 0.1, 0)
+	g.nade_pop(n2)
+	ok(g.fires.is_empty(), "落在烟雾里烧不起来")
+	g.smokes.clear()
+	g.nade_pop(n2)
+	g.clock += Game.FIRE_TIME + 0.1
+	g._smoke_fire_tick()
+	ok(g.fires.is_empty(), "到时间自行熄灭")
+	for n: Node in [nd, sk, n2]:
+		n.queue_free()
+	# --- C9：开镜连发不掉镜 ---
+	fresh()
+	t = g.chars[0]
+	t.money = 5000
+	ok(g.buy(t, "c9") == "" and t.cur == "c9", "买 C9")
+	g.state = Game.State.LIVE
+	t.draw_t = 0.0
+	t.cmd.fire2 = true
+	t._weapon_tick(1.0 / 64.0, false)
+	ok(t.zoom == 1 and t.spread() < 0.25, "右键开镜，散布变小 %.2f" % t.spread())
+	t.cmd.fire2 = false
+	t._weapon_tick(1.0 / 64.0, false)
+	t._shoot(Weapons.d("c9"))
+	ok(t.zoom == 1 and t._rezoom == 0, "连发时保持开镜")
+	t.cmd.fire2 = true
+	t._weapon_tick(1.0 / 64.0, false)
+	ok(t.zoom == 0, "再按一次关镜")
+	t.cmd.fire2 = false
+	ok(Weapons.IDS.find("bomb") == 12 and Weapons.IDS.size() < 128, "武器编号没有错位")
+	ok(t.pack_state().size() == Character.STATE_SIZE, "联机状态长度 %d" % t.pack_state().size())
 	# --- 霰弹枪 ---
 	fresh()
 	t = g.chars[0]; ct = g.chars[2]

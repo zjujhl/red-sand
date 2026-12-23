@@ -484,8 +484,8 @@ func _weapon_tick(dt: float, frozen: bool) -> void:
 		Weapons.Slot.BOMB:
 			_plant_tick(dt, fire)
 		_:
-			if press2 and w.has("zoom") and draw_t <= 0.0 and reload_t <= 0.0 and next_fire <= 0.0:
-				zoom = (zoom + 1) % 3
+			if press2 and w.has("zoom") and draw_t <= 0.0 and reload_t <= 0.0 and (next_fire <= 0.0 or w.auto):
+				zoom = (zoom + 1) % (w.zoom.size() + 1)
 				if is_local():
 					Sfx.ui("ui_click", -14.0)
 			if fire and reload_t > 0.0 and w.has("shell") and inst().ammo > 0 and not _fire_latch:
@@ -579,10 +579,10 @@ func _shoot(w: Dictionary) -> void:
 		game.fire_bullet(self, eye(), Basis.from_euler(Vector3(ap + o.y, ay + o.x, 0)) * Vector3.FORWARD, cur, k > 0)
 	if game.dm or game.practice and is_player:
 		it.reserve = w.reserve
-	if zoom > 0:
+	if zoom > 0 and not w.auto:
 		_rezoom = zoom
 		zoom = 0
-	if w.has("zoom") or w.has("shell"):
+	if w.has("zoom") and not w.auto or w.has("shell"):
 		Sfx.at("bolt", eye(), 14.0, -8.0)
 	if it.ammo == 0 and it.reserve > 0:
 		_auto_t = maxf(0.25, next_fire + 0.05)
@@ -712,7 +712,7 @@ func pack_state() -> PackedFloat32Array:
 		a.append(nades.count(n))
 	return a
 
-const STATE_SIZE := 45
+const STATE_SIZE := 47
 
 func unpack_state(a: PackedFloat32Array) -> void:
 	velocity = Vector3(a[3], a[4], a[5])

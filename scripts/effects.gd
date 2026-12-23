@@ -22,6 +22,7 @@ var shake := 0.0
 var noise: NoiseTexture2D
 var quality := 1
 var _smoke_nodes: Array = []
+var _fires := {}               # uid -> {node, mm, pts, t, life, out, lights, scorch, snd}
 
 func _ready() -> void:
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -136,6 +137,9 @@ func clear() -> void:
 	for s: Array in _smoke_nodes:
 		s[0].queue_free()
 	_smoke_nodes.clear()
+	for f: Dictionary in _fires.values():
+		f.node.queue_free()
+	_fires.clear()
 	for s: Array in _shells:
 		s[0].visible = false
 	shake = 0.0
@@ -254,7 +258,150 @@ func smoke_cloud(pos: Vector3, life: float) -> void:
 	mm.visible_instance_count = n
 	_smoke_nodes.append([get_child(get_child_count() - 1), mm, pts, pos, 0.0, life])
 
+# ---------- 地面火焰 ----------
+
+static var _flame_mat: ShaderMaterial
+static var _scorch_mat: ShaderMaterial
+
+## 一片火：每个着火点几条火舌（竖直朝向镜头的面片），地上一块焦痕与余烬，两盏跳动的灯
+func fire(uid: int, pts: PackedVector3Array, life: float, age := 0.0) -> void:
+	if _flame_mat == null:
+		_flame_mat = ShaderMaterial.new()
+		_flame_mat.shader = load("res://shaders/fire.gdshader")
+		_scorch_mat = ShaderMaterial.new()
+		_scorch_mat.shader = load("res://shaders/scorch.gdshader")
+		_scorch_mat.render_priority = -1
+	_flame_mat.set_shader_parameter("noise_tex", noise)
+	_scorch_mat.set_shader_parameter("noise_tex", noise)
+	var root := Node3D.new()
+	add_child(root)
+	root.global_position = pts[0]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = uid
+	var per: int = [2, 3, 4][quality]
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE
+	q.center_offset = Vector3(0, 0.5, 0)
+	q.material = _flame_mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = q
+	mm.instance_count = pts.size() * per
+	var on: Array[float] = []
+	for i in pts.size():
+		var d := pts[i].distance_to(pts[0])
+		for k in per:
+			var o := Vector3(rng.randf_range(-0.42, 0.42), -0.04, rng.randf_range(-0.42, 0.42))
+			var edge := 1.0 - 0.45 * clampf(d / 3.3, 0.0, 1.0)
+			var h := rng.randf_range(0.85, 1.75) * edge * (1.0 if k < 2 else 0.6)
+			mm.set_instance_transform(i * per + k, Transform3D(Basis.from_scale(Vector3(h * rng.randf_range(0.62, 0.85), h, 1.0)), pts[i] - pts[0] + o))
+			on.append(d * 0.28 + rng.randf_range(0.0, 0.18))
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(-5, -2, -5), Vector3(10, 6, 10))
+	root.add_child(mi)
+	# 焦痕：贴着地面的小方片，台阶和坡道上各自贴合
+	var sq := QuadMesh.new()
+	sq.size = Vector2(1.9, 1.9)
+	sq.orientation = PlaneMesh.FACE_Y
+	sq.material = _scorch_mat
+	var sm := MultiMesh.new()
+	sm.transform_format = MultiMesh.TRANSFORM_3D
+	sm.use_custom_data = true
+	sm.mesh = sq
+	sm.instance_count = pts.size()
+	for i in pts.size():
+		var n := _floor_normal(pts[i])
+		var b := Basis(Quaternion(Vector3.UP, n)) * Basis(Vector3.UP, rng.randf() * TAU)
+		sm.set_instance_transform(i, Transform3D(b, pts[i] - pts[0] + n * (0.012 + 0.0007 * i)))
+	var si := MultiMeshInstance3D.new()
+	si.multimesh = sm
+	si.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	si.custom_aabb = mi.custom_aabb
+	root.add_child(si)
+	var lights: Array[OmniLight3D] = []
+	for i in (1 if quality == 0 else 2):
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.50, 0.17)
+		l.omni_range = 9.0
+		l.omni_attenuation = 1.3
+		l.light_energy = 0.0
+		l.shadow_enabled = i == 0 and quality == 2
+		root.add_child(l)
+		l.position = Vector3(0.0, 0.9, 0.0) if i == 0 else Vector3(rng.randf_range(-1.2, 1.2), 0.6, rng.randf_range(-1.2, 1.2))
+		lights.append(l)
+	_fires[uid] = {node = root, mm = mm, sm = sm, on = on, per = per, pts = pts, t = age, end = age + life, out = -1.0, lights = lights, snd = 0.0, puff = 0.0}
+	if age < 0.5:
+		for i in 14:
+			var d := Vector3(randf_range(-1, 1), randf_range(0.2, 1.2), randf_range(-1, 1)).normalized()
+			puff(pts[0] + Vector3.UP * 0.2, d * randf_range(2, 5), 0.25, 1.6, randf_range(0.2, 0.4), Color(1.0, randf_range(0.35, 0.55), 0.12, 0.85), 5.0, -1.5, 0.35)
+	_fire_step(_fires[uid], 0.0)
+
+func fire_out(uid: int) -> void:
+	if _fires.has(uid) and _fires[uid].out < 0.0:
+		_fires[uid].out = 0.0
+		for p: Vector3 in _fires[uid].pts:
+			puff(p + Vector3.UP * 0.3, Vector3(randf_range(-0.3, 0.3), randf_range(0.6, 1.4), randf_range(-0.3, 0.3)), 0.22, 0.6, randf_range(0.6, 1.3), Color(0.72, 0.71, 0.70, 0.20), 1.5, -0.3)
+
+## 没能烧起来：一团白汽
+func fizz(pos: Vector3) -> void:
+	for i in 8:
+		puff(pos, Vector3(randf_range(-0.8, 0.8), randf_range(0.2, 1.2), randf_range(-0.8, 0.8)), 0.2, 0.8, randf_range(0.5, 1.0), Color(0.6, 0.58, 0.56, 0.45), 2.0, -0.3)
+
+func _floor_normal(p: Vector3) -> Vector3:
+	var h := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.3, p + Vector3.DOWN * 0.3, 1))
+	return h.normal if not h.is_empty() and h.normal.y > 0.6 else Vector3.UP
+
+const SCORCH_FADE := 6.0
+
+## 返回 false 表示已彻底结束
+func _fire_step(f: Dictionary, dt: float) -> bool:
+	f.t += dt
+	if f.out >= 0.0:
+		f.out += dt
+	var left: float = f.end - f.t
+	var die := clampf(left / 0.9 + 0.12, 0.0, 1.0) if left > -0.2 else 0.0
+	if f.out >= 0.0:
+		die = minf(die, 1.0 - f.out / 0.35)
+	die = maxf(die, 0.0)
+	var over: float = maxf(-left, f.out)
+	if over > SCORCH_FADE:
+		return false
+	for i in f.on.size():
+		var grow := smoothstep(0.0, 0.45, f.t - f.on[i])
+		f.mm.set_instance_custom_data(i, Color(float(i) * 0.3819, grow * die, 0, 0))
+	var fade := 1.0 - smoothstep(SCORCH_FADE * 0.4, SCORCH_FADE, over)
+	for i in f.pts.size():
+		var grow := smoothstep(0.0, 0.7, f.t - f.on[i * f.per])
+		f.sm.set_instance_custom_data(i, Color(float(i) * 0.217, grow * fade, die * grow, 0))
+	for i in f.lights.size():
+		var l: OmniLight3D = f.lights[i]
+		var fl := 0.80 + 0.13 * sin(f.t * 11.3 + i * 2.1) + 0.10 * sin(f.t * 23.7 + i * 4.0) + 0.06 * sin(f.t * 41.0)
+		l.light_energy = 2.6 * fl * die * smoothstep(0.0, 0.8, f.t)
+		l.visible = l.light_energy > 0.01
+	if die <= 0.0:
+		return true
+	f.snd -= dt
+	if f.snd <= 0.0 and left > 0.6:
+		f.snd = 1.5
+		Sfx.play("fire_loop", f.node.global_position + Vector3.UP * 0.4, 38.0, -2.0, 0.06)
+	f.puff -= dt
+	if f.puff <= 0.0:
+		f.puff = 0.045
+		var p: Vector3 = f.pts[randi() % f.pts.size()]
+		if randf() < 0.55:
+			puff(p + Vector3(randf_range(-0.4, 0.4), 0.3, randf_range(-0.4, 0.4)), Vector3(randf_range(-0.5, 0.5), randf_range(1.6, 3.4), randf_range(-0.5, 0.5)), randf_range(0.007, 0.014), 0, randf_range(0.6, 1.3), Color(1.0, 0.55, 0.18), 0.6, -0.4, 1.0, 1.0)
+		else:
+			puff(p + Vector3(0, 1.0, 0), Vector3(randf_range(-0.3, 0.3), randf_range(1.0, 1.8), randf_range(-0.3, 0.3)), 0.28, 0.55, randf_range(1.2, 2.0), Color(0.10, 0.095, 0.09, 0.26), 0.8, -0.2)
+	return true
+
 func _process(dt: float) -> void:
+	for uid: int in _fires.keys():
+		if not _fire_step(_fires[uid], dt):
+			_fires[uid].node.queue_free()
+			_fires.erase(uid)
 	shake = maxf(0.0, shake - dt * 1.6)
 	# 粒子
 	var i := 0

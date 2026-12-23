@@ -52,6 +52,8 @@ func start(d: Dictionary) -> void:
 	for s: Array in d.smokes:
 		_event(["smoke", s[0], s[1]])
 		smokes[-1].born = -9.0
+	for f: Array in d.fires:
+		_event(["burn"] + f)
 
 # ---------- 接收 ----------
 
@@ -145,7 +147,7 @@ func _physics_process(dt: float) -> void:
 		_new.done = true
 		_header(_new)
 	if _tick % 8 == 0:
-		smokes = smokes.filter(func(s: Dictionary) -> bool: return s.end > clock)
+		_smoke_fire_tick()
 	_tick += 1
 
 func _header(h: Dictionary) -> void:
@@ -426,6 +428,13 @@ func _event(e: Array) -> void:
 		"smoke":
 			smokes.append({pos = e[1] + Vector3.UP * 1.3, born = clock, end = clock + e[2]})
 			fx.smoke_cloud(e[1], e[2])
+		"burn":
+			start_fire(e[1], e[2], e[3], e[4], chars[e[5]], clock - e[6])
+		"burn_out":
+			for f: Dictionary in fires.duplicate():
+				if f.uid == e[1]:
+					fires.erase(f)
+					fx.fire_out(f.uid)
 		"rec":
 			for k: String in e[1]:
 				player.rec.set(k, e[1][k])

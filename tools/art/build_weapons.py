@@ -362,6 +362,28 @@ def s12():
         p.data.materials.clear(); p.data.materials.append(po if p["src"] in ("Plane", "Plane.002") else st)
     maps = bake(ps, 2048, "s12"); export("s12", {"body": ps}, maps, 38)
 
+def c9():
+    """无托短冲锋枪。原贴图是高光/光泽流程，换算成金属/粗糙；枪管前段加长、弹匣缩短，让左手有处可握"""
+    load("oga/x_smg/export/smg.obj"); ps = split_loose(bake_objs(lambda o: True)[0])
+    Image.MAX_IMAGE_PIXELS = None; Z = 2048
+    im = lambda k: np.asarray(Image.open(os.path.join(SRC, "oga/x_smg/" + k + ".tga")).convert("RGB").resize((Z, Z), Image.LANCZOS), np.float32) / 255
+    lin = lambda a: np.where(a < .04045, a / 12.92, ((a + .055) / 1.055) ** 2.4); inv = lambda a: np.where(a < .0031308, a * 12.92, 1.055 * np.clip(a, 1e-6, 1) ** (1 / 2.4) - .055)
+    D, S, G, A = lin(im("D")), lin(im("S")), im("G")[..., 0], im("AO")[..., 0]; sm = S.max(2); dm = D.max(2)
+    metal = np.clip((sm - .045) / .10, 0, 1) * np.clip(1.4 - dm * 6, 0, 1)
+    col = D * (1 - metal[..., None]) + np.maximum(S * 1.15, D) * metal[..., None]; col = np.clip(col * 1.9 + .010, 0, .75)
+    J = lambda a: Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8))
+    tx = dict(col=(J(inv(col)), None), rough=(J(np.clip(1 - G * .92, .12, .95)), None), metal=(J(metal), None), ao=(J(A), None), nrm=(J(im("N")), None))
+    g = lambda *k: [p for p in ps if p["k"] in k]
+    for p in ps:
+        lo, hi = bbox([p]); near = lambda a, b: max(abs(lo.y - a), abs(hi.y - b)) < 2.5
+        p["k"] = "mag" if near(202, 236) and lo.z < -200 or lo.z > -22 and hi.z < 4 and lo.y > 200 and hi.y < 236 and hi.x - lo.x < 12 else ("slide" if near(203, 322) or near(202, 324) or near(260, 279) and lo.z > 10 else "body")
+        for v in p.data.vertices:
+            if v.co.y < 32 and v.co.z < 24: v.co.y -= 55
+            if p["k"] == "mag" and v.co.z < -90: v.co.z = -90 + (v.co.z + 90) * .60
+    print({k: len(g(k)) for k in ("mag", "slide", "body")})
+    xf(ps, Matrix.Rotation(math.pi, 4, "Z") @ Matrix.Scale(.001, 4) @ Matrix.Translation((0, -150, 37)))
+    export("c9", {"body": g("body"), "mag": g("mag"), "slide": g("slide")}, atlas(ps, lambda n: tx, Z))
+
 def silencer():
     load("oga/uzi.blend"); ps = bake_objs(lambda o: o.name == "Cylinder"); place(ps, -90, .165, .165, 0)
     lo, hi = bbox(ps); xf(ps, Matrix.Diagonal((1.7, 1, 1.7, 1)) @ Matrix.Translation((0, 0, -(lo.z + hi.z) / 2)))
@@ -402,6 +424,56 @@ def can(wid, cx, col, band, h):
 
 def flash(): can("flash", 2.07, (.17, .18, .19), (.55, .56, .58), .135)
 def smoke(): can("smoke", -2.2, (.075, .095, .070), (.42, .44, .42), .150)
+
+def inc(): can("inc", -2.2, (.080, .078, .072), (.62, .17, .03), .145)
+
+def molly():
+    """燃烧瓶：酒瓶截掉瓶塞，瓶口塞一条搭下来的布"""
+    load("ph/wine_bottles_01/wine_bottles_01.gltf"); ps = bake_objs(lambda o: o.name.endswith("bordeaux")); o = ps[0]
+    me = o.data; names = [m.name for m in me.materials]; print(names)
+    import bmesh
+    bm = bmesh.new(); bm.from_mesh(me)
+    bad = [i for i, n in enumerate(names) if "wine_red" in n or "cork" in n]
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index in bad], context="FACES"); bm.to_mesh(me); bm.free()
+    lo, hi = bbox(ps); s = .86; c = ((lo.x + hi.x) / 2, (lo.y + hi.y) / 2)
+    xf(ps, Matrix.Scale(s, 4) @ Matrix.Translation((-c[0], -c[1], -lo.z - .115)))
+    top = bbox(ps)[1].z; print("bottle top", top)
+    # 布条：先从瓶口冒出一小截，再折下来贴着瓶颈垂着
+    rng = np.random.RandomState(4); N, K = 34, 22
+    P = [(0, 0, top - .022), (0, 0, top + .004), (.004, 0, top + .020), (.013, .001, top + .026), (.0225, .002, top + .014), (.0255, .003, top - .008), (.0275, .004, top - .032), (.031, .006, top - .058)]
+    W = [.0070, .0082, .0115, .0135, .0150, .0165, .0185, .0200]; D = [.0070, .0078, .0072, .0052, .0040, .0034, .0030, .0024]
+    t = np.linspace(0, len(P) - 1, N); idx = np.arange(len(P)); P = np.array([np.interp(t, idx, [p[i] for p in P]) for i in range(3)]).T
+    for _ in range(2): P[1:-1] = (P[:-2] + 2 * P[1:-1] + P[2:]) / 4
+    W = np.interp(t, idx, W); D = np.interp(t, idx, D); ph = rng.uniform(0, 6.28, 4); V, F, U = [], [], []
+    for i in range(N):
+        a = P[min(i + 1, N - 1)] - P[max(i - 1, 0)]; a /= np.linalg.norm(a); side = np.array([0, 1., 0]); nn = np.cross(a, side)
+        for k in range(K):
+            th = 2 * np.pi * k / K; q = i / N
+            r = 1 + .16 * np.sin(5 * th + ph[0] + q * 3) + .10 * np.sin(9 * th + ph[1] - q * 6)
+            fold = .0030 * np.sin(2.2 * np.cos(th) * 3 + ph[2] + q * 4) * min(1, q * 3)
+            V.append(P[i] + side * np.cos(th) * W[i] * r + nn * (np.sin(th) * D[i] * r + fold)); U.append((k / K, q))
+    for i in range(N - 1):
+        for k in range(K): F.append((i * K + k, i * K + (k + 1) % K, (i + 1) * K + (k + 1) % K, (i + 1) * K + k))
+    F.append(tuple(range(K))[::-1]); F.append(tuple((N - 1) * K + k for k in range(K)))
+    m2 = bpy.data.meshes.new("rag"); m2.from_pydata([tuple(v) for v in V], [], F); uv = m2.uv_layers.new(name="UVMap")
+    for f in m2.polygons:
+        ks = [m2.loops[l].vertex_index % K for l in f.loop_indices]; wrap = max(ks) - min(ks) > K // 2
+        for l, k in zip(f.loop_indices, ks):
+            u, v = U[m2.loops[l].vertex_index]; uv.data[l].uv = ((u + (1 if wrap and k < K // 2 else 0)) * .92 + .02, v * .96 + .02)
+    m2.materials.append(bpy.data.materials.new("rag")); m2.calc_loop_triangles(); rag = bpy.data.objects.new("rag", m2); rag["src"] = "rag"; bpy.context.scene.collection.objects.link(rag)
+    select([rag]); bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.mesh.normals_make_consistent(inside=False); bpy.ops.object.mode_set(mode="OBJECT"); bpy.ops.object.shade_smooth()
+    z = 512; y, x = np.mgrid[0:z, 0:z]; wv = (np.sin(x * .9) * np.sin(y * .9)); n = rng.rand(16, 16); n = np.asarray(Image.fromarray((n * 255).astype(np.uint8)).resize((z, z), Image.BICUBIC), float) / 255
+    burnt = np.clip((y / z - .55) * 2.6 + (n - .5) * .7, 0, 1)[::-1]      # 靠近瓶口的一头干净，垂下来的一头被熏黑
+    base = np.array([.60, .54, .43])[None, None] * (.76 + .05 * wv[..., None] + .35 * (n[..., None] - .3)); base = base * (1 - burnt[..., None]) + np.array([.05, .042, .036]) * burnt[..., None]
+    R = {"col": (Image.fromarray((np.clip(base, 0, 1) * 255).astype(np.uint8)), None), "rough_v": .93, "metal_v": 0}
+    gx = np.gradient(wv * .18 + n * 6, axis=1); gy = np.gradient(wv * .18 + n * 6, axis=0); nr = np.dstack([-gx, gy, np.ones_like(gx) * 1.6]); nr /= np.linalg.norm(nr, axis=2, keepdims=True); R["nrm"] = (Image.fromarray(((nr * .5 + .5) * 255).astype(np.uint8)), None)
+    # 玻璃按不透明处理：瓶里有油的部分深，液面以上浅一些
+    def T(k):
+        if k == "rag": return R
+        if "glass" in k: return {"col_v": (.085, .030, .006), "rough_v": .06, "metal_v": 0}
+        return tex_of(bpy.data.materials[k])
+    ps = [o, rag]; xf(ps, Matrix.Rotation(math.radians(-90), 4, "Z"))      # 布条朝向持瓶人
+    m = atlas(ps, T, 1024); export("molly", {"body": ps}, m)
 
 def bomb():
     load("oga/x_plastic_0/plastic.obj"); ps = bake_objs(lambda o: True)

@@ -4,10 +4,10 @@ extends Node3D
 
 # 每把武器的持枪位置（相机空间）
 const HOLD := {
-	"k47": Vector3(0.128, -0.172, -0.395), "r4": Vector3(0.124, -0.182, -0.385), "v10": Vector3(0.095, -0.125, -0.470),
+	"k47": Vector3(0.128, -0.172, -0.395), "r4": Vector3(0.124, -0.182, -0.385), "v10": Vector3(0.095, -0.125, -0.470), "c9": Vector3(0.112, -0.158, -0.420),
 	"n96": Vector3(0.140, -0.200, -0.420), "s12": Vector3(0.142, -0.192, -0.405), "g9": Vector3(0.080, -0.098, -0.500), "u45": Vector3(0.080, -0.102, -0.490),
 	"hawk": Vector3(0.084, -0.106, -0.500), "knife": Vector3(0.165, -0.135, -0.400), "he": Vector3(0.140, -0.130, -0.380),
-	"flash": Vector3(0.140, -0.130, -0.380), "smoke": Vector3(0.140, -0.130, -0.380), "bomb": Vector3(0.0, -0.205, -0.440),
+	"flash": Vector3(0.140, -0.130, -0.380), "smoke": Vector3(0.140, -0.130, -0.380), "molly": Vector3(0.150, -0.200, -0.430), "inc": Vector3(0.140, -0.130, -0.380), "bomb": Vector3(0.0, -0.205, -0.440),
 }
 
 var gun: WeaponModel
@@ -40,6 +40,8 @@ var _was_ground := true
 var _side_flip := 1.0
 var light := SpotLight3D.new()
 var _sun_k := 1.0
+var flame: MultiMeshInstance3D
+var _flame_light: OmniLight3D
 
 func _ready() -> void:
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -142,7 +144,7 @@ func on_fire(w: String) -> void:
 	if w in Weapons.NADES:
 		_swing = 0.0
 		return
-	var heavy: float = {"n96": 2.4, "s12": 2.6, "hawk": 2.2, "k47": 1.25, "r4": 1.0, "v10": 0.75}.get(w, 1.0)
+	var heavy: float = {"n96": 2.4, "s12": 2.6, "hawk": 2.2, "k47": 1.25, "r4": 1.0, "v10": 0.75, "c9": 0.85}.get(w, 1.0)
 	_kick_v += 9.0 * heavy
 	_kick_side = randf_range(-1, 1) * heavy
 	_slide = 1.0
@@ -324,7 +326,7 @@ func update(c: Character, dt: float) -> void:
 			var dn := out * (1.0 - back)
 			mag_off = Vector3(-0.055 * (dn if r < 0.36 else sin(dn * PI * 0.5)), -0.25, 0.04) * dn
 			mag_vis = dn < 0.985
-			var lift := 0.075 if w.has("two_hand") else (0.045 if pistol else 0.030)
+			var lift: float = w.get("lift", 0.075 if w.has("two_hand") else (0.045 if pistol else 0.030))
 			pos += Vector3(0.012, lift, 0.0) * _ease((r - 0.12) / 0.14) * (1.0 - _ease((r - 0.62) / 0.16))
 			var reach := _ease((r - 0.06) / 0.10) * (1.0 - _ease((r - 0.70) / 0.14))
 			# 手从枪身外侧绕过去，不从枪里穿过
@@ -427,3 +429,27 @@ func update(c: Character, dt: float) -> void:
 	var free_hand: bool = id == "knife" or w.get("nade", false)
 	_hand(1, left, lf, ln, Vector3(0, -0.6, 0.2) if free_hand else Vector3.ZERO)
 	gun.visible = not (w.get("nade", false) and _swing > 0.4)
+	_wick(w)
+
+## 燃烧瓶：布条火苗用普通投影画，按两种视场角之比换算到枪模对应的屏幕位置
+func _wick(w: Dictionary) -> void:
+	var on := w.has("wick") and gun.visible and is_visible_in_tree()
+	if flame == null:
+		if not on:
+			return
+		flame = WeaponModel.wick(0.085)
+		add_child(flame)
+		_flame_light = OmniLight3D.new()
+		_flame_light.light_cull_mask = WeaponModel.FP_LAYER
+		_flame_light.light_color = Color(1.0, 0.52, 0.18)
+		_flame_light.omni_range = 0.7
+		add_child(_flame_light)
+	flame.visible = on
+	_flame_light.visible = on
+	if on:
+		var p := root.transform * gun_node.transform * (w.wick as Vector3)
+		_flame_light.position = p + Vector3(0, 0.04, 0.02)
+		_flame_light.light_energy = 0.55 + 0.12 * sin(Time.get_ticks_msec() * 0.021) + 0.08 * sin(Time.get_ticks_msec() * 0.047)
+		var k := tan(deg_to_rad(get_viewport().get_camera_3d().fov * 0.5)) / tan(deg_to_rad(WeaponModel.FP_FOV * 0.5))
+		flame.position = Vector3(p.x * k, p.y * k, p.z)
+		flame.scale = Vector3.ONE * k

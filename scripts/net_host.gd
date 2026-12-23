@@ -252,4 +252,5 @@ func full_state(peer: int) -> Dictionary:
 	return {tick = Net.tick, me = me.cid, dm = game.dm, map = game.map_id, swapped = game.swapped, round_no = game.round_no, state = game.state, winner = winner, score = game.score, first_to = game.first_to, target = game.target,
 		chars = game.chars.map(char_info), scores = game.chars.map(score_info), items = game.items.map(game.item_info), bomb = game.bomb_info(),
 		smokes = game.smokes.map(func(x: Dictionary) -> Array: return [x.pos - Vector3.UP * 1.3, x.end - game.clock]),
+		fires = game.fires.map(func(x: Dictionary) -> Array: return [x.uid, x.id, x.pts, x.end - game.clock, x.by.cid if is_instance_valid(x.by) else 0, game.clock - x.born]),
 		history = game.history.map(game.hist_info), loadout = me.loadout}

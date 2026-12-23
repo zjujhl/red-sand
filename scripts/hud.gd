@@ -241,6 +241,9 @@ func _overlays(c: Character, s: Vector2) -> void:
 
 func _scope(c: Character, s: Vector2) -> void:
 	var m := s * 0.5
+	if c.cur != "n96":
+		_optic(m, s)
+		return
 	var r := s.y * 0.46
 	var pts := PackedVector2Array()
 	for i in 65:
@@ -272,8 +275,27 @@ func _scope(c: Character, s: Vector2) -> void:
 	if blur < 3.0:
 		draw_circle(m, 1.6, Color(0.9, 0.12, 0.08))
 
+## 低倍瞄准镜：四周只压暗，不完全遮住余光
+func _optic(m: Vector2, s: Vector2) -> void:
+	var r := s.y * 0.40
+	var far := s.length()
+	for i in 7:                             # 由内到外逐层变暗
+		var a := r + 9.0 + i * i * 2.2
+		draw_arc(m, (a + far) * 0.5, 0, TAU, 96, Color(0.01, 0.012, 0.016, 0.30), far - a)
+	draw_arc(m, r + 7.0, 0, TAU, 128, Color(0.015, 0.016, 0.018, 1.0), 19.0, true)
+	draw_arc(m, r + 15.5, 0, TAU, 128, Color(0.17, 0.18, 0.20, 0.9), 1.6, true)
+	for i in 8:
+		draw_arc(m, r - 3.0 - i * 3.0, 0, TAU, 96, Color(0, 0, 0, 0.26 * (1.0 - i / 8.0)), 4.0)
+	var blur := clampf(_dyn * 3.0, 0.0, 18.0)
+	var red := Color(1.0, 0.16, 0.08, 0.95 - blur * 0.025)
+	draw_arc(m, 26.0 + blur, 0, TAU, 64, Color(red, red.a * 0.75), 1.6, true)
+	for d: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.DOWN]:
+		draw_line(m + d * (26.0 + blur), m + d * (46.0 + blur), Color(red, red.a * 0.75), 1.6)
+	draw_circle(m, 5.0, Color(red, 0.20))
+	draw_circle(m, 2.3, red)
+
 func _crosshair(c: Character, s: Vector2) -> void:
-	if c.cur == "n96" or c.zoom > 0:
+	if c.cur == "n96" or c.zoom > 0:      # 狙击枪不开镜没有准星
 		return
 	var m := s * 0.5
 	var col: Color = Settings.CROSS_COLORS[Settings.crosshair_color]

@@ -32,12 +32,17 @@ const DATA := {
 	"flash": {name = "闪光弹", slot = Slot.NADE, price = 200, team = -1, speed = 245, draw = 0.5, reward = 300, max = 2},
 	"smoke": {name = "烟雾弹", slot = Slot.NADE, price = 300, team = -1, speed = 245, draw = 0.5, reward = 300, max = 1},
 	"bomb": {name = "炸药包", slot = Slot.BOMB, price = 0, team = 0, speed = 250, draw = 0.5, reward = 300},
+	"molly": {name = "燃烧瓶", slot = Slot.NADE, price = 400, team = 0, speed = 245, draw = 0.6, reward = 300, max = 1, fire = true},
+	"inc": {name = "燃烧弹", slot = Slot.NADE, price = 500, team = 1, speed = 245, draw = 0.5, reward = 300, max = 1, fire = true},
+	"c9": {name = "C9 冲锋枪", slot = Slot.PRIMARY, price = 1900, team = -1, dmg = 30, rpm = 720, auto = true, mag = 32, reserve = 96, reload = 2.6,
+		speed = 230, speed_zoom = 165, pen = 0.68, range = 0.93, spread = [0.46, 0.36, 1.5, 6.0, 0.17, 0.33], spread_zoom = [0.20, 0.15, 2.4, 8.0, 0.15, 0.33],
+		zoom = [44.0], reward = 600, draw = 0.8, wall = 0.35, snd = "shot_c9", kick = [0.42, 0.22]},
 }
 
 ## 武器编号（联机时用一个字节表示）
 static var IDS: Array = DATA.keys()
 
-const NADES := ["he", "flash", "smoke"]
+const NADES := ["he", "flash", "smoke", "molly", "inc"]
 const GEAR := {
 	"kevlar": {name = "防弹衣", price = 650},
 	"helmet": {name = "防弹衣+头盔", price = 1000},
@@ -61,7 +66,7 @@ static func pattern(id: String) -> PackedVector2Array:
 	var side: float = k[1]
 	var out := PackedVector2Array()
 	var p := Vector2.ZERO
-	var phase: float = {"k47": 0.4, "r4": 2.4, "v10": 1.2}.get(id, 0.0)
+	var phase: float = {"k47": 0.4, "r4": 2.4, "v10": 1.2, "c9": 3.3}.get(id, 0.0)
 	for i in 40:
 		out.append(p)
 		if i < 9:

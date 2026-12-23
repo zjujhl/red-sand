@@ -8,3 +8,5 @@ grep -hE "ERROR|!!" "$out"/sim_*.log | sort | uniq -c | head
 grep -hE "^== (rounds|stats|卡)" "$out"/sim_*.log
 python3 tests/kills.py "$out"/sim_*.log
 grep -h "^R" "$out"/sim_*.log | awk -F'|' '{split($3,a,"s"); s+=a[1]; n++} END{print "平均回合时长", s/n, "秒, 共", n, "回合"}'
+grep -h "^FIRE" "$out"/sim_*.log | cut -d, -f2 | sort | uniq -c | awk '{printf "%s %s 次  ", $2, $1} END{print ""}'
+grep -h "^烧伤" "$out"/sim_*.log | tr "\n" " "; echo

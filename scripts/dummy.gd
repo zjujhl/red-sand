@@ -27,7 +27,7 @@ func respawn() -> void:
 	c.reset_gear()
 	var p := _spot()
 	c.spawn(p, 0.0)
-	c.give(["k47", "r4", "v10", "n96", "s12"][c.bot_index % 5] if c.weapons[0] == null else "v10")
+	c.give(["k47", "r4", "v10", "n96", "s12", "c9"][c.bot_index % 6] if c.weapons[0] == null else "v10")
 	c.armor = 100 if armored else 0
 	c.helmet = armored
 	_move = mode == 1 or mode == 2 and c.bot_index % 2 == 1

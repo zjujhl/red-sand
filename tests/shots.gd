@@ -134,6 +134,34 @@ func set_fight() -> void:
 		await get_tree().process_frame
 	await snap("smoke_dead")
 
+## 燃烧瓶落地后的火
+func set_fire() -> void:
+	var g := await begin()
+	g.state = Game.State.LIVE
+	for c in g.chars:
+		if c != g.player:
+			c.controller = null
+			c.cmd = Cmd.new()
+	var sp: Vector3 = g.map.spawns(1)[0]
+	place(g, g.map.floor_height(sp + Vector3(5.5, 0, 5.5)) * Vector3.UP + (sp + Vector3(5.5, 0, 5.5)) * Vector3(1, 0, 1), sp + Vector3.UP * 0.4)
+	main.pc.vm.visible = false
+	g.throw_nade(g.player, "molly", sp + Vector3(0, 1, 0), Vector3.ZERO)
+	for i in 300:
+		await get_tree().process_frame
+		if not g.fires.is_empty():
+			break
+	print("fires ", g.fires.size(), " pts ", g.fires[0].pts.size() if g.fires.size() else 0)
+	await frames(8)
+	await snap("fire_a")
+	await frames(16)
+	await snap("fire_b")
+	place(g, g.map.floor_height(sp + Vector3(-3.5, 0, 3)) * Vector3.UP + (sp + Vector3(-3.5, 0, 3)) * Vector3(1, 0, 1), sp + Vector3.UP * 0.7)
+	await frames(6)
+	await snap("fire_far")
+	g.put_out(g.fires[0])
+	await frames(12)
+	await snap("fire_out")
+
 func set_views() -> void:
 	var g := await begin(1)
 	for c in g.chars:

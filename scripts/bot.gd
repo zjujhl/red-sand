@@ -151,6 +151,7 @@ func think(dt: float) -> void:
 	_nade_cd -= dt
 	if c.blind_t > 0.5:
 		_blinded(dt)
+		_flee_fire()
 		return
 	if not job.is_empty() and target == null:
 		_do_nade(dt)
@@ -165,6 +166,7 @@ func think(dt: float) -> void:
 		safe_pos = c.global_position
 		_objective(dt)
 		_idle_weapon()
+	_flee_fire()
 
 func _perceive(step: float) -> void:
 	var eye := c.eye()
@@ -296,6 +298,8 @@ func _fight(dt: float) -> void:
 	var sniper := c.cur == "n96"
 	if sniper and c.zoom == 0 and d > 9.0 and c.next_fire <= 0.0:
 		_cmd.fire2 = game._tick % 6 < 3
+	elif w.has("zoom") and (c.zoom == 0) == (d > 17.0) and game._tick % 40 < 3:       # 远处开镜，近处关镜
+		_cmd.fire2 = true
 	# 走位
 	var close := d < 7.5
 	_strafe_t -= dt
@@ -429,6 +433,10 @@ func _go(p: Vector3, dt: float, tol := 0.7) -> bool:
 			var l := s.length()
 			if l < 1.1 and l > 0.01:
 				dir = dir.normalized() + s / l * (1.1 - l) * 0.7
+	if _fire_ahead(dir):
+		_stuck_t = 0.0
+		_path_t = minf(_path_t, 0.8)
+		return false
 	_move_dir(dir)
 	# 卡住处理
 	_stuck_t += dt
@@ -463,6 +471,74 @@ func _look_ahead(dt: float) -> void:
 			break
 	if Vector2(look.x - c.global_position.x, look.z - c.global_position.z).length() > 1.2:
 		_look_soft(look + Vector3.UP * 1.55, dt, 5.0)
+
+# ---------- 躲火 ----------
+
+const FIRE_NEAR := 1.15            # 离火舌这么近就算危险
+var _fire_dir := Vector3.ZERO
+var _fire_t := 0.0
+
+## 站在火里或贴着火：放下手头的事，朝最近的安全处跑
+func _flee_fire() -> void:
+	if game.fires.is_empty():
+		return
+	var here := c.global_position
+	var d := game.fire_dist(here, c)
+	if d > 0.95:
+		_fire_t = 0.0
+		return
+	# 只差一点就能拆完或安放完时硬扛
+	if c.defuse_t > 0.0 and (c.defuse_need() - c.defuse_t) * 40.0 < c.hp - 5 or c.plant_t > 0.0 and (Game.PLANT_TIME - c.plant_t) * 40.0 < c.hp - 25:
+		return
+	if game.clock > _fire_t:
+		_fire_t = game.clock + 0.35
+		var nav := c.get_world_3d().navigation_map
+		var best := INF
+		for i in 12:
+			var dir := Vector3(sin(i * TAU / 12.0), 0, cos(i * TAU / 12.0))
+			for r: float in [1.6, 2.8, 4.2]:
+				var p := here + dir * r
+				var q := NavigationServer3D.map_get_closest_point(nav, p)
+				if Vector2(q.x - p.x, q.z - p.z).length() > 0.35 or absf(q.y - here.y) > 1.5 or game.fire_dist(q, c) < 1.5:
+					continue
+				var s := r + rng.randf() * 0.3
+				if target:              # 尽量不往敌人脸上跑
+					s += dir.dot((target.global_position - here).normalized()) * 0.8
+				if s < best and game._clear(here + Vector3.UP * 0.6, q + Vector3.UP * 0.6):
+					best = s
+					_fire_dir = dir
+				break
+		if best == INF:             # 四周都被挡住：沿寻路绕出去
+			for i in 12:
+				var q := NavigationServer3D.map_get_closest_point(nav, here + Vector3(sin(i * TAU / 12.0), 0, cos(i * TAU / 12.0)) * 5.5)
+				if game.fire_dist(q, c) < 1.2:
+					continue
+				var way := NavigationServer3D.map_get_path(nav, here, q, true)
+				var l := 0.0
+				for k in range(1, way.size()):
+					l += way[k - 1].distance_to(way[k])
+				for k in range(1, way.size()):
+					if l < best and way[k].distance_to(here) > 0.4:
+						best = l
+						_fire_dir = way[k] - here
+						break
+	_cmd.crouch = false
+	_cmd.walk = false
+	_cmd.use = false
+	if c.cur == "bomb":
+		_cmd.fire = false
+	_move_dir(_fire_dir)
+
+## 前面的路正在烧：停在火外等，返回真表示这一帧不要再往前走
+func _fire_ahead(dir: Vector3) -> bool:
+	if game.fires.is_empty() or dir.length() < 0.01:
+		return false
+	var here := c.global_position
+	var now := game.fire_dist(here, c)
+	if now > 4.0 or now < 0.95:
+		return false
+	var n := dir.normalized()
+	return minf(game.fire_dist(here + n * 0.7, c), game.fire_dist(here + n * 1.4, c)) < minf(FIRE_NEAR, now)
 
 func _travel(p: Vector3, dt: float, tol := 0.7) -> bool:
 	var done := _go(p, dt, tol)
@@ -501,7 +577,7 @@ func _objective(dt: float) -> void:
 	# 追击/架枪最近失去视线的敌人
 	var since := game.clock - last_seen_t
 	if since < 5.0 and last_seen != Vector3.INF and not (c.team == 1 and brain.defuser == c):
-		if since > 0.4 and _nade_cd <= 0.0 and _try_nade(["he", "flash"], last_seen):
+		if since > 0.4 and _nade_cd <= 0.0 and _try_nade(_mix(["he", "flash", "molly", "inc"]), last_seen):
 			return
 		if _chase and since > 0.8:
 			if not _travel(last_seen, dt, 1.5):
@@ -583,6 +659,9 @@ func _obj_t(st: String, dt: float) -> void:
 			_guard = brain.free_spot(game.bomb.site, c.global_position)
 			_hold_until = game.clock + rng.randf_range(12.0, 25.0)
 		var s := {pos = _guard.pos, look = _guard.look}
+		# 听到有人在拆：把火扔到炸药包上
+		if _nade_cd <= 0.0 and "molly" in c.nades and target == null and lvl > 0 and game.chars.any(func(e: Character) -> bool: return e.alive and e.team == 1 and e.defuse_t > 0.4) and _try_nade(["molly"], game.bomb.pos):
+			return
 		if game.bomb.t < 6.0:
 			# 快爆了，撤离
 			var away: Vector3 = c.global_position - game.bomb.pos
@@ -605,7 +684,7 @@ func _obj_t(st: String, dt: float) -> void:
 				brain.on_staged(c)
 				staging = true
 				if _nade_cd <= 0.0 and brain.staged.size() >= 2 and brain.live_t > brain._wait - 2.0:
-					if _try_nade(["smoke", "flash"], game.map.site_center(brain.site)):
+					if _try_nade(["smoke", "molly", "flash"], _entry_target()):
 						return
 			elif ds < 16.0 and brain._wait > 0.0:
 				_cmd.walk = true
@@ -614,7 +693,7 @@ func _obj_t(st: String, dt: float) -> void:
 			if ds >= 16.0:
 				_cmd.walk = false
 			return
-		if staging and _nade_cd <= 0.0 and _try_nade(["flash", "he"], game.map.site_center(brain.site)):
+		if staging and _nade_cd <= 0.0 and _try_nade(["molly", "flash", "he"], _entry_target()):
 			return
 		if staging:
 			# 从集结点直接压向包点入口
@@ -673,12 +752,38 @@ func _obj_ct(st: String, dt: float) -> void:
 	if pl.is_empty():
 		pl = {zone = 2, spot = {}}
 		brain.plan[c] = pl
+	# 听到近处有脚步逼近自己守的方向：用燃烧弹封路
+	if _nade_cd <= 0.0 and lvl > 0 and game.clock - noise_t < 1.2 and brain.live_t > 8.0 and "inc" in c.nades:
+		var nd := c.global_position.distance_to(noise_pos)
+		if nd > 9.0 and nd < 24.0 and game.fires.is_empty() and rng.randf() < 0.5:
+			if _try_nade(["inc"], noise_pos.lerp(c.global_position, 0.12)):
+				return
+		_nade_cd = 1.0
 	if pl.get("spot", {}).is_empty() or game.clock > _hold_until:
 		pl.spot = brain.free_spot(pl.zone)
 		_hold_until = game.clock + rng.randf_range(16.0, 38.0)
 	_hold(pl.spot, dt)
 
 # ---------- 投掷物 ----------
+
+func _mix(a: Array) -> Array:
+	var b := a.duplicate()
+	for i in range(b.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var t: Variant = b[i]
+		b[i] = b[j]
+		b[j] = t
+	return b
+
+## 进点前的投掷目标：手里有燃烧瓶时烧一个常见守位，否则往包点中心扔
+func _entry_target() -> Vector3:
+	if "molly" in c.nades and not "smoke" in c.nades:
+		var near: Array = game.map.hold_spots(brain.site).filter(func(s: Dictionary) -> bool:
+			var d: float = s.pos.distance_to(c.global_position)
+			return d > 9.0 and d < 28.0)
+		if not near.is_empty():
+			return near[rng.randi() % near.size()].pos
+	return game.map.site_center(brain.site)
 
 func _try_nade(ids: Array, at: Vector3) -> bool:
 	var id := ""
@@ -692,6 +797,8 @@ func _try_nade(ids: Array, at: Vector3) -> bool:
 	var d := c.global_position.distance_to(at)
 	_nade_cd = rng.randf_range(3.0, 5.0)
 	if d < 8.0 or d > 34.0:
+		return false
+	if Weapons.d(id).has("fire") and game._smothered(at):
 		return false
 	# 用真实物理预演若干仰角，选落点最近的
 	var to := at - c.eye()
@@ -707,12 +814,13 @@ func _try_nade(ids: Array, at: Vector3) -> bool:
 		var pos := c.eye() + Basis.from_euler(Vector3(pitch, yy, 0)) * Vector3.FORWARD * 0.25
 		var v := dir * 18.5
 		var tm := 0.0
-		while tm < (1.6 if id != "smoke" else 3.4):
+		var fire: bool = Weapons.d(id).has("fire")
+		while tm < (Nade.FUSE_AIR if fire else (1.6 if id != "smoke" else 3.4)):
 			var r := Nade.step(space, pos, v, 0.05)
 			pos = r[0]
 			v = r[1]
 			tm += 0.05
-			if r[2] and v.length() < 0.7:
+			if r[2] and (v.length() < 0.7 or fire and r[3].y > 0.7):
 				break
 		var e := pos.distance_to(at)
 		if e < best:
@@ -769,13 +877,15 @@ func _buy() -> void:
 		if snipers == 0 and c.money >= 5750 and rng.randf() < 0.35:
 			game.buy(c, "n96")
 		elif c.money >= 2500 and c.money < rp + 1600 and rng.randf() < 0.28:
-			game.buy(c, "s12")       # 手头不宽裕时有人选霰弹枪，省下的钱买满装备
+			game.buy(c, "s12" if rng.randf() < 0.5 else "c9")       # 手头不宽裕时有人选霰弹枪或带镜冲锋枪，省下的钱买满装备
 		elif c.money >= rp + 650:
 			game.buy(c, rifle)
 		else:
 			# 买了这套之后，即便再输一局也买得起步枪才半起，否则存钱
 			var next: int = c.money + game.loss_bonus(game.group(c))
-			if c.money >= 2150 and next - 2150 >= rp + 650 and rng.randf() < 0.4:
+			if c.money >= 2900 and next - 2900 >= rp + 650 and rng.randf() < 0.75:
+				game.buy(c, "c9")
+			elif c.money >= 2150 and next - 2150 >= rp + 650 and rng.randf() < 0.4:
 				game.buy(c, "s12")
 			elif c.money >= 1850 and next - 1850 >= rp + 650:
 				game.buy(c, "v10")
@@ -788,8 +898,8 @@ func _buy() -> void:
 		game.buy(c, "kevlar")
 	if c.team == 1 and c.money > 900 and (c.bot_index < 3 or c.money > 2500):
 		game.buy(c, "kit")
-	var pool := ["flash", "smoke", "he", "flash"]
+	var pool := ["flash", "smoke", "he", "flash", "molly" if c.team == 0 else "inc"]
 	pool.shuffle()
 	for n: String in pool:
-		if c.money > 600 or has_primary:
+		if c.money > 600 + (Weapons.d(n).price if Weapons.d(n).has("fire") else 0) or has_primary:
 			game.buy(c, n)

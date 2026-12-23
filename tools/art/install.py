@@ -38,7 +38,7 @@ for g in sorted(glob.glob(src + "/*.glb")):
     n = os.path.basename(g)[:-4]
     if not os.path.exists(f"{src}/{n}_nrm.png"): continue
     shutil.copy(g, dst)
-    if n[0] in "tc" and n[1:].isdigit(): print(n, "门襟翻面", fix_seam(f"{dst}/{n}.glb"))
+    if "weapons" not in dst and n[0] in "tc" and n[1:].isdigit(): print(n, "门襟翻面", fix_seam(f"{dst}/{n}.glb"))
     if n == "s12": print(n, pump.split(g, f"{dst}/{n}.glb"))
     for k in ("col", "orm", "nrm"):
         im = Image.open(f"{src}/{n}_{k}.png").convert("RGB"); p = f"{dst}/{n}_{k}.jpg"

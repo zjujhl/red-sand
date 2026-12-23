@@ -15,6 +15,8 @@ var round_len: Array = []
 var _live_start := 0.0
 var _last_state := -1
 var verbose := false
+var _fire_uid := 0
+var _burned := 0
 
 func _ready() -> void:
 	var sd := 1
@@ -38,6 +40,9 @@ func _ready() -> void:
 	print("map %d ms" % (Time.get_ticks_msec() - t0))
 	game.banner.connect(func(t: String, s: String, _tm: int) -> void: print("R%d %s | %s | %.0fs | %s" % [game.round_no, t, s, game.clock - _live_start, str(game.score)]))
 	game.killed.connect(_log_kill)
+	game.damaged.connect(func(v: Character, _a: Character, n: int, _h: bool) -> void:
+		if not game.fires.is_empty() and game._burn.has(v) and n <= Game.FIRE_DMG:
+			_burned += n)
 	if verbose:
 		game.killed.connect(func(i: Dictionary) -> void: print("   %.0f %s -> %s [%s]%s" % [game.clock - _live_start, i.attacker.display_name if i.attacker else "-", i.victim.display_name, i.weapon, " HS" if i.head else ""]))
 		game.bomb_event.connect(func(k: String) -> void: print("   %.0f bomb %s" % [game.clock - _live_start, k]))
@@ -66,6 +71,10 @@ func _physics_process(dt: float) -> void:
 	if game.state == Game.State.LIVE and _last_state != Game.State.LIVE:
 		_live_start = game.clock
 	_last_state = game.state
+	for f: Dictionary in game.fires:
+		if f.uid > _fire_uid:
+			_fire_uid = f.uid
+			print("FIRE,%s,%.0f,%s,%d" % [f.id, game.clock - _live_start, game.map.area_name(f.pos), f.pts.size()])
 	if game.state == Game.State.LIVE:
 		for c in game.chars:
 			if c.alive:
@@ -93,6 +102,7 @@ func _physics_process(dt: float) -> void:
 		print("== rounds %d  T/CT胜 %s  原因 %s" % [game.history.size(), str(win), str(why)])
 		print("== stats ", game.stats, "  命中率 %.1f%%  爆头率 %.1f%%" % [100.0 * game.stats.hits / maxf(1, game.stats.shots), 100.0 * game.stats.heads / maxf(1, game.stats.hits)])
 		print("== 卡住占比 %.2f%%" % (100.0 * stuck_total / maxf(1.0, alive_total)))
+		print("烧伤 %d" % _burned)
 		for c in game.chars:
 			print("  %s %s K%d D%d A%d $%d" % [["T", "CT"][c.team], c.display_name, c.kills, c.deaths, c.assists, c.money])
 		print("== wall %.1fs" % ((Time.get_ticks_msec() - t0) / 1000.0))

@@ -45,6 +45,7 @@ var swapped := false
 var bomb := {}                 # {state:"dropped/planted", node, pos, t, beep}
 var items: Array = []          # {inst, node, pos}
 var smokes: Array = []         # {pos, born, end}
+var fires: Array = []          # {uid, pos, pts, born, end, by, id}
 var brain := [TeamBrain.new(), TeamBrain.new()]
 var practice := false          # 训练场：无限资金弹药，靶子会重生
 var dm := false                # 死亡竞赛：限时，阵亡后马上重生，武器自选
@@ -411,7 +412,7 @@ func _dm_spawn(c: Character) -> void:
 	if not c.is_player:
 		c.loadout = ["", ""]
 		var r := randf()
-		c.loadout[0] = "" if r < 0.14 else ("k47" if r < 0.36 else ("r4" if r < 0.58 else ("v10" if r < 0.74 else ("s12" if r < 0.87 else "n96"))))
+		c.loadout[0] = "" if r < 0.14 else ("k47" if r < 0.36 else ("r4" if r < 0.58 else ("v10" if r < 0.68 else ("c9" if r < 0.80 else ("s12" if r < 0.90 else "n96")))))
 		if c.loadout[0] == "":
 			c.loadout[1] = ["g9", "u45", "hawk"].pick_random()
 	elif c.loadout[0] == "" and c.loadout[1] == "":
@@ -438,7 +439,7 @@ func _dm_tick(dt: float) -> void:
 		if not c.alive and c.death_t >= DM_RESPAWN:
 			_dm_spawn(c)
 	if _tick % 8 == 0:
-		smokes = smokes.filter(func(s: Dictionary) -> bool: return s.end > clock)
+		_smoke_fire_tick()
 
 ## 按击杀、死亡、伤害排名
 func ranking() -> Array[Character]:
@@ -515,6 +516,8 @@ func _sweep() -> void:
 	items.clear()
 	_clear_bomb()
 	smokes.clear()
+	fires.clear()
+	_burn.clear()
 	spotted.clear()
 	fx.clear()
 	for n in get_children():
@@ -591,6 +594,7 @@ func _physics_process(dt: float) -> void:
 	if state == State.IDLE or state == State.OVER:
 		return
 	clock += dt
+	_burn_tick()
 	_tick += 1
 	if practice:
 		_practice_tick()
@@ -622,7 +626,7 @@ func _physics_process(dt: float) -> void:
 	_bomb_tick(dt)
 	if _tick % 8 == 0:
 		_items_tick()
-		smokes = smokes.filter(func(s: Dictionary) -> bool: return s.end > clock)
+		_smoke_fire_tick()
 	for t in 2:
 		brain[t].tick(dt)
 
@@ -632,7 +636,7 @@ func _practice_tick() -> void:
 	player.money = MAX_MONEY
 	if _tick % 8 == 0:
 		_items_tick()
-		smokes = smokes.filter(func(s: Dictionary) -> bool: return s.end > clock)
+		_smoke_fire_tick()
 
 func _check_elim() -> void:
 	var t := alive_count(0)
@@ -1071,12 +1075,16 @@ func _damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Ve
 	var hpd := float(dmg)
 	var pen: float = Weapons.DATA[id].get("pen", 0.6) if Weapons.DATA.has(id) else 1.0
 	var covered := v.armor > 0 and (grp in [1, 2] or grp == 0 and v.helmet or id == "he")
+	var burn: bool = Weapons.DATA.has(id) and Weapons.d(id).has("fire")
+	if burn:
+		covered = false           # 护甲挡不住火
 	if covered and id != "fall" and id != "bomb":
 		hpd = dmg * pen
 		v.armor = maxi(0, v.armor - int((dmg - hpd) * 0.5 + 0.5))
 	var real := mini(int(hpd), v.hp)
 	v.hp -= int(hpd)
-	v.tag = minf(v.tag, 0.45 if not covered else 0.62)
+	if not burn:
+		v.tag = minf(v.tag, 0.45 if not covered else 0.62)
 	if a and a.team != v.team:
 		v.damage_from[a] = v.damage_from.get(a, 0) + real
 		a.rec.on_damage(id, real)
@@ -1088,13 +1096,13 @@ func _damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Ve
 			dealt.emit(real, grp == 0, v.hp <= 0)
 		elif a.peer > 1 and Net.host:
 			Net.host.ev(["dealt", real, grp == 0, v.hp <= 0], a.peer)
-	var src := a.global_position if a else v.global_position - dir * 3.0
+	var src := a.global_position if a and not burn else v.global_position - dir * 3.0
 	v.hurt.emit(real, src)
 	if v.peer > 1 and Net.host:
 		Net.host.ev(["hurt", real, src], v.peer)
 	if a:
 		damaged.emit(v, a, int(hpd), grp == 0)
-	if a and v.controller and v.controller.has_method("on_threat"):
+	if a and not burn and v.controller and v.controller.has_method("on_threat"):
 		v.controller.on_threat(src, a)
 	if v.hp <= 0:
 		v.hp = 0
@@ -1222,6 +1230,126 @@ func nade_pop(n: Nade) -> void:
 			if Net.host:
 				Net.host.ev(["smoke", gp, 18.0])
 			Sfx.at("smoke_pop", p, 50.0)
+			for f: Dictionary in fires.duplicate():
+				if _smothered(f.pos):
+					put_out(f)
+		"molly", "inc":
+			Sfx.at("glass" if n.id == "molly" else "nade_bounce", p, 45.0, 2.0)
+			noise(p, 28.0, n.thrower)
+			var gp := floor_at(p)
+			if p.y - gp.y > 2.5 or _smothered(gp):
+				_fx("fizz", [p])
+				Sfx.at("fire_out", p, 30.0)
+				return
+			Sfx.at("fire_start", p, 60.0, 3.0)
+			start_fire(n.uid, n.id, spread_fire(gp, n.uid), FIRE_TIME, n.thrower)
+
+# ---------- 火 ----------
+
+const FIRE_TIME := 7.0
+const FIRE_R := 3.3                # 火势蔓延半径
+const FIRE_CELL := 0.86
+const FIRE_DMG := 8                # 每次结算的最大伤害
+const FIRE_STEP := 13              # 每隔多少帧烧一次（约 0.2 秒）
+
+var _burn := {}                    # Character -> 连续身处火中的次数
+
+## 从落点沿地面向外蔓延：遇墙停下，能上下台阶和坡道，不会翻墙
+func spread_fire(gp: Vector3, uid: int) -> PackedVector3Array:
+	var r := RandomNumberGenerator.new()
+	r.seed = uid * 7919 + 17
+	var out := PackedVector3Array([gp])
+	var seen := {Vector2i.ZERO: true}
+	var open: Array = [[Vector2i.ZERO, gp]]
+	while not open.is_empty() and out.size() < 34:
+		var o: Array = open.pop_front()
+		for s: Vector2i in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+			var k: Vector2i = o[0] + s
+			if seen.has(k):
+				continue
+			var off := Vector2(k.x * 0.5, k.y * 0.866) * FIRE_CELL
+			if off.length() > FIRE_R:
+				continue
+			var from: Vector3 = o[1]
+			var to := Vector3(gp.x + off.x + r.randf_range(-0.16, 0.16), from.y, gp.z + off.y + r.randf_range(-0.16, 0.16))
+			if not _clear(from + Vector3.UP * 0.35, to + Vector3.UP * 0.35):
+				continue
+			var f := floor_at(to)
+			if absf(f.y - from.y) > 0.75:
+				continue
+			seen[k] = true
+			out.append(f)
+			open.append([k, f])
+	return out
+
+func start_fire(uid: int, id: String, pts: PackedVector3Array, life: float, by: Character, born := clock) -> void:
+	fires.append({uid = uid, id = id, pos = pts[0], pts = pts, born = born, end = clock + life, by = by})
+	fx.fire(uid, pts, life, clock - born)
+	if Net.host:
+		Net.host.ev(["burn", uid, id, pts, life, by.cid, 0.0])
+
+func put_out(f: Dictionary) -> void:
+	fires.erase(f)
+	fx.fire_out(f.uid)
+	Sfx.at("fire_out", f.pos, 40.0)
+	if Net.host:
+		Net.host.ev(["burn_out", f.uid])
+
+func _smothered(p: Vector3) -> bool:
+	for s: Dictionary in smokes:
+		if s.end > clock + 0.5 and Vector2(s.pos.x - p.x, s.pos.z - p.z).length() < 4.2 and absf(s.pos.y - 1.3 - p.y) < 2.5:
+			return true
+	return false
+
+## 某处离火焰还有多远（米），没有火时为 INF。给出 who 时只算会烧伤他的火（队友放的火不伤自己人）
+func fire_dist(p: Vector3, who: Character = null) -> float:
+	var best := INF
+	for f: Dictionary in fires:
+		if who and not _burns(f, who):
+			continue
+		if absf(p.x - f.pos.x) > FIRE_R + 4.0 or absf(p.z - f.pos.z) > FIRE_R + 4.0:
+			continue
+		for q: Vector3 in f.pts:
+			if absf(q.y - p.y) < 1.3:
+				best = minf(best, Vector2(q.x - p.x, q.z - p.z).length())
+	return best
+
+func _burns(f: Dictionary, c: Character) -> bool:
+	return c == f.by or not is_instance_valid(f.by) or c.team != f.by.team
+
+func _smoke_fire_tick() -> void:
+	smokes = smokes.filter(func(s: Dictionary) -> bool: return s.end > clock)
+	fires = fires.filter(func(f: Dictionary) -> bool: return f.end > clock)
+
+## 每 0.2 秒结算一次：刚踏进去较轻，约一秒后达到每秒 40 点
+func _burn_tick() -> void:
+	if _tick % FIRE_STEP != 0:
+		return
+	if fires.is_empty():
+		_burn.clear()
+		return
+	for c in chars:
+		if not c.alive:
+			_burn.erase(c)
+			continue
+		var hit: Dictionary = {}
+		for f: Dictionary in fires:
+			if not _burns(f, c) or Vector2(c.global_position.x - f.pos.x, c.global_position.z - f.pos.z).length() > FIRE_R + 1.0:
+				continue
+			for q: Vector3 in f.pts:
+				var d := Vector2(q.x - c.global_position.x, q.z - c.global_position.z).length()
+				if d < 0.66 and c.global_position.y - q.y > -0.6 and c.global_position.y - q.y < 1.0 and clock - f.born > q.distance_to(f.pos) * 0.28:
+					hit = f
+					break
+			if not hit.is_empty():
+				break
+		if hit.is_empty():
+			_burn[c] = maxi(0, _burn.get(c, 0) - 1)
+			continue
+		_burn[c] = _burn.get(c, 0) + 1
+		var dir: Vector3 = (c.global_position - hit.pos) * Vector3(1, 0, 1)
+		Sfx.at("burn", c.chest_pos(), 16.0, -4.0)
+		damage(c, hit.by if is_instance_valid(hit.by) else null, mini(FIRE_DMG, 3 + _burn[c]), hit.id, 3, dir.normalized() if dir.length() > 0.1 else Vector3.FORWARD)
 
 func _clear(a: Vector3, b: Vector3) -> bool:
 	return _world_ray(a, b).is_empty()

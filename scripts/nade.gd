@@ -4,6 +4,7 @@ extends Node3D
 
 const G := 9.0
 const BOUNCE := 0.42
+const FUSE_AIR := 2.4       # 燃烧弹在空中飞这么久仍未落地就自行引燃
 
 var id := "he"
 var vel := Vector3.ZERO
@@ -16,6 +17,12 @@ var _spin := Vector3(7, 3, 5)
 
 func _ready() -> void:
 	add_child(WeaponModel.create(id))
+	if id == "molly":
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.52, 0.18)
+		l.light_energy = 0.9
+		l.omni_range = 4.0
+		add_child(l)
 
 static func step(space: PhysicsDirectSpaceState3D, pos: Vector3, v: Vector3, dt: float) -> Array:
 	v.y -= G * dt
@@ -39,6 +46,9 @@ func _physics_process(dt: float) -> void:
 			if vel.length() > 0.8:
 				Sfx.play("nade_bounce", global_position, 24.0, -2.0)
 			_spin *= 0.6
+			if r[3].y > 0.7 and Weapons.d(id).has("fire"):       # 落地即碎
+				_pop()
+				return
 			if r[3].y > 0.7 and vel.length() < 0.7:
 				_rest = true
 				rotation = Vector3(0, rotation.y, PI / 2)
@@ -48,6 +58,9 @@ func _physics_process(dt: float) -> void:
 				_pop()
 		"smoke":
 			if (_rest and t > 1.0) or t > 4.0:
+				_pop()
+		"molly", "inc":
+			if t > FUSE_AIR:
 				_pop()
 
 func _pop() -> void:

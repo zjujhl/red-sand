@@ -147,10 +147,10 @@ def posed(hand, g):
 GRIP = ([[18, 22, 12], [62, 68, 34], [66, 70, 36], [70, 72, 38]], [10, 10, 20, 15]); FORE = ([[40, 44, 24], [44, 48, 26], [48, 50, 28], [52, 52, 30]], [10, 0, 5, 5])
 FIST = ([[70, 74, 40], [72, 76, 42], [74, 78, 44], [76, 80, 46]], [35, 0, 25, 20]); WRAP = ([[52, 56, 30], [54, 58, 32], [56, 60, 32], [58, 62, 34]], [5, 0, 5, 5]); PINCH = ([[45, 35, 15], [48, 38, 18], [62, 62, 34], [68, 68, 38]], [25, 0, 15, 10])
 # 各接触点权重：食 中 无 小 拇 各三节，掌心七点
-WEB = {"k47": (.018, .024), "r4": (-.004, .060), "n96": (.033, .035), "s12": (.017, .035), "v10": (-.020, .046), "g9": (-.008, .029), "u45": (-.016, .034), "hawk": (-.012, .028)}
+WEB = {"k47": (.018, .024), "r4": (-.004, .060), "n96": (.033, .035), "s12": (.017, .035), "v10": (-.020, .046), "c9": (-.004, .010), "g9": (-.008, .029), "u45": (-.016, .034), "hawk": (-.012, .028)}
 def cw(i, m, r, p, t, palm): return np.concatenate([np.ravel([i, m, r, p, t]), np.full(7, palm) if np.isscalar(palm) else palm])
 V3 = lambda *a: np.array(a, float); BACK = V3(0, 0, 1)
-TRIG = {"k47": (.020, -.057), "r4": (-.024, -.007), "n96": (.001, -.071), "s12": (-.018, -.076), "v10": (-.019, -.032), "g9": (-.015, -.055), "u45": (-.016, -.037), "hawk": (-.012, -.048)}
+TRIG = {"k47": (.020, -.057), "r4": (-.024, -.007), "n96": (.001, -.071), "s12": (-.018, -.076), "v10": (-.019, -.032), "c9": (.000, -.060), "g9": (-.015, -.055), "u45": (-.016, -.037), "hawk": (-.012, -.048)}
 def consts():
     s = open(os.path.join(ROOT, "scripts/weapon_model.gd")).read(); v = open(os.path.join(ROOT, "scripts/viewmodel.gd")).read(); G = {}
     for m in re.finditer(r'^\t"(\w+)": \{(.*)\},?$', s, re.M): G[m[1]] = {k: V3(*map(float, x.split(","))) for k, x in re.findall(r"(\w+) = Vector3\(([^)]*)\)", m[2])}
@@ -165,7 +165,7 @@ def cyl(r, h, n=20):
 PALM = [.6, .8, .6, .8, .5, .7, .5]; ALL = lambda t=.8, p=PALM: cw([.7, .9, .9], [.7, 1, 1], [.7, 1, 1], [.6, .9, .9], [0, t * .7, t], p)
 EXTRA = {}                                    # 预览时额外画的物体
 def run(g, G, H, R, L):
-    w = G[g]; out = {}; pist = g in ("g9", "u45", "hawk", "v10"); nade = g in ("he", "flash", "smoke"); mesh = weapon(g); rifle = g in ("k47", "r4", "n96", "s12"); EXTRA.clear()
+    w = G[g]; out = {}; pist = g in ("g9", "u45", "hawk", "v10"); nade = g in ("he", "flash", "smoke", "molly", "inc"); mesh = weapon(g); rifle = g in ("k47", "r4", "n96", "s12", "c9"); EXTRA.clear()
     def elbow(k):
         s = 1 if k == 0 else -1; sh = SHOULDER[k] + (V3(.06 * s, -.27, -.06) if pist or nade or g == "knife" else 0) - H[g]; return sh, V3(.8 * s, -1, .15)
     if g in TRIG:
@@ -178,8 +178,8 @@ def run(g, G, H, R, L):
     if rifle:
         c = w["fore"] + V3(-.008, 0, 0); X, _ = mesh; q = X[np.abs(X[:, 2] - c[2] + .03) < .05]; th = V3(q[:, 0].min(), np.median(q[:, 1]) if g != "s12" else -.002, c[2] - .040)      # 拇指沿护木左侧朝前
         out["l"] = solve(L, Field([mesh], c), c, V3(.62, .30, -.75), V3(.30, .92, .20), *FORE, ALL(), elbow=elbow(1), move=1.5, starts=12, goals=[(14, th, None, .45)])
-    if g in ("k47", "r4", "v10"):             # 从左侧攥住弹匣下半截
-        c = dict(k47=V3(-.006, -.095, -.215), r4=V3(-.006, -.105, -.100), v10=V3(-.006, -.175, .008))[g]
+    if g in ("k47", "r4", "v10", "c9"):             # 从左侧攥住弹匣下半截
+        c = dict(k47=V3(-.006, -.095, -.215), r4=V3(-.006, -.105, -.100), v10=V3(-.006, -.175, .008), c9=V3(-.006, -.100, .066))[g]
         out["m"] = solve(L, Field([mesh], c), c, V3(.35, .30, -.88), V3(.95, .10, .30), *FORE, ALL(), elbow=elbow(1), move=1.5, starts=10)
     if g in ("n96", "g9", "u45", "hawk"):     # 掌心托住弹匣底
         b = weapon(g, ["mag"])[0] if g in ("g9", "hawk") else None; y = -.024 if g == "n96" else (b[:, 1].min() if b is not None else -.095); z = -.158 if g == "n96" else (b[b[:, 1] < y + .01][:, 2].mean() if b is not None else .042)
@@ -213,7 +213,7 @@ def preview(g, o, hold, R, L, d):
     if set(o) & {"m", "b", "k"} and "_" not in g:
         for k in [k for k in o if k in "mbk"]: preview(g + "_" + k, {k: o[k]}, hold, R, L, d)
         o = {k: x for k, x in o.items() if k in "rl"}
-    if g in ("k47", "r4", "n96", "s12"): preview(g + "_l", {"l": o["l"]}, hold, R, L, d); o = {"r": o["r"]}
+    if g in ("k47", "r4", "n96", "s12", "c9"): preview(g + "_l", {"l": o["l"]}, hold, R, L, d); o = {"r": o["r"]}
     tag, g = g, g.split("_")[0]
     Ms = [(*(EXTRA["m"] if tag == "s12_m" else weapon(g)), (150, 150, 160))]; rng = np.random.RandomState(0)
     for k, x in o.items(): Ms.append((*posed(R if k[0] in "rb" else L, x), (225, 160, 90) if k[0] in "rb" else (120, 190, 120)))
