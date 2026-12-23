@@ -1,0 +1,24 @@
+#pragma code_page(65001)
+1 ICON "icon.ico"
+1 24 "setup.manifest"
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404b0"
+    BEGIN
+      VALUE "FileDescription", "赤砂行动 安装程序"
+      VALUE "ProductName", "赤砂行动"
+      VALUE "CompanyName", "zjujhl"
+      VALUE "FileVersion", "1.0"
+      VALUE "ProductVersion", "1.0"
+      VALUE "OriginalFilename", "RedSand-Setup.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x804, 1200
+  END
+END

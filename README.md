@@ -2,6 +2,19 @@
 
 一款 5v5 爆破模式的第一人称射击游戏，可以单机打机器人，也可以和朋友在局域网里联机（最多 10 人）。用 Godot 4.6.1 制作，玩法致敬经典战术射击，地图、音效和名称为原创；人物、武器和场景材质基于公开授权素材制作，来源见 [CREDITS.md](CREDITS.md)。
 
+## 下载与安装
+
+在[发布页](https://github.com/zjujhl/Counter-Strike/releases)下载，二选一（需要 64 位 Windows 10/11）：
+
+- **RedSand-Setup.exe（推荐）**：约 8 MB 的联网安装程序。自动从发布页下载最新版（约 300 MB，断线会接着下）、核对 SHA-256、安装并建好快捷方式，不需要管理员权限。以后更新或卸载，打开开始菜单里的“更新或卸载”。
+- **RedSand-版本号-windows.zip**：解压后双击 `RedSand.exe`。
+
+安装程序和游戏都没有代码签名，Windows 提示“已保护你的电脑”时，点“更多信息 → 仍要运行”。
+
+勾选“允许局域网联机通过防火墙”时，会请求一次管理员权限，添加名为 `RedSand LAN` 的入站规则：只放行这个游戏、只限本地子网、只限 UDP 24680–24692；卸载时一并移除。
+
+网络连不上 GitHub 时，可以把别人下载好的 zip 和安装程序放在同一个文件夹：只要能查到版本信息，就会直接用这个 zip，不再下载。
+
 ## 玩法
 
 - 进攻方在 A 或 B 包点安放炸药包（40 秒引爆），防守方阻止或拆除。
@@ -70,6 +83,7 @@ godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 | `scripts/net_game.gd` | 加入者：本地预测与纠正、其他角色插值、播放事件 |
 | `scripts/hud.gd`、`buy_menu.gd`、`menu.gd` | 界面 |
 | `tools/gen_sfx.py` | 音效生成 |
+| `tools/installer/` | 联网安装程序（Go）。`tools/installer/build.sh` 生成 `build/RedSand-Setup.exe` |
 | `tools/art/` | 人物、武器的减面与烘焙脚本（需要 Blender 的 bpy 模块和原始素材） |
 | `tools/gi/` | 地图间接光烘焙。改了太阳、天空或材质底色后要重跑 `tools/gi/bake.sh` |
 
@@ -86,6 +100,7 @@ tests/net.sh rules 2 lag=30 jit=15 loss=0.03                       # 联机：1 
 tests/net.sh late 2                                                # 联机：比赛开始后加入
 tests/net.sh dm 2 secs=45 map=port                                 # 联机：预测、插值、命中判定的准确度
 MAP=port tests/sims.sh /tmp/sims 10 "1 1" "1 2" "1 3"                       # 机器人对战统计（回合数、"难度 种子"）
+(cd tools/installer && go test .)                                  # 安装程序：断线续传、校验、更新回滚、卸载；REAL=1 时另查真实发布页
 tests/shots.sh /tmp/shots hold hud fight menu range                # 截图（Linux，需要 xvfb）
 ```
 
