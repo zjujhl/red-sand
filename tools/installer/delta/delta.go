@@ -232,6 +232,7 @@ func packFile(z *zip.Writer, path, name string) (*File, error) {
 	}
 	h := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: st.ModTime(), CRC32: crc.Sum32(), CompressedSize64: uint64(comp) + uint64(len(end)), UncompressedSize64: uint64(got)}
 	h.SetMode(0o644)
+	h.Flags |= 0x800 // 文件名是 UTF-8。CreateRaw 不会自动标，不标的话 Windows 解压出来是乱码
 	w, err := z.CreateRaw(h)
 	if err != nil {
 		return nil, err

@@ -80,6 +80,9 @@ func TestPackIsPlainZip(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range z.File {
+		if f.Flags&0x800 == 0 {
+			t.Error("文件名没有标成 UTF-8，在 Windows 里解压会乱码", f.Name)
+		}
 		o, _ := f.Open()
 		b, err := io.ReadAll(o) // 读到末尾会核对 CRC
 		if err != nil || !bytes.Equal(b, want[f.Name[len("RedSand/"):]]) {
