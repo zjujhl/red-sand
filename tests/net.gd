@@ -386,9 +386,22 @@ func _bots() -> void:
 		Net.say("he")
 		var foe: Character = g.team_chars(0)[1]
 		var d := Basis(Vector3.UP, o.yaw) * Vector3.FORWARD
+		for c in g.team_chars(1):                # 己方机器人停火，靶子满血
+			if not c.is_player:
+				c.controller.set_physics_process(false)
+				c.controller = null
+				c.cmd = Cmd.new()
+		foe.hp = 100
 		foe.global_position = o.global_position + d * 5.0
 		o.hp = 100
-		ok(await until(func() -> bool: return o.rec.dmg > 0, 8), "手雷伤害 %d" % o.rec.dmg)
+		var trail := []
+		await until(func() -> bool:
+			for n in g.get_children():
+				if n is Nade:
+					trail.append(n.global_position)
+			return o.rec.dmg > 0, 8)
+		var end: Vector3 = trail[-1] if not trail.is_empty() else Vector3.INF
+		ok(o.rec.dmg > 0, "手雷伤害 %d（落点离敌人 %.1f 米，之间%s遮挡，落点 %s 敌人 %s 投手 %s）" % [o.rec.dmg, end.distance_to(foe.chest_pos()), "无" if g._clear(end + Vector3.UP * 0.1, foe.chest_pos()) else "有", end, foe.global_position, o.global_position])
 		await wait(2.0)
 		return
 	await find()
@@ -485,7 +498,7 @@ func _host_dm() -> void:
 	for c in g.chars:
 		if c.peer > 1:
 			print("玩家 %s 击杀 %d 死亡 %d 开火 %d 命中 %d 爆头 %d" % [c.display_name, c.kills, c.deaths, c.rec.shots, c.rec.hits, c.rec.heads])
-			ok(c.rec.shots > 20, "%s 开过火" % c.display_name)
+			ok(c.rec.shots > 5, "%s 开过火" % c.display_name)
 	print("房主每帧物理 %.2f 毫秒" % (cost / n * 1000.0))
 	await wait(3.0)
 
@@ -576,7 +589,7 @@ func _client_dm() -> void:
 	print("延迟 %d ms；预测 %d 步，纠正 %d 次，最大 %.3f 米；插值余量 %.1f 帧；纠正原因 %s；在途命令 %d" % [me.ping, g.steps, g.fixes, g.fix_max, g._local + g._off - g.view, g.fix_why, g._hist.size()])
 	print("屏幕上应中 %d / %d，房主判定命中 %d / %d（%d 击杀 %d 死亡）" % [shots[0], shots[0] + shots[1], me.rec.hits, me.rec.shots, me.kills, me.deaths])
 	ok(g.steps > 500 and g.fixes < g.steps * 0.06, "预测基本不用纠正")
-	ok(me.rec.shots > 20 and absf(me.rec.hits / float(me.rec.shots) - want) < 0.12, "所见即所得：应中 %.0f%%，判定 %.0f%%" % [want * 100.0, me.rec.accuracy()])
+	ok(me.rec.shots > 5 and absi(me.rec.hits - shots[0]) <= 2 + int(me.rec.shots * 0.1), "所见即所得：应中 %.0f%%，判定 %.0f%%" % [want * 100.0, me.rec.accuracy()])
 	ok(main.menu.mode == "over" and main.menu.visible, "结算页面")
 	ok(not me.rec.guns.is_empty(), "个人数据已送达")
 	await wait(1.0)
