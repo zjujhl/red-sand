@@ -534,8 +534,8 @@ func _obey(dt: float) -> bool:
 		var p: Vector3 = o.at[c]
 		_hold({pos = p, look = p + Basis(Vector3.UP, o.yaw[c]) * Vector3(0, 1.5, -8)}, dt)
 		return true
-	var pl := game.player
-	if pl == null or not pl.alive or pl.team != c.team:
+	var pl: Character = o.who
+	if pl == null or not is_instance_valid(pl) or not pl.alive or pl.team != c.team:
 		brain.order = {}
 		return false
 	if c.has_bomb and game.map.site_at(pl.global_position) >= 0:

@@ -34,6 +34,9 @@ const DATA := {
 	"bomb": {name = "炸药包", slot = Slot.BOMB, price = 0, team = 0, speed = 250, draw = 0.5, reward = 300},
 }
 
+## 武器编号（联机时用一个字节表示）
+static var IDS: Array = DATA.keys()
+
 const NADES := ["he", "flash", "smoke"]
 const GEAR := {
 	"kevlar": {name = "防弹衣", price = 650},

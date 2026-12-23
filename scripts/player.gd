@@ -11,6 +11,8 @@ var ui_block := false             # 购买菜单打开
 var _fire_q := false
 var _fire2_q := false
 var _jump_q := false
+var _sel := ""
+var vm_id := ""                    # 第一人称手里的武器
 var _eye_h := 1.63
 var _punch := Vector2.ZERO
 var _hurt_kick := Vector2.ZERO
@@ -42,10 +44,12 @@ func setup(ch: Character, g: Game) -> void:
 
 func on_spawn() -> void:
 	look = Vector2(c.yaw, 0)
+	_sel = ""
 	spec = null
 	_dead_t = 0.0
 	vm.build_arms(c.team)
 	vm.set_weapon(c.cur)
+	vm_id = c.cur
 	_eye_h = Character.EYE_STAND
 	_punch = Vector2.ZERO
 	_model_visible(false)
@@ -58,6 +62,7 @@ func _model_visible(on: bool) -> void:
 
 func _on_weapon(id: String) -> void:
 	vm.set_weapon(id)
+	vm_id = id
 	_model_visible(false)
 
 func _on_fired(id: String) -> void:
@@ -135,7 +140,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 	elif not game.free_buy() and c.alive:
 		for i in 5:
 			if ev.is_action_pressed("cmd%d" % (i + 1)):
-				_command(i)
+				game.order(c, i)
 	if not c.alive:
 		if ev.is_action_pressed("use") and spec and _dead_t > 0.8 and game.take_over(c, spec):
 			on_spawn()
@@ -143,32 +148,32 @@ func _unhandled_input(ev: InputEvent) -> void:
 		return
 	for i in 5:
 		if ev.is_action_pressed("slot%d" % (i + 1)):
-			c.select_slot(i)
+			_pick(c.slot_id(i, _held()))
 	if ev.is_action_pressed("next"):
-		c.cycle(1)
+		_pick(c.cycle_id(1, _held()))
 	elif ev.is_action_pressed("prev"):
-		c.cycle(-1)
+		_pick(c.cycle_id(-1, _held()))
 	elif ev.is_action_pressed("lastweapon"):
-		c.select(c.last_cur)
-	elif ev.is_action_pressed("drop") and not game.is_frozen():
-		c.drop_current()
+		_pick(c.last_cur)
+	elif ev.is_action_pressed("drop"):
+		game.drop_held(c)
 	elif ev.is_action_pressed("use"):
 		var it := game.nearest_item(c)
 		if not it.is_empty() and not game.can_defuse(c):
 			game.take_item(c, it)
 
-var _cmd_cd := 0.0
+## 换武器排进下一个 Cmd；连滚多格时从已排队的那把继续数
+func _held() -> String:
+	return _sel if _sel != "" else c.cur
 
-func _command(i: int) -> void:
-	if game.state not in [Game.State.LIVE, Game.State.FREEZE] or game.clock < _cmd_cd or game.team_chars(c.team).size() < 2:
-		return
-	_cmd_cd = game.clock + 0.8
-	var a: Array = [["follow", -1, "跟我来"], ["site", 0, "去 A 点"], ["site", 1, "去 B 点"], ["hold", -1, "原地防守"], ["free", -1, "自由行动"]][i]
-	game.radio.emit(c, a[2])
-	game.brain[c.team].command(c, a[0], a[1])
+func _pick(id: String) -> void:
+	if id != "" and (id != c.cur or _sel != ""):
+		_sel = id
 
 func think(_dt: float) -> void:
 	var m := c.cmd
+	m.sel = Weapons.IDS.find(_sel) + 1 if _sel != "" and _sel != c.cur else 0
+	_sel = ""
 	m.yaw = look.x
 	m.pitch = look.y
 	if not captured():
@@ -216,7 +221,8 @@ func _process(dt: float) -> void:
 			_model_visible(false)
 		var base := c.get_global_transform_interpolated().origin
 		_eye_h = lerpf(_eye_h, c.eye_height(), 1.0 - exp(-dt * 30.0))
-		cam.global_position = base + Vector3(0, _eye_h, 0)
+		c.smooth *= exp(-dt * 14.0)
+		cam.global_position = base + c.smooth + Vector3(0, _eye_h, 0)
 		_punch = _punch.lerp(c.recoil * 0.5, 1.0 - exp(-dt * 26.0))
 		_hurt_kick = _hurt_kick.lerp(Vector2.ZERO, 1.0 - exp(-dt * 9.0))
 		cam.rotation = Vector3(look.y + deg_to_rad(_punch.y + _hurt_kick.y), look.x - deg_to_rad(_punch.x + _hurt_kick.x), 0) + shake

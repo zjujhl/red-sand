@@ -42,6 +42,8 @@ func setup(g: Game, p: PlayerControl) -> void:
 			chat.append({who = who.display_name, team = who.team, text = text, t = 6.0})
 			if chat.size() > 4:
 				chat.pop_front())
+	if game.net:
+		Net.chat.connect(_on_chat)
 	if game.practice:
 		game.damaged.connect(func(v: Character, a: Character, n: int, head: bool) -> void:
 			if a == pc.c:
@@ -62,10 +64,15 @@ func setup(g: Game, p: PlayerControl) -> void:
 	_vignette.fill_from = Vector2(0.5, 0.5)
 	_vignette.fill_to = Vector2(1.05, 1.05)
 
+func _on_chat(who: String, team: int, text: String) -> void:
+	chat.append({who = who, team = team, text = text, t = 9.0, said = true})
+	if chat.size() > 6:
+		chat.pop_front()
+
 func _on_kill(i: Dictionary) -> void:
 	var a: Character = i.attacker
 	var v: Character = i.victim
-	feed.append({an = a.display_name if a else "", at = a.team if a else -1, vn = v.display_name, vt = v.team, w = i.weapon, head = i.head, wall = i.wall, asn = i.assist.display_name if i.assist else "", me = (a and a.is_player) or v.is_player, mine = a and a.is_player, t = 6.0})
+	feed.append({an = a.display_name if a else "", at = a.team if a else -1, vn = v.display_name, vt = v.team, w = i.weapon, head = i.head, wall = i.wall, asn = i.assist.display_name if i.assist else "", me = a == pc.c or v == pc.c, mine = a == pc.c, t = 6.0})
 	if feed.size() > 6:
 		feed.pop_front()
 
@@ -153,11 +160,30 @@ func _draw() -> void:
 	_messages(c, s)
 	if Settings.show_fps:
 		_text(Vector2(s.x * 0.5 + 330, 34), "%d FPS" % Engine.get_frames_per_second(), 14, UiKit.DIM)
+	if game.net:
+		_net_state(s)
 	if show_score:
 		if game.dm:
 			_dm_board(s)
 		else:
 			_scoreboard(s)
+
+## 联机：延迟与断线提示
+func _net_state(s: Vector2) -> void:
+	if not game is NetGame:
+		return
+	var ms := pc.c.ping
+	_text(Vector2(s.x * 0.5 + 420, 34), "延迟 %d 毫秒" % ms, 14, UiKit.DIM if ms < 80 else UiKit.BAD)
+	var gone: int = Time.get_ticks_msec() - game.last_rx
+	if gone > 1000:
+		_panel(Rect2(s.x * 0.5 - 210, s.y * 0.40, 420, 58), Color(0.05, 0.05, 0.05, 0.86))
+		_text(Vector2(s.x * 0.5, s.y * 0.40 + 37), "与房主的连接中断  %d 秒" % (gone / 1000), 23, UiKit.BAD, 1)
+
+## 计分板：真人名字后面标出延迟
+func _tag(c: Character, x: float, y: float) -> void:
+	if game.net and c.is_player:
+		var w := _w(c.display_name, 20)
+		_text(Vector2(x + w + 10, y), "房主" if c.peer == 1 else "%d ms" % c.ping, 13, UiKit.ACC if c.peer == 1 else UiKit.DIM)
 
 func _overlays(c: Character, s: Vector2) -> void:
 	var cam := pc.cam
@@ -367,7 +393,10 @@ func _chat(s: Vector2) -> void:
 	for q: Dictionary in chat:
 		var a := clampf(q.t, 0.0, 1.0)
 		var w := _text(Vector2(30, y), q.who, 19, Color(_team_col(q.team), a))
-		_text(Vector2(30 + w, y), "（无线电）：" + q.text, 19, Color(UiKit.TEXT, a))
+		var pre := "（无线电）："
+		if q.has("said"):
+			pre = "：" if q.who != "" else ""
+		_text(Vector2(30 + w, y), pre + q.text, 19, Color(UiKit.TEXT if pre != "" else UiKit.DIM, a))
 		y += 28
 
 func _practice(s: Vector2) -> void:
@@ -402,7 +431,10 @@ func _spectate(c: Character, s: Vector2) -> void:
 		draw_rect(Rect2(r.position, Vector2(4, 72)), _team_col(sp.team))
 		_text(r.position + Vector2(20, 31), "观战  " + sp.display_name, 23, _team_col(sp.team))
 		_text(r.position + Vector2(20, 58), "生命 %d   护甲 %d   %s" % [sp.hp, sp.armor, Weapons.d(sp.cur).name], 18, UiKit.DIM)
-		_text(Vector2(s.x * 0.5, s.y - 12), "%s / %s 切换      [%s] 接管这名队友" % [Settings.key("fire"), Settings.key("fire2"), Settings.key("use")], 16, UiKit.TEXT, 1)
+		var tip := "%s / %s 切换" % [Settings.key("fire"), Settings.key("fire2")]
+		if game.can_take_over(c, sp):
+			tip += "      [%s] 接管这名队友" % Settings.key("use")
+		_text(Vector2(s.x * 0.5, s.y - 12), tip, 16, UiKit.TEXT, 1)
 	elif game.state == Game.State.LIVE:
 		_text(Vector2(s.x * 0.5, s.y - 60), "你已阵亡", 26, UiKit.BAD, 1)
 
@@ -614,6 +646,7 @@ func _dm_board(s: Vector2) -> void:
 		draw_rect(Rect2(o.x, y, 4, rh - 3), _team_col(c.team))
 		_text(Vector2(o.x + 36, y + 29), str(i + 1), 21, UiKit.ACC if i < 3 else UiKit.DIM, 1)
 		_text(Vector2(o.x + 72, y + 29), c.display_name, 21, UiKit.TEXT if c == pc.c else _team_col(c.team))
+		_tag(c, o.x + 76, y + 28)
 		if c.alive and c.weapons[0]:
 			WeaponModel.draw_icon(self, c.weapons[0].id, Rect2(o.x + 270, y + 9, 90, 24), Color(UiKit.TEXT, 0.6))
 		var vals := [str(c.kills), str(c.deaths), str(c.assists), str(c.rec.dmg), "%.0f%%" % c.rec.accuracy()]
@@ -652,10 +685,11 @@ func _scoreboard(s: Vector2) -> void:
 				draw_rect(Rect2(o.x, ry, w, rh - 2), Color(1, 1, 1, 0.03))
 			var tc := UiKit.TEXT if c.alive else Color(UiKit.TEXT, 0.38)
 			_text(Vector2(o.x + 20, ry + 25), c.display_name, 20, tc)
+			_tag(c, o.x + 20, ry + 24)
 			if not c.alive:
-				_text(Vector2(o.x + 170, ry + 24), "阵亡", 15, Color(UiKit.BAD, 0.75))
+				_text(Vector2(o.x + 212, ry + 24), "阵亡", 15, Color(UiKit.BAD, 0.75))
 			elif t == my and c.has_bomb:
-				_text(Vector2(o.x + 170, ry + 24), "炸药包", 15, UiKit.ACC)
+				_text(Vector2(o.x + 212, ry + 24), "炸药包", 15, UiKit.ACC)
 			if c.alive and t == my and c.weapons[0]:
 				WeaponModel.draw_icon(self, c.weapons[0].id, Rect2(o.x + 280, ry + 6, 84, 22), Color(tc, 0.7))
 			_text(Vector2(o.x + 440, ry + 25), "$%d" % c.money if t == my else "—", 19, Color(UiKit.GOOD, tc.a), 1)

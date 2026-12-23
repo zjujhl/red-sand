@@ -19,6 +19,11 @@ var _title_box: VBoxContainer
 var over_text := ""
 var _wait := {}          # 正在等待按键 {action, slot}
 var _view: StatsView
+var _rooms: VBoxContainer        # 联机：搜到的房间
+var _room_box: VBoxContainer     # 联机：房间设置与名单
+var _room_left: VBoxContainer
+var _log: RichTextLabel
+var _lines: Array = []           # 房间聊天记录 [名字, 阵营, 内容]
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -59,6 +64,14 @@ func _ready() -> void:
 	_right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(_right)
 	_right.visible = false
+	Net.rooms_changed.connect(_fill_rooms)
+	Net.connected.connect(show_room)
+	Net.lobby_changed.connect(_fill_room)
+	Net.chat.connect(func(who: String, team: int, text: String) -> void:
+		_lines.append([who, team, text])
+		if _lines.size() > 60:
+			_lines.pop_front()
+		_fill_log())
 	show_main()
 
 func _clear(n: Node) -> void:
@@ -92,6 +105,7 @@ func show_main() -> void:
 	_heading("赤砂行动", "RED SAND  ·  5 对 5 爆破")
 	_left.add_child(UiKit.button("开始对局", _show_setup, 25))
 	_left.add_child(UiKit.button("死亡竞赛", _show_dm))
+	_left.add_child(UiKit.button("局域网联机", show_lan))
 	_left.add_child(UiKit.button("训练场", _show_practice))
 	_left.add_child(UiKit.button("操作说明", _show_help))
 	_left.add_child(UiKit.button("设置", _show_settings))
@@ -104,17 +118,22 @@ func show_main() -> void:
 	_left.add_child(f)
 	_left.add_child(UiKit.label("版本 " + str(ProjectSettings.get_setting("application/config/version")), 15, UiKit.DIM))
 
-func show_pause() -> void:
+func show_pause(net := false) -> void:
 	mode = "pause"
 	visible = true
 	_dim.visible = true
 	_clear(_left)
 	_right.visible = false
-	_heading("已暂停", "比赛时间已停止")
+	_heading("菜单" if net else "已暂停", "联机比赛不会暂停" if net else "比赛时间已停止")
 	_left.add_child(UiKit.button("继续", func() -> void: resume_requested.emit(), 25))
 	_left.add_child(UiKit.button("操作说明", _show_help))
 	_left.add_child(UiKit.button("设置", _show_settings))
-	_left.add_child(UiKit.button("返回主菜单", func() -> void: quit_to_menu.emit()))
+	if net and Net.is_host():
+		_left.add_child(UiKit.button("结束比赛，回到房间", Net.end_match))
+	_left.add_child(UiKit.button(_leave_text() if net else "返回主菜单", func() -> void: quit_to_menu.emit()))
+
+func _leave_text() -> String:
+	return "关闭房间" if Net.is_host() else "离开房间"
 
 func show_over(title: String, win: bool, draw_text: String, game: Game) -> void:
 	mode = "over"
@@ -136,10 +155,17 @@ func show_over(title: String, win: bool, draw_text: String, game: Game) -> void:
 		_view.visible = i == 1
 		page_changed.emit(i == 0)))
 	_left.add_child(_spacer(20))
-	_left.add_child(UiKit.button("再来一局", func() -> void: rematch_requested.emit(), 24))
-	_left.add_child(UiKit.button("返回主菜单", func() -> void: quit_to_menu.emit()))
+	if not game.net:
+		_left.add_child(UiKit.button("再来一局", func() -> void: rematch_requested.emit(), 24))
+	elif Net.is_host():
+		_left.add_child(UiKit.button("再来一局", Net.start_match, 24))
+		_left.add_child(UiKit.button("回到房间", Net.end_match))
+	else:
+		_left.add_child(UiKit.label("等待房主开始下一局…", 19, UiKit.DIM))
+	_left.add_child(UiKit.button(_leave_text() if game.net else "返回主菜单", func() -> void: quit_to_menu.emit()))
 
 func hide_menu() -> void:
+	Net.stop_find()
 	_drop_view()
 	_wait = {}
 	visible = false
@@ -148,6 +174,10 @@ func hide_menu() -> void:
 
 func _panel(title: String) -> VBoxContainer:
 	_wait = {}
+	Net.stop_find()
+	_rooms = null
+	_room_box = null
+	_right.custom_minimum_size.x = 640
 	_clear(_right)
 	_right.visible = true
 	var v := VBoxContainer.new()
@@ -225,6 +255,235 @@ func _map_row(v: VBoxContainer) -> void:
 		d.text = GameMap.LIST[i].desc))
 	v.add_child(d)
 
+# ---------- 局域网联机 ----------
+
+func _edit(text: String, hint: String, n: int, cb: Callable) -> LineEdit:
+	var e := LineEdit.new()
+	e.text = text
+	e.placeholder_text = hint
+	e.max_length = n
+	e.custom_minimum_size.y = 42
+	e.text_changed.connect(cb)
+	return e
+
+func show_lan(msg := "", bad := false) -> void:
+	var v := _panel("局域网联机")
+	_row(v, "你的名字", _edit(Settings.player_name, "最多 12 个字", 12, func(t: String) -> void: Settings.player_name = t))
+	var tip := UiKit.label(msg, 17, UiKit.BAD if bad else UiKit.DIM)
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip.custom_minimum_size.x = 600
+	tip.visible = msg != ""
+	var join := func(a: String) -> void:
+		Settings.save()
+		var why := Net.join_room(a)
+		if why != "":
+			show_lan.call_deferred(why, true)
+		else:
+			_show_joining.call_deferred(a)
+	v.add_child(UiKit.label("找到的房间", 18, UiKit.ACC))
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size.y = 232
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	_rooms = VBoxContainer.new()
+	_rooms.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rooms.set_meta("join", join)
+	sc.add_child(_rooms)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	var ip := _edit(Settings.last_ip, "房主的 IP，例如 192.168.1.5", 40, func(t: String) -> void: Settings.last_ip = t.strip_edges())
+	ip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ip.text_submitted.connect(func(_t: String) -> void: join.call(Settings.last_ip))
+	h.add_child(ip)
+	h.add_child(UiKit.button("加入", func() -> void: join.call(Settings.last_ip), 18))
+	_row(v, "搜不到时", h)
+	v.add_child(tip)
+	_start_button(v, "创建房间", func() -> void:
+		Settings.save()
+		var why := Net.open_room()
+		if why != "":
+			show_lan.call_deferred(why, true)
+		else:
+			_lines.clear()
+			show_room.call_deferred())
+	Net.start_find()
+	_fill_rooms()
+
+func _show_joining(a: String) -> void:
+	var v := _panel("正在连接")
+	v.add_child(UiKit.label("房主  " + a, 19, UiKit.DIM))
+	v.add_child(UiKit.button("取消", func() -> void:
+		Net.close()
+		show_lan.call_deferred(), 20))
+	_lines.clear()
+
+func _fill_rooms() -> void:
+	if _rooms == null:
+		return
+	_clear(_rooms)
+	if Net.rooms.is_empty():
+		_rooms.add_child(UiKit.label("正在搜索同一网络内的房间…", 18, UiKit.DIM))
+	for r: Dictionary in Net.rooms.values():
+		var same: bool = r.v == Net.version
+		var name_ := "未知地图"
+		for m: Dictionary in GameMap.LIST:
+			if m.id == r.map:
+				name_ = m.name
+		var b := UiKit.button("", func() -> void: _rooms.get_meta("join").call("%s:%d" % [r.ip, r.port]), 19)
+		b.custom_minimum_size.y = 58
+		b.disabled = not same or r.n >= Net.MAX_PLAYERS
+		var a := UiKit.label(r.room, 20, UiKit.TEXT if not b.disabled else UiKit.DIM)
+		a.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		a.offset_left = 18
+		a.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		b.add_child(a)
+		var st := "%s · %s · %d/%d 人" % [name_, "死亡竞赛" if r.dm else "爆破", r.n, Net.MAX_PLAYERS]
+		if r.started:
+			st += " · 比赛中"
+		if not same:
+			st = "版本不同（%s）" % r.v
+		var d := UiKit.label(st, 17, UiKit.DIM)
+		d.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		d.offset_right = -18
+		d.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		d.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		b.add_child(d)
+		_rooms.add_child(b)
+
+func show_room() -> void:
+	_drop_view()
+	mode = "room"
+	visible = true
+	_dim.visible = false
+	_shade.visible = true
+	_clear(_left)
+	var v := _panel("房间")
+	_right.custom_minimum_size.x = 860
+	_room_left = VBoxContainer.new()
+	_room_left.add_theme_constant_override("separation", 10)
+	_left.add_child(_room_left)
+	_room_box = VBoxContainer.new()
+	_room_box.add_theme_constant_override("separation", 10)
+	v.add_child(_room_box)
+	_log = RichTextLabel.new()
+	_log.custom_minimum_size.y = 100
+	_log.scroll_following = true
+	_log.focus_mode = Control.FOCUS_NONE
+	_log.add_theme_font_size_override("normal_font_size", 17)
+	v.add_child(_log)
+	var e := _edit("", "聊天，回车发送", 80, func(_t: String) -> void: pass)
+	e.text_submitted.connect(func(t: String) -> void:
+		Net.say(t)
+		e.clear()
+		e.grab_focus.call_deferred())
+	v.add_child(e)
+	_fill_room()
+	_fill_log()
+
+func _fill_log() -> void:
+	if mode != "room" or _log == null or not is_instance_valid(_log):
+		return
+	_log.clear()
+	for l: Array in _lines:
+		if l[0] != "":
+			_log.push_color(Game.TEAM_COLORS[l[1]] if l[1] >= 0 else UiKit.TEXT)
+			_log.add_text(l[0] + "：")
+			_log.pop()
+		_log.push_color(UiKit.TEXT if l[0] != "" else UiKit.DIM)
+		_log.add_text(l[2] + "\n")
+		_log.pop()
+
+func _fill_room() -> void:
+	if mode != "room" or _room_box == null or Net.lobby.is_empty():
+		return
+	var lb := Net.lobby
+	var own := Net.is_host()
+	_clear(_room_left)
+	_room_left.add_child(UiKit.label(lb.room, 36))
+	if own:
+		var ips := Net.addresses().slice(0, 3)
+		var port := "" if Net.port == Net.PORT else ":%d" % Net.port
+		_room_left.add_child(UiKit.label("本机地址  " + (("\n" + " ".repeat(16)).join(ips.map(func(i: String) -> String: return i + port)) if not ips.is_empty() else "未连接网络"), 18, UiKit.ACC))
+		var t := UiKit.label("同一网络的朋友打开“局域网联机”就能看到这个房间；看不到时让对方输入上面的地址。\n\n如果 Windows 弹出防火墙提示，请允许访问。", 16, UiKit.DIM)
+		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_room_left.add_child(t)
+	else:
+		_room_left.add_child(UiKit.label("等待房主开始" if not lb.started else "比赛进行中", 19, UiKit.ACC))
+	_room_left.add_child(_spacer(24))
+	var me := Net.me()
+	if own:
+		var wait: int = lb.players.filter(func(p: Dictionary) -> bool: return not p.ready).size()
+		_room_left.add_child(UiKit.button("开始对局" + ("（%d 人未准备）" % wait if wait > 0 else ""), Net.start_match, 24))
+	elif not me.is_empty():
+		_room_left.add_child(UiKit.button("取消准备" if me.ready else "准备", func() -> void: Net.set_ready(not me.ready), 24))
+	_room_left.add_child(UiKit.button("设置", _show_settings))
+	_room_left.add_child(UiKit.button(_leave_text(), func() -> void: quit_to_menu.emit()))
+	# --- 右侧：设置与名单 ---
+	_clear(_room_box)
+	var ids := GameMap.LIST.map(func(m: Dictionary) -> String: return m.id)
+	var maps := GameMap.LIST.map(func(m: Dictionary) -> String: return m.name)
+	var mins := [5, 10, 15]
+	if own:
+		_row(_room_box, "地图", _choice(maps, maxi(ids.find(lb.map), 0), func(i: int) -> void:
+			Settings.map_id = ids[i]
+			Net.set_option.call_deferred("map", ids[i])))
+		var mode_i := maxi(mins.find(lb.minutes), 0) + 1 if lb.dm else 0
+		_row(_room_box, "模式", _choice(["爆破", "死亡竞赛 5 分", "10 分", "15 分"], mode_i, func(i: int) -> void:
+			Settings.net_dm = i > 0
+			Net.lobby.dm = i > 0
+			if i > 0:
+				Settings.dm_minutes = mins[i - 1]
+				Net.lobby.minutes = mins[i - 1]
+			Net.push_lobby.call_deferred()))
+		_row(_room_box, "机器人", _choice(["不补", "简单", "普通", "困难"], lb.diff + 1 if lb.bots else 0, func(i: int) -> void:
+			Settings.net_bots = i > 0
+			Net.lobby.bots = i > 0
+			if i > 0:
+				Settings.difficulty = i - 1
+				Net.lobby.diff = i - 1
+			Net.push_lobby.call_deferred()))
+		if lb.bots:
+			_row(_room_box, "每队补到", _choice(["1 人", "2 人", "3 人", "4 人", "5 人"], lb.per_team - 1, func(i: int) -> void:
+				Settings.bots_per_team = i + 1
+				Net.set_option.call_deferred("per_team", i + 1)))
+	else:
+		var s := "%s   ·   %s" % [maps[maxi(ids.find(lb.map), 0)], "死亡竞赛 %d 分钟" % lb.minutes if lb.dm else "爆破，先赢 13 回合"]
+		s += "   ·   每队 %d 人，空位由%s机器人补上" % [lb.per_team, ["简单", "普通", "困难"][clampi(lb.diff, 0, 2)]] if lb.bots else "   ·   不补机器人"
+		_room_box.add_child(UiKit.label(s, 19, UiKit.ACC))
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 20)
+	_room_box.add_child(h)
+	for t in 2:
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.add_theme_constant_override("separation", 5)
+		h.add_child(col)
+		var top := HBoxContainer.new()
+		top.custom_minimum_size.y = 48
+		col.add_child(top)
+		var hd := UiKit.label("%s  %d/5" % [["进攻方", "防守方"][t], Net.count(t)], 20, Game.TEAM_COLORS[t])
+		hd.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(hd)
+		if not me.is_empty() and me.team != t and Net.count(t) < 5 and not lb.started:
+			var jb := UiKit.button("换到这边", Net.set_team.bind(t), 16)
+			top.add_child(jb)
+		var list: Array = lb.players.filter(func(p: Dictionary) -> bool: return p.team == t)
+		for i in 5:
+			var pc := PanelContainer.new()
+			pc.add_theme_stylebox_override("panel", UiKit.box(Color(1, 1, 1, 0.06 if i < list.size() else 0.02), Color.TRANSPARENT, 0, 3, 12))
+			pc.custom_minimum_size.y = 32
+			col.add_child(pc)
+			var r := HBoxContainer.new()
+			pc.add_child(r)
+			if i >= list.size():
+				r.add_child(UiKit.label("机器人" if lb.bots and i < lb.per_team else "空位", 17, Color(UiKit.TEXT, 0.25)))
+				continue
+			var p: Dictionary = list[i]
+			var n := UiKit.label(p.name, 19, UiKit.ACC if p.peer == Net.my_id() else UiKit.TEXT)
+			n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			r.add_child(n)
+			r.add_child(UiKit.label("房主" if p.peer == 1 else ("已准备" if p.ready else "未准备"), 16, UiKit.GOOD if p.ready else UiKit.DIM))
+
 func _show_practice() -> void:
 	var v := _panel("训练场")
 	_map_row(v)
@@ -256,6 +515,8 @@ func _show_setup() -> void:
 	_start_button(v, "进入比赛", func() -> void: start_requested.emit())
 
 func _settings_tabs(v: VBoxContainer, cur: int) -> void:
+	if mode == "room":
+		v.add_child(UiKit.button("‹  回到房间", func() -> void: show_room.call_deferred(), 18))
 	v.add_child(_choice(["常规", "按键"], cur, func(i: int) -> void:
 		if i == 0:
 			_show_settings.call_deferred()
@@ -387,7 +648,7 @@ func _show_help() -> void:
 	var k := Settings.key
 	var two := func(a: String, b: String) -> String: return k.call(a) + " / " + k.call(b)
 	var move := " ".join(["fwd", "left", "back", "right"].map(k))
-	for p: Array in [[move, "移动"], [k.call("jump"), "跳跃"], [k.call("walk"), "静步"], [k.call("crouch"), "蹲下"], [k.call("fire"), "开火 / 投掷 / 安放"], [k.call("fire2"), "开镜 / 重击 / 轻抛"], [k.call("reload"), "换弹"], [k.call("use"), "拆包 / 捡枪"], [k.call("buy"), "购买菜单"], [k.call("drop"), "丢弃"], [k.call("slot1") + " - " + k.call("slot5"), "切换武器"], [two.call("prev", "next"), "切换武器"], [k.call("lastweapon"), "上一把武器"], [k.call("score"), "计分板"], [k.call("cmd1"), "队友跟我来"], [two.call("cmd2", "cmd3"), "队友去 A / B 点"], [two.call("cmd4", "cmd5"), "原地防守 / 自由行动"], ["阵亡后 " + k.call("use"), "接管正在观看的队友"], ["Esc", "暂停"]]:
+	for p: Array in [[move, "移动"], [k.call("jump"), "跳跃"], [k.call("walk"), "静步"], [k.call("crouch"), "蹲下"], [k.call("fire"), "开火 / 投掷 / 安放"], [k.call("fire2"), "开镜 / 重击 / 轻抛"], [k.call("reload"), "换弹"], [k.call("use"), "拆包 / 捡枪"], [k.call("buy"), "购买菜单"], [k.call("drop"), "丢弃"], [k.call("slot1") + " - " + k.call("slot5"), "切换武器"], [two.call("prev", "next"), "切换武器"], [k.call("lastweapon"), "上一把武器"], [k.call("score"), "计分板"], [k.call("cmd1"), "队友跟我来"], [two.call("cmd2", "cmd3"), "队友去 A / B 点"], [two.call("cmd4", "cmd5"), "原地防守 / 自由行动"], [k.call("chat"), "联机聊天"], ["阵亡后 " + k.call("use"), "接管正在观看的队友"], ["Esc", "暂停"]]:
 		g.add_child(UiKit.label(p[0], 18, UiKit.ACC))
 		g.add_child(UiKit.label(p[1], 18))
 	v.add_child(_spacer(4))

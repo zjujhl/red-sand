@@ -10,6 +10,7 @@ var vel := Vector3.ZERO
 var thrower: Character
 var game: Game
 var t := 0.0
+var uid := 0
 var _rest := false
 var _spin := Vector3(7, 3, 5)
 
@@ -36,7 +37,7 @@ func _physics_process(dt: float) -> void:
 		rotation += _spin * dt
 		if r[2]:
 			if vel.length() > 0.8:
-				Sfx.at("nade_bounce", global_position, 24.0, -2.0)
+				Sfx.play("nade_bounce", global_position, 24.0, -2.0)
 			_spin *= 0.6
 			if r[3].y > 0.7 and vel.length() < 0.7:
 				_rest = true
@@ -50,5 +51,9 @@ func _physics_process(dt: float) -> void:
 				_pop()
 
 func _pop() -> void:
+	if game.mirror:             # 爆炸由房主通知；轨迹两边各算各的
+		if t > 6.0:
+			queue_free()
+		return
 	game.nade_pop(self)
 	queue_free()

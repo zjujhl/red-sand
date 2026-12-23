@@ -1,0 +1,582 @@
+extends Node
+## 联机测试的一端。参数：role=host|client n=加入人数 kind=rules|dm secs= lag= jit= loss= map=
+## 由 tests/net.sh 同时启动房主与加入者。房主用聊天消息指挥加入者。
+var main: Node
+var fails := 0
+var A := {role = "host", n = "2", kind = "rules", secs = "40", lag = "0", jit = "0", loss = "0", map = "town", id = "1", tag = ""}       # tag：同时跑几组时区分房间
+var said: Array = []
+var notes: Array = []
+var banners: Array = []
+
+func ok(c: bool, w: String) -> void:
+	print("%s [%s%s] %s" % ["ok  " if c else "FAIL", A.role, A.id if A.role == "client" else "", w])
+	if not c:
+		fails += 1
+
+func wait(t: float) -> void:
+	await get_tree().create_timer(t, true, true).timeout
+
+func until(f: Callable, t := 20.0) -> bool:
+	var e := Time.get_ticks_msec() + int(t * 1000.0)
+	while not f.call():
+		if Time.get_ticks_msec() > e:
+			return false
+		await get_tree().physics_frame
+	return true
+
+func key(a: String, on := true) -> void:
+	var e: InputEvent = InputMap.action_get_events(a)[0].duplicate()
+	e.pressed = on
+	if e is InputEventKey:
+		e.keycode = e.physical_keycode
+	Input.parse_input_event(e)
+
+func tap(a: String, t := 0.08) -> void:
+	key(a)
+	await wait(t)
+	key(a, false)
+	await wait(0.05)
+
+func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		var kv := a.split("=")
+		if kv.size() > 1:
+			A[kv[0]] = kv[1]
+	PlayerControl.force_captured = DisplayServer.get_name() == "headless"
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	Settings.team = 0
+	Settings.quality = 0
+	Settings.map_id = A.map if A.role == "host" else ("port" if A.map == "town" else "town")   # 加入者必须换到房主的地图
+	Settings.net_dm = A.kind == "dm"
+	Settings.net_bots = A.kind == "dm"
+	Settings.bots_per_team = 4
+	Settings.player_name = "房主" + A.tag if A.role == "host" else "朋友"
+	main = load("res://scenes/main.tscn").instantiate()
+	add_child(main)
+	Net.sim_lag = float(A.lag)
+	Net.sim_jitter = float(A.jit)
+	Net.sim_loss = float(A.loss)
+	Net.chat.connect(func(w: String, _t: int, s: String) -> void: said.append([w, s]))
+	await wait(0.3)
+	if A.kind == "shots":
+		await _shots()
+	elif A.kind == "late":
+		await _late()
+	elif A.kind == "bots":
+		await _bots()
+	elif A.role == "host":
+		if A.kind == "rules":
+			await _host_rules()
+		else:
+			await _host_dm()
+	elif A.kind == "rules":
+		await _client_rules()
+	else:
+		await _client_dm()
+	print("net %s%s: 失败 %d" % [A.role, A.id if A.role == "client" else "", fails])
+	Net.close()
+	get_tree().quit(1 if fails else 0)
+
+func hook(g: Game) -> void:
+	g.notice.connect(func(t: String) -> void: notes.append(t))
+	g.banner.connect(func(a: String, _b: String, _t: int) -> void: banners.append(a))
+
+func open() -> void:
+	ok(Net.open_room() == "", "创建房间")
+	main.menu.show_room()
+	var need := 2 if A.kind == "late" else int(A.n) + 1
+	ok(await until(func() -> bool: return Net.lobby.players.size() == need, 30), "%d 人加入" % (need - 1))
+
+func find() -> void:
+	main.menu.show_lan()
+	var mine := func() -> Array: return Net.rooms.values().filter(func(x: Dictionary) -> bool: return x.room == "房主%s 的房间" % A.tag)
+	ok(await until(func() -> bool: return not mine.call().is_empty(), 30), "搜到房间")
+	var r: Dictionary = mine.call()[0]
+	ok(r.v == Net.version, "房间信息 %s" % str(r))
+	ok(Net.join_room("%s:%d" % [r.ip, r.port]) == "", "发起连接")
+	ok(await until(func() -> bool: return not Net.me().is_empty()), "已进入房间")
+	ok(main.menu.mode == "room", "显示房间页面")
+
+func heard(s: String) -> bool:
+	return said.any(func(x: Array) -> bool: return x[1] == s)
+
+# ---------- 界面截图（需要显示环境）：out=目录 ----------
+
+func snap(n: String) -> void:
+	get_viewport().scaling_3d_scale = 0.8
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("%s/net_%s.png" % [A.out, n])
+	get_viewport().scaling_3d_scale = 0.25       # 其余时间省着画
+	print("shot " + n)
+
+func _shots() -> void:
+	get_viewport().scaling_3d_scale = 0.25
+	Settings.net_bots = true
+	Settings.bots_per_team = 5
+	Settings.map_id = A.map                # 软件渲染太慢，省去换图
+	if A.role == "host":
+		await open()
+		Net.say("人齐了就开")
+		await wait(1.5)
+		await snap("room_host")
+		await until(Net.all_ready, 60)
+		Net.start_match()
+	else:
+		main.menu.show_main()
+		main.menu.show_lan()
+		await until(func() -> bool: return not Net.rooms.is_empty(), 60)
+		var r: Dictionary = Net.rooms.values()[0]
+		await wait(0.2)
+		await snap("list")
+		Net.join_room("%s:%d" % [r.ip, r.port])
+		await until(func() -> bool: return not Net.me().is_empty())
+		Net.say("来了，我打防守")
+		await wait(1.0)
+		Net.set_ready(true)
+		await wait(1.0)
+		await snap("room_client")
+	await until(func() -> bool: return main.game != null and main.game.player.alive, 60)
+	var g: Game = main.game
+	if A.role == "host":
+		await until(func() -> bool: return g.chars.all(func(c: Character) -> bool: return c.ping >= 0), 1)
+		g.time_left = 3.0
+		await wait(8.0)
+		var c := g.by_peer(1)
+		var o: Character = g.chars.filter(func(x: Character) -> bool: return x.peer > 1)[0]
+		o.global_position = c.global_position + c.aim_dir() * Vector3(1, 0, 1) * 4.0      # 让两名真人碰面
+		o.yaw = c.yaw + PI
+		o.epoch += 1
+		o.hp = 100
+		await wait(3.0)
+		await snap("game_host")
+		await wait(12.0)
+		return
+	await wait(3.0)
+	Net.say("我去 A 点")
+	await until(func() -> bool: return g.chars[0].global_position.distance_to(g.player.global_position) < 6.0, 40)
+	await wait(1.0)
+	await snap("game_client")
+	Input.action_press("score")
+	await wait(0.6)
+	await snap("score")
+	Input.action_release("score")
+	main._pause()
+	await wait(0.6)
+	await snap("pause")
+	main._resume()
+	main._open_chat()
+	main._chat.text = "正在输入"
+	await wait(0.5)
+	await snap("chat")
+
+# ---------- 规则流程 ----------
+
+func _host_rules() -> void:
+	await open()
+	Net.set_option("bots", false)
+	ok(await until(Net.all_ready), "全员准备")
+	Net.start_match()
+	ok(await until(func() -> bool: return main.game != null, 60), "开局")
+	var g: Game = main.game
+	hook(g)
+	ok(g.chars.size() == 3 and g.team_chars(0).size() == 2, "人数 %d" % g.chars.size())
+	var ct: Character = g.team_chars(1)[0]
+	var t2: Character = g.team_chars(0)[1]
+	for c in g.chars:
+		c.money = 6000
+	await wait(0.5)
+	Net.say("buy")
+	ok(await until(func() -> bool: return t2.has_item("k47") and ct.has_item("r4") and ct.kit and ct.armor == 100), "加入者购买成功")
+	g.time_left = 0.2
+	await wait(1.0)
+	Net.say("move")
+	var p0 := t2.global_position
+	await wait(1.6)
+	ok(t2.global_position.distance_to(p0) > 2.0, "加入者移动 %.1f 米" % t2.global_position.distance_to(p0))
+	Net.say("drop")
+	ok(await until(func() -> bool: return g.items.size() == 1 and t2.weapons[0] == null, 5), "加入者丢枪")
+	ok(await until(func() -> bool: return g.items.is_empty() and t2.has_item("k47"), 6), "加入者捡回")
+	Net.say("nade")
+	t2.nades.append("smoke")
+	ok(await until(func() -> bool: return g.smokes.size() == 1, 12), "加入者投出烟雾弹")
+	for c in g.chars:
+		c.has_bomb = c == t2
+	var spot: Vector3 = g.map.plant_spots(0)[0]
+	t2.global_position = spot
+	t2.velocity = Vector3.ZERO
+	t2.epoch += 1
+	await wait(0.5)
+	Net.say("plant")
+	ok(await until(func() -> bool: return g.bomb.get("state", "") == "planted", 8), "加入者安放炸药包")
+	ct.global_position = g.bomb.pos + Vector3(0.9, 0.05, 0)
+	ct.velocity = Vector3.ZERO
+	ct.epoch += 1
+	await wait(0.4)
+	Net.say("defuse")
+	ok(await until(func() -> bool: return g.bomb.get("state", "") == "defused", 9), "加入者拆除炸药包")
+	ok(g.score == [0, 1] and g.state == Game.State.POST, "回合结束")
+	g.next_swap = 2                     # 第二回合打完就换边
+	ok(await until(func() -> bool: return g.round_no == 2, 9), "第二回合")
+	g.time_left = 0.2
+	await wait(0.6)
+	g.damage(ct, g.player, 40, "k47", 1, Vector3.FORWARD)
+	await wait(0.4)
+	g.damage(ct, g.player, 400, "k47", 0, Vector3.FORWARD)
+	ok(g.score == [1, 1] or await until(func() -> bool: return g.score == [1, 1], 3), "击杀后得分")
+	ok(await until(func() -> bool: return g.round_no == 3, 9), "第三回合")
+	# 一人离开：机器人接替；再加入：接回
+	ok(ct.team == 0 and t2.team == 1 and g.swapped, "换边")
+	Net.say("quit")
+	ok(await until(func() -> bool: return Net.lobby.players.size() == 2, 20), "一人离开")
+	ok(g.chars.size() == 3 and g.chars.filter(func(c: Character) -> bool: return c.is_player).size() == 2, "机器人接替")
+	ok(await until(func() -> bool: return Net.lobby.players.size() == 3 and g.chars.filter(func(c: Character) -> bool: return c.is_player).size() == 3, 40), "中途重新加入")
+	await wait(2.0)
+	Net.say("check")
+	await wait(1.5)
+	Net.start_match()                   # 不回房间直接重开
+	await wait(0.2)
+	ok(await until(func() -> bool: return main.game != null and Net.host != null and Net.host.live.size() == 2, 40), "重开后全员进场")
+	Net.say("again")
+	await wait(2.0)
+	Net.end_match()
+	ok(await until(func() -> bool: return main.game == null, 3) and main.menu.mode == "room", "回到房间")
+	await wait(1.5)
+
+func _client_rules() -> void:
+	await find()
+	Net.set_ready(true)
+	ok(await until(func() -> bool: return main.game != null and main.game.player.alive, 60), "进场")
+	ok(main.map_id == A.map, "换到房主的地图")
+	var g: NetGame = main.game
+	hook(g)
+	var pc: PlayerControl = main.pc
+	var me := g.player
+	var is_t := me.team == 0
+	ok(me.display_name.begins_with("朋友") and g.chars.size() == 3, "名单 %s" % str(g.chars.map(func(c: Character) -> String: return c.display_name)))
+	await until(func() -> bool: return heard("buy"))
+	Net.say("你好 %s" % A.id)
+	ok(await until(func() -> bool: return heard("你好 1") and heard("你好 2"), 3), "聊天互通")
+	ok(await until(func() -> bool: return me.money == 6000, 3), "金钱同步")
+	await tap("buy")
+	ok(main.buy.visible, "购买菜单打开")
+	if is_t:
+		main.buy._buy("k47")
+		ok(await until(func() -> bool: return me.has_item("k47") and me.cur == "k47" and me.money == 6000 - Weapons.d("k47").price, 3), "买到步枪")
+		ok(pc.vm_id == "k47", "手里换成步枪")
+	else:
+		for id in ["r4", "kevlar", "kit"]:
+			main.buy._buy(id)
+			await wait(0.3)
+		ok(me.has_item("r4") and me.armor == 100 and me.kit, "买到步枪、护甲、拆弹器")
+	ok(g.buy(me, "n96") == "资金不足", "买不起时有提示")
+	main.buy.close()
+	await until(func() -> bool: return heard("move"))
+	ok(g.state == Game.State.LIVE, "冻结时间结束")
+	var p0 := me.global_position
+	key("fwd")
+	await wait(0.7)
+	await tap("jump")
+	await wait(0.5)
+	key("fwd", false)
+	ok(me.global_position.distance_to(p0) > 2.0, "本地移动 %.1f 米" % me.global_position.distance_to(p0))
+	if is_t:
+		await until(func() -> bool: return heard("drop"))
+		await tap("drop")
+		ok(await until(func() -> bool: return g.items.size() == 1 and me.weapons[0] == null and me.cur != "k47", 3), "丢枪后换成手枪 %s" % me.cur)
+		await wait(0.9)
+		if not g.items.is_empty() and g.nearest_item(me).is_empty():
+			var it: Dictionary = g.items[0]
+			pc.look.x = atan2(me.global_position.x - it.pos.x, me.global_position.z - it.pos.z)
+			key("fwd")
+			await until(func() -> bool: return not g.nearest_item(me).is_empty() or g.items.is_empty(), 3)
+			key("fwd", false)
+		await tap("use")
+		ok(await until(func() -> bool: return g.items.is_empty() and me.has_item("k47"), 3), "捡回步枪")
+		await until(func() -> bool: return heard("nade") and "smoke" in me.nades)
+		await tap("slot4")
+		ok(me.cur == "smoke", "拿出烟雾弹")
+		await wait(0.7)
+		await tap("fire", 0.2)
+		ok(await until(func() -> bool: return g.get_children().any(func(n: Node) -> bool: return n is Nade), 2), "看见投掷物")
+		ok(await until(func() -> bool: return g.smokes.size() == 1, 8), "看见烟雾")
+		await until(func() -> bool: return heard("plant"))
+		ok(g.can_plant(me), "被移动到包点")
+		await tap("slot5")
+		await wait(0.6)
+		key("fire")
+		ok(await until(func() -> bool: return g.bomb.get("state", "") == "planted", 6), "已安放")
+		key("fire", false)
+	else:
+		await until(func() -> bool: return heard("defuse"), 60)
+		ok(g.bomb.get("state", "") == "planted" and g.bomb.t > 30.0, "看见炸药包，剩 %.0f 秒" % g.bomb.get("t", 0.0))
+		var d: Vector3 = g.bomb.pos - me.eye()
+		pc.look = Vector2(atan2(-d.x, -d.z), atan2(d.y, Vector2(d.x, d.z).length()))
+		key("use")
+		await wait(1.0)
+		ok(me.defuse_t > 0.5, "正在拆除 %.1f" % me.defuse_t)
+	ok(await until(func() -> bool: return g.bomb.get("state", "") == "defused", 15), "已拆除")
+	key("use", false)
+	ok(await until(func() -> bool: return g.score == [0, 1] and banners.size() == 1 and g.history.size() == 1, 3), "比分与横幅 %s %s" % [g.score, banners])
+	var near := g.chars.filter(func(c: Character) -> bool: return c != me and c.alive).size()
+	ok(near == 2, "看见其他两人")
+	ok(await until(func() -> bool: return g.round_no == 2 and me.alive and g.bomb.is_empty(), 10), "第二回合已清场")
+	if not is_t:
+		var hurts := []
+		pc.hurt.connect(func(n: int, _f: Vector3) -> void: hurts.append(n))
+		ok(await until(func() -> bool: return not me.alive, 8), "被击倒")
+		ok(hurts.size() >= 2, "受伤提示 %s" % str(hurts))
+		ok(await until(func() -> bool: return main.hud.feed.any(func(f: Dictionary) -> bool: return f.me and f.head), 2), "击杀栏")
+		ok(await until(func() -> bool: return me.deaths == 1 and g.chars[0].kills == 1, 2), "击杀数同步")
+	ok(await until(func() -> bool: return g.round_no == 3 and me.alive, 16), "第三回合重生")
+	ok(me.hp == 100 and me.team == int(is_t) and g.swapped, "换边后满血，阵营 %d" % me.team)
+	ok(me.weapons[1].id == Weapons.default_pistol(me.team) and me.weapons[0] == null, "换边后只有新阵营手枪")
+	await until(func() -> bool: return heard("quit"))
+	if A.id == "2":
+		main.to_menu()
+		ok(main.game == null and not Net.active(), "退出到主菜单")
+		await wait(1.5)
+		said.clear()
+		await find()
+		ok(await until(func() -> bool: return main.game != null and main.game.player.alive, 40), "重新进场")
+		g = main.game
+	await until(func() -> bool: return heard("check"), 60)
+	ok(g.score == [1, 1] and g.history.size() == 2 and g.round_no == 3, "状态完整 %s 第 %d 回合" % [g.score, g.round_no])
+	ok(g.chars.all(func(c: Character) -> bool: return c.is_player), "三名真人都在")
+	ok(await until(func() -> bool: return heard("again"), 40), "收到重开")
+	ok(await until(func() -> bool: return main.game != null and main.game.player.alive and main.game.score == [0, 0] and main.game.round_no == 1, 5), "重开后从头开始")
+	ok(await until(func() -> bool: return main.game == null, 10) and main.menu.mode == "room", "跟随房主回到房间")
+	ok(await until(func() -> bool: return not Net.active(), 10), "房主关闭后退出")
+
+# ---------- 与机器人同队：指挥、闪光、接管、手雷 ----------
+
+func _bots() -> void:
+	if A.role == "host":
+		await open()
+		Net.set_option("bots", true)
+		Net.set_option("per_team", 3)
+		Net.set_option("diff", 0)
+		Net.start_match()
+		ok(await until(func() -> bool: return main.game != null and Net.host.live.size() == 1, 60), "开局")
+		var g: Game = main.game
+		var o := g.chars.filter(func(c: Character) -> bool: return c.peer > 1)[0] as Character
+		ok(g.chars.size() == 6, "三对三")
+		for c in g.team_chars(0):                # 敌人不动手
+			if not c.is_player:
+				c.controller.set_physics_process(false)
+				c.controller = null
+				c.cmd = Cmd.new()
+		await wait(0.5)
+		Net.say("order")
+		ok(await until(func() -> bool: return g.brain[1].order.get("kind", "") == "hold", 5), "收到指挥")
+		g.time_left = 0.2
+		await wait(0.6)
+		o.blind(3.0)
+		await wait(0.8)
+		var bots := g.team_chars(1).filter(func(c: Character) -> bool: return not c.is_player)
+		bots[0].hp = 77
+		bots[1].hp = 77
+		o.nades.append("he")
+		g.damage(o, g.player, 500, "k47", 1, Vector3.FORWARD)
+		ok(not o.alive, "加入者阵亡")
+		ok(await until(func() -> bool: return o.alive, 12), "加入者接管了队友")
+		ok(o.hp == 77 and g.team_chars(1).size() == 2, "继承生命，队伍少一人")
+		o.nades.append("he")
+		await wait(0.5)
+		Net.say("he")
+		var foe: Character = g.team_chars(0)[1]
+		var d := Basis(Vector3.UP, o.yaw) * Vector3.FORWARD
+		foe.global_position = o.global_position + d * 5.0
+		o.hp = 100
+		ok(await until(func() -> bool: return o.rec.dmg > 0, 8), "手雷伤害 %d" % o.rec.dmg)
+		await wait(2.0)
+		return
+	await find()
+	ok(await until(func() -> bool: return main.game != null and main.game.player.alive, 60), "进场")
+	var g: NetGame = main.game
+	var me := g.player
+	hook(g)
+	var talk := []
+	g.radio.connect(func(w: Character, t: String) -> void: talk.append([w.display_name, t]))
+	await until(func() -> bool: return heard("order"))
+	await tap("cmd4")
+	ok(await until(func() -> bool: return talk.size() == 2, 3), "无线电与答复 %s" % str(talk))
+	ok(await until(func() -> bool: return me.blind_t > 1.5, 8), "闪光致盲同步 %.1f" % me.blind_t)
+	ok(await until(func() -> bool: return not me.alive, 8), "阵亡")
+	var pc: PlayerControl = main.pc
+	ok(await until(func() -> bool: return pc.spec != null and pc._dead_t > 2.3, 5) and g.can_take_over(me, pc.spec), "正在观战队友")
+	var at := pc.spec.global_position
+	var who := pc.spec
+	await tap("use")
+	ok(await until(func() -> bool: return me.alive, 3), "接管成功")
+	await wait(0.2)
+	ok(me.global_position.distance_to(at) < 3.0 and me.hp == 77 and not who.alive and who.global_position.y < -50.0, "位置与生命正确，原机器人消失")
+	ok(await until(func() -> bool: return notes.any(func(s: String) -> bool: return s.begins_with("你接管了")), 2), "提示")
+	ok(await until(func() -> bool: return heard("he") and "he" in me.nades, 5), "拿到手雷")
+	await tap("slot4")
+	await wait(0.7)
+	pc.look.y = -0.35
+	key("fire2")
+	await wait(0.2)
+	key("fire2", false)
+	ok(await until(func() -> bool: return "he" not in me.nades and me.cur != "he", 2), "已投出")
+	ok(await until(func() -> bool: return me.rec.dmg > 0, 5), "伤害同步 %d" % me.rec.dmg)
+	await wait(1.0)
+
+# ---------- 不补机器人，第三人在比赛开始后加入 ----------
+
+func _late() -> void:
+	if A.role == "host":
+		await open()
+		Net.set_option("bots", false)
+		Net.start_match()
+		ok(await until(func() -> bool: return main.game != null, 60), "开局")
+		var g: Game = main.game
+		ok(g.chars.size() == 2, "一对一")
+		ok(await until(func() -> bool: return g.chars.size() == 3, 40), "中途新增一人")
+		ok(not g.chars[2].alive, "本回合先观战")
+		await wait(2.0)
+		g.time_left = 0.1
+		await wait(0.5)
+		g._end_round(0, "elim")
+		g.time_left = 0.2
+		await wait(1.0)
+		ok(g.round_no == 2 and g.chars[2].alive, "下回合上场")
+		Net.say("check")
+		await wait(2.0)
+		return
+	if A.id == "2":
+		await wait(6.0)
+	await find()
+	ok(await until(func() -> bool: return main.game != null, 60), "进场")
+	var g: NetGame = main.game
+	if A.id == "2":
+		ok(not g.player.alive and g.chars.size() == 3, "先观战")
+	ok(await until(func() -> bool: return heard("check"), 40), "第二回合")
+	ok(g.chars.size() == 3 and g.chars.all(func(c: Character) -> bool: return c.alive), "三人都活着")
+	var p := g.player.global_position
+	key("fwd")
+	await wait(0.4)
+	key("fwd", false)
+	ok(g.state == Game.State.FREEZE and g.player.global_position.distance_to(p) < 0.1, "冻结时间不能移动")
+	await wait(0.6)
+
+# ---------- 死亡竞赛：准确度 ----------
+
+func _host_dm() -> void:
+	await open()
+	ok(await until(Net.all_ready), "全员准备")
+	Net.start_match()
+	ok(await until(func() -> bool: return main.game != null, 60), "开局")
+	var g: Game = main.game
+	ok(g.chars.size() == 8, "补满机器人 %d" % g.chars.size())
+	g.time_left = float(A.secs)
+	main.pc.set_physics_process(false)
+	var f := FileAccess.open(OS.get_environment("NETLOG") + "/host.txt", FileAccess.WRITE)
+	var cost := 0.0
+	var n := 0
+	while g.state != Game.State.OVER:
+		await get_tree().physics_frame
+		for c in g.chars:
+			f.store_line("%d %d %d %.4f %.4f %.4f" % [Net.tick, c.cid, int(c.alive), c.global_position.x, c.global_position.y, c.global_position.z])
+		cost += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)
+		n += 1
+	f.close()
+	for c in g.chars:
+		if c.peer > 1:
+			print("玩家 %s 击杀 %d 死亡 %d 开火 %d 命中 %d 爆头 %d" % [c.display_name, c.kills, c.deaths, c.rec.shots, c.rec.hits, c.rec.heads])
+			ok(c.rec.shots > 20, "%s 开过火" % c.display_name)
+	print("房主每帧物理 %.2f 毫秒" % (cost / n * 1000.0))
+	await wait(3.0)
+
+func _client_dm() -> void:
+	await find()
+	Net.set_ready(true)
+	ok(await until(func() -> bool: return main.game != null and main.game.player.alive, 60), "进场")
+	var g: NetGame = main.game
+	var pc: PlayerControl = main.pc
+	var me := g.player
+	var f := FileAccess.open(OS.get_environment("NETLOG") + "/client%s.txt" % A.id, FileAccess.WRITE)
+	var prev := {}
+	var shots := [0, 0]
+	me.fired.connect(func(id: String) -> void:
+		# 用屏幕上看到的敌人位置，自己算一遍这一枪该不该中
+		var w := Weapons.d(id)
+		if not w.has("spread") or not prev.has(me):
+			return
+		var r := RandomNumberGenerator.new()
+		r.seed = me.cmd.seq * 7919 + me.cid
+		var sp := deg_to_rad(maxf(me.spread() - float(w.spread[4]), 0.0))
+		var ang := r.randf() * TAU
+		var rad := sqrt(r.randf()) * sp
+		var d := Basis.from_euler(Vector3(me.pitch + sin(ang) * rad, me.yaw + cos(ang) * rad, 0)) * Vector3.FORWARD
+		var a := me.eye()
+		var h := g._world_ray(a, a + d * 140.0)
+		var b: Vector3 = a + d * 140.0 if h.is_empty() else h.position
+		for e: Character in prev:
+			if e.team != me.team and e.alive and prev[e].size() == 2 and not e.ray_hit(a, b, prev[e][0].lerp(prev[e][1], 0.5) if false else [(prev[e][0][0] as Vector3).lerp(prev[e][1][0], 0.5), prev[e][1][1], prev[e][1][2], prev[e][1][3]]).is_empty():
+				shots[0] += 1
+				return
+		shots[1] += 1)
+	var t := 0
+	var still := 0
+	while is_instance_valid(g) and g.state != Game.State.OVER:
+		await get_tree().physics_frame      # 此刻各角色还停在上一帧的位置
+		if not is_instance_valid(g):
+			break
+		t += 1
+		var best: Character = null
+		var bd := 99.0
+		for c in g.chars:
+			if c == me:
+				prev[c] = []
+				continue
+			f.store_line("%.3f %d %d %.4f %.4f %.4f" % [g.view, c.cid, int(c.alive), c.global_position.x, c.global_position.y, c.global_position.z])
+			var l: Array = prev.get_or_add(c, [])
+			l.append([c.global_position, c.yaw, c.pitch, c.crouch])
+			if l.size() > 2:
+				l.pop_front()
+			if c.team != me.team and c.alive and me.alive and g._clear(me.eye(), c.chest_pos()):
+				var d := c.global_position.distance_to(me.global_position)
+				if d < bd:
+					bd = d
+					best = c
+		if not me.alive:
+			key("fire", false)
+			continue
+		if best:
+			var d := best.chest_pos() - me.eye()
+			pc.look = Vector2(atan2(-d.x, -d.z), atan2(d.y, Vector2(d.x, d.z).length()))
+			for k in ["fwd", "left", "right"]:
+				key(k, false)
+			still += 1
+			key("fire", still > 12 and still % 14 < 3)      # 停稳后点射
+		else:
+			still = 0
+			key("fire", false)
+			if t % 16 == 0:              # 沿导航走向最近的敌人
+				var foes := g.chars.filter(func(c: Character) -> bool: return c.alive and c.team != me.team)
+				if not foes.is_empty():
+					foes.sort_custom(func(a: Character, b: Character) -> bool: return a.global_position.distance_to(me.global_position) < b.global_position.distance_to(me.global_position))
+					var path := NavigationServer3D.map_get_path(g.get_world_3d().navigation_map, me.global_position, foes[0].global_position, true)
+					for p in path:
+						if Vector2(p.x - me.global_position.x, p.z - me.global_position.z).length() > 0.8:
+							pc.look = Vector2(atan2(me.global_position.x - p.x, me.global_position.z - p.z), 0)
+							break
+			key("fwd", true)
+			key("left", t % 300 < 20)
+			if t % 160 == 0:
+				tap("jump")
+	f.close()
+	if not is_instance_valid(g):
+		ok(false, "对局异常结束")
+		return
+	await wait(0.5)
+	var want: float = shots[0] / maxf(shots[0] + shots[1], 1)
+	print("延迟 %d ms；预测 %d 步，纠正 %d 次，最大 %.3f 米；插值余量 %.1f 帧；纠正原因 %s；在途命令 %d" % [me.ping, g.steps, g.fixes, g.fix_max, g._local + g._off - g.view, g.fix_why, g._hist.size()])
+	print("屏幕上应中 %d / %d，房主判定命中 %d / %d（%d 击杀 %d 死亡）" % [shots[0], shots[0] + shots[1], me.rec.hits, me.rec.shots, me.kills, me.deaths])
+	ok(g.steps > 500 and g.fixes < g.steps * 0.06, "预测基本不用纠正")
+	ok(me.rec.shots > 20 and absf(me.rec.hits / float(me.rec.shots) - want) < 0.12, "所见即所得：应中 %.0f%%，判定 %.0f%%" % [want * 100.0, me.rec.accuracy()])
+	ok(main.menu.mode == "over" and main.menu.visible, "结算页面")
+	ok(not me.rec.guns.is_empty(), "个人数据已送达")
+	await wait(1.0)

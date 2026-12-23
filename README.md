@@ -1,6 +1,6 @@
 # 赤砂行动（Red Sand）
 
-一款 5v5 爆破模式的单机第一人称射击游戏，对手和队友都是机器人。用 Godot 4.6.1 制作，玩法致敬经典战术射击，地图、音效和名称为原创；人物、武器和场景材质基于公开授权素材制作，来源见 [CREDITS.md](CREDITS.md)。
+一款 5v5 爆破模式的第一人称射击游戏，可以单机打机器人，也可以和朋友在局域网里联机（最多 10 人）。用 Godot 4.6.1 制作，玩法致敬经典战术射击，地图、音效和名称为原创；人物、武器和场景材质基于公开授权素材制作，来源见 [CREDITS.md](CREDITS.md)。
 
 ## 玩法
 
@@ -12,6 +12,16 @@
 - 死亡竞赛：限时 5 / 10 / 15 分钟，阵亡 2 秒后重生，武器免费且随时可换，击杀最多者获胜。
 - 训练场：弹药和资金无限，靶子可静止或移动，命中显示伤害数字。
 - 机器人有简单、普通、困难三档，会选点、集结、扔投掷物、听声、回防、拆包和存钱。
+
+## 局域网联机
+
+1. 一人点“局域网联机 → 创建房间”，选地图、模式和机器人。第一次会弹出 Windows 防火墙提示，请允许。
+2. 同一网络的其他人打开“局域网联机”，点列表里的房间加入；搜不到时手动输入房主页面上显示的 IP。
+3. 选边、准备，房主点“开始对局”。比赛开始后仍可加入；有人离开时由机器人接替。
+
+所有人的游戏版本必须一致。房主电脑运行全部规则，关闭房间后比赛结束。按 `Y` 聊天。用到的端口：UDP 24680–24684（对局）、24690–24692（搜索房间）。
+
+## 赛后数据
 
 比赛结束后可查看计分板和“我的数据”：综合评分、每回合伤害、命中率、爆头率、各武器表现和每回合胜负。
 
@@ -28,7 +38,7 @@
 | Tab | 计分板 | Esc | 暂停 |
 | F1 | 队友跟我来 | F2 / F3 | 队友去 A / B 点 |
 | F4 | 队友原地防守 | F5 | 队友自由行动 |
-| 阵亡后 E | 接管正在观看的队友 | | |
+| 阵亡后 E | 接管正在观看的机器人队友 | Y | 联机聊天 |
 
 ## 从源码运行
 
@@ -46,7 +56,7 @@ godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 |---|---|
 | `scripts/weapons.gd` | 武器数值、后坐力弹道。调平衡先看这里 |
 | `scripts/character.gd` | 移动、射击、装备，玩家和机器人共用 |
-| `scripts/cmd.gd` | 每帧操作输入。玩家和机器人都只产生它，以后做联机时同步它 |
+| `scripts/cmd.gd` | 每帧操作输入。玩家和机器人都只产生它，联机时同步的也是它 |
 | `scripts/game.gd` | 回合、经济、炸药包、伤害 |
 | `scripts/bot.gd`、`team_brain.gd` | 机器人个体行为、队伍战术 |
 | `scripts/map.gd`、`maps/` | 地图几何、灯光、导航、战术点位（每张图一个子类） |
@@ -55,6 +65,9 @@ godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 | `scripts/dummy.gd` | 训练场靶子 |
 | `scripts/settings.gd` | 设置存档与按键绑定 |
 | `scripts/stats.gd`、`stats_view.gd` | 个人数据统计与赛后页面 |
+| `scripts/net.gd` | 联机：搜索房间、连接、房间状态、收发 |
+| `scripts/net_host.gd`、`net_control.gd` | 房主：执行远程玩家的命令，发送快照与事件，延迟补偿 |
+| `scripts/net_game.gd` | 加入者：本地预测与纠正、其他角色插值、播放事件 |
 | `scripts/hud.gd`、`buy_menu.gd`、`menu.gd` | 界面 |
 | `tools/gen_sfx.py` | 音效生成 |
 | `tools/art/` | 人物、武器的减面与烘焙脚本（需要 Blender 的 bpy 模块和原始素材） |
@@ -69,6 +82,9 @@ godot --headless --fixed-fps 64 --path . res://tests/coop.tscn -- map=port   # �
 godot --headless --fixed-fps 64 --path . res://tests/dm.tscn -- map=port secs=60     # 死亡竞赛、统计、按键绑定
 godot --headless --path . res://tests/ui.tscn                      # 菜单、改键、结算流程
 godot --headless --path . res://tests/hitbox.tscn                  # 命中盒与模型是否对齐
+tests/net.sh rules 2 lag=30 jit=15 loss=0.03                       # 联机：1 房主 + 2 加入者走完整流程（可模拟延迟、抖动、丢包）
+tests/net.sh late 2                                                # 联机：比赛开始后加入
+tests/net.sh dm 2 secs=45 map=port                                 # 联机：预测、插值、命中判定的准确度
 MAP=port tests/sims.sh /tmp/sims 10 "1 1" "1 2" "1 3"                       # 机器人对战统计（回合数、"难度 种子"）
 tests/shots.sh /tmp/shots hold hud fight menu range                # 截图（Linux，需要 xvfb）
 ```

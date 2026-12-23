@@ -8,6 +8,7 @@ var _pool2d: Array[AudioStreamPlayer] = []
 var _i3 := 0
 var _i2 := 0
 var enabled := true
+var muted := false          # 联机回滚重算时不重复出声
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -33,9 +34,17 @@ func stream(n: String) -> AudioStream:
 			push_warning("缺少音效: " + n)
 	return _cache[n]
 
-## radius 为大致可听半径（米）
+## 世界中的声音；做房主时同时发给其他人。radius 为大致可听半径（米）
 func at(n: String, pos: Vector3, radius := 30.0, db := 0.0, pitch_var := 0.04) -> void:
-	if not enabled:
+	if muted:
+		return
+	if Net.host:
+		Net.host.ev(["snd", n, pos, radius, db, pitch_var])
+	play(n, pos, radius, db, pitch_var)
+
+## 只在本机播放
+func play(n: String, pos: Vector3, radius := 30.0, db := 0.0, pitch_var := 0.04) -> void:
+	if not enabled or muted:
 		return
 	var s := stream(n)
 	if s == null:
@@ -51,7 +60,7 @@ func at(n: String, pos: Vector3, radius := 30.0, db := 0.0, pitch_var := 0.04) -
 	p.play()
 
 func ui(n: String, db := 0.0, pitch_var := 0.0) -> void:
-	if not enabled:
+	if not enabled or muted:
 		return
 	var s := stream(n)
 	if s == null:

@@ -46,6 +46,11 @@ static func theme() -> Theme:
 		t.set_color("font_pressed_color", cls, Color.WHITE)
 		t.set_color("font_hover_pressed_color", cls, Color.WHITE)
 		t.set_color("font_disabled_color", cls, Color(TEXT, 0.28))
+	t.set_stylebox("normal", "LineEdit", box(Color(0, 0, 0, 0.35), LINE, 1, 3, 12))
+	t.set_stylebox("focus", "LineEdit", box(Color(0, 0, 0, 0.0), Color(ACC, 0.9), 1, 3, 12))
+	t.set_color("font_color", "LineEdit", TEXT)
+	t.set_color("font_placeholder_color", "LineEdit", Color(TEXT, 0.35))
+	t.set_color("caret_color", "LineEdit", ACC)
 	t.set_stylebox("panel", "PanelContainer", box(BG, LINE, 1, 4, 22))
 	var track := box(Color(1, 1, 1, 0.13), Color.TRANSPARENT, 0, 3, 0)
 	track.content_margin_top = 3

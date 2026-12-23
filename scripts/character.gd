@@ -30,6 +30,15 @@ var display_name := ""
 var is_player := false
 var bot_index := 0
 
+# 联机
+var cid := 0                      # 在 game.chars 中的序号，全场不变
+var peer := 0                     # 操作者的网络编号；机器人为 0，房主为 1
+var epoch := 0                    # 每次重生或瞬移加一
+var view := 0.0                   # 操作者画面对应的时刻，命中判定据此回溯
+var puppet := false               # 加入者机器上的其他角色：只播放房主发来的状态
+var ping := 0
+var smooth := Vector3.ZERO        # 预测被纠正后的画面偏移，很快归零
+
 var hp := 100
 var armor := 0
 var helmet := false
@@ -68,6 +77,9 @@ var plant_t := 0.0
 var defuse_t := 0.0
 var nade_ready := false
 var _nade_weak := false
+var _auto_t := 0.0                # 打空后自动换弹的倒计时
+var _rng := RandomNumberGenerator.new()
+var grounded := false
 var _fire_latch := false
 var _fire2_latch := false
 var _jump_latch := false
@@ -86,6 +98,7 @@ var col := CollisionShape3D.new()
 var model: CharacterModel
 
 func _ready() -> void:
+	_rng.seed = randi()
 	shape.radius = 0.35
 	shape.height = STAND_H
 	col.shape = shape
@@ -106,6 +119,9 @@ func set_team(t: int) -> void:
 	add_child(model)
 	model.build(team, bot_index)
 
+func is_local() -> bool:
+	return game.player == self
+
 func set_alive_collision(on: bool) -> void:
 	col.disabled = not on
 	collision_layer = (2 if team == 0 else 4) if on else 0
@@ -124,6 +140,7 @@ func reset_gear() -> void:
 
 func spawn(pos: Vector3, y: float) -> void:
 	alive = true
+	epoch += 1
 	hp = 100
 	velocity = Vector3.ZERO
 	global_position = pos
@@ -138,6 +155,7 @@ func spawn(pos: Vector3, y: float) -> void:
 	recoil = Vector2.ZERO
 	spread_acc = 0.0
 	tag = 1.0
+	_auto_t = 0.0
 	round_kills = 0
 	damage_from.clear()
 	if weapons[2] == null:
@@ -150,8 +168,25 @@ func spawn(pos: Vector3, y: float) -> void:
 	model.revive()
 	select_best(true)
 	reset_physics_interpolation()
+	if Net.host:
+		Net.host.on_spawn(self)
 	if controller and controller.has_method("on_spawn"):
 		controller.on_spawn()
+
+## 联机：房主那边已经重生，这里把画面换成活着的样子
+func appear() -> void:
+	alive = true
+	death_t = 0.0
+	smooth = Vector3.ZERO
+	set_alive_collision(true)
+	model.revive()
+	_fit()
+	reset_physics_interpolation()
+
+func set_crouch(v: float) -> void:
+	if v != crouch:
+		crouch = v
+		_fit()
 
 func inst() -> Weapons.Inst:
 	var s: int = Weapons.d(cur).slot
@@ -180,7 +215,10 @@ func select(id: String, force := false) -> void:
 	shots = 0.0
 	draw_t = Weapons.d(id).draw
 	next_fire = maxf(next_fire, 0.0)
+	_auto_t = 0.0
 	_fire_latch = true
+	if Sfx.muted:
+		return
 	model.set_weapon(id)
 	weapon_changed.emit(id)
 	if is_player or not force:
@@ -192,23 +230,19 @@ func select_best(force := false) -> void:
 			select(weapons[s].id, force)
 			return
 
-func select_slot(s: int) -> void:
+## 按槽位键时应换到的武器；from 为当前（或已排队的）武器，没有则返回空串
+func slot_id(s: int, from := cur) -> String:
 	if s <= 2:
-		if weapons[s]:
-			select(weapons[s].id)
-	elif s == 3:
-		if nades.is_empty():
-			return
+		return weapons[s].id if weapons[s] else ""
+	if s == 3 and not nades.is_empty():
 		var uniq: Array[String] = []
 		for n: String in Weapons.NADES:
 			if n in nades:
 				uniq.append(n)
-		var i := uniq.find(cur)
-		select(uniq[(i + 1) % uniq.size()])
-	elif s == 4 and has_bomb:
-		select("bomb")
+		return uniq[(uniq.find(from) + 1) % uniq.size()]
+	return "bomb" if s == 4 and has_bomb else ""
 
-func cycle(dir: int) -> void:
+func cycle_id(dir: int, from := cur) -> String:
 	var all: Array[String] = []
 	for w: Weapons.Inst in weapons:
 		if w:
@@ -218,8 +252,7 @@ func cycle(dir: int) -> void:
 			all.append(n)
 	if has_bomb:
 		all.append("bomb")
-	var i := all.find(cur)
-	select(all[posmod(i + dir, all.size())])
+	return all[posmod(all.find(from) + dir, all.size())]
 
 func give(id: String) -> void:
 	if id in Weapons.NADES:
@@ -257,9 +290,12 @@ func eye_height() -> float:
 	return lerpf(EYE_STAND, EYE_CROUCH, crouch)
 
 func head_pos() -> Vector3:
+	return head_at(global_position, yaw, pitch, crouch)
+
+static func head_at(at: Vector3, y: float, pt: float, cr: float) -> Vector3:
 	# 与 CharacterModel 的头骨位置一致（tests/hitbox.tscn 会核对）
-	var p := clampf(pitch, -0.9, 0.9)
-	return global_position + Vector3(0, lerpf(1.70, 1.225, crouch) + 0.07 * p, 0) + Basis(Vector3.UP, yaw) * Vector3(0, 0, -0.11 + 0.20 * p)
+	var p := clampf(pt, -0.9, 0.9)
+	return at + Vector3(0, lerpf(1.70, 1.225, cr) + 0.07 * p, 0) + Basis(Vector3.UP, y) * Vector3(0, 0, -0.11 + 0.20 * p)
 
 func chest_pos() -> Vector3:
 	return global_position + Vector3(0, lerpf(1.25, 0.85, crouch), 0)
@@ -275,12 +311,31 @@ func max_speed() -> float:
 	return s * U
 
 func _physics_process(dt: float) -> void:
+	if puppet:
+		game.puppet_tick(self, dt)
+		return
 	if not alive:
 		death_t += dt
 		model.animate_dead(death_t)
+		if controller and controller.has_method("idle"):
+			controller.idle()
 		return
-	if controller:
-		controller.think(dt)
+	if controller and controller.has_method("drive"):    # 其他机器上的玩家：执行收到的命令
+		controller.drive(dt)
+	else:
+		if controller:
+			controller.think(dt)
+		if game.mirror:
+			game.predict(self, dt)
+		else:
+			step(dt)
+	if alive:
+		model.animate(self, dt)
+
+## 执行一个 cmd。联机预测与房主运算走的是同一段代码
+func step(dt: float) -> void:
+	if cmd.sel > 0:
+		select(Weapons.IDS[cmd.sel - 1])
 	yaw = cmd.yaw
 	pitch = clampf(cmd.pitch, -1.55, 1.55)
 	blind_t = maxf(0.0, blind_t - dt)
@@ -290,7 +345,6 @@ func _physics_process(dt: float) -> void:
 	_move(dt, frozen)
 	_weapon_tick(dt, game.is_frozen())
 	_defuse_tick(dt)
-	model.animate(self, dt)
 
 func _move(dt: float, frozen: bool) -> void:
 	# 蹲伏
@@ -299,9 +353,8 @@ func _move(dt: float, frozen: bool) -> void:
 		want = crouch
 	if want != crouch:
 		crouch = move_toward(crouch, want, dt * 6.5)
-		shape.height = lerpf(STAND_H, CROUCH_H, crouch)
-		col.position.y = shape.height * 0.5
-	on_ground = is_on_floor()
+		_fit()
+	on_ground = grounded
 	var wish := Basis(Vector3.UP, yaw) * Vector3(cmd.move.x, 0, -cmd.move.y)
 	wish = wish.limit_length(1.0)
 	var ms := max_speed()
@@ -341,21 +394,26 @@ func _move(dt: float, frozen: bool) -> void:
 	velocity.y -= GRAVITY * dt
 	var vy := velocity.y
 	move_and_slide()
-	if is_on_floor() and not on_ground and vy < -3.0:
+	grounded = is_on_floor()
+	if grounded and not on_ground and vy < -3.0:
 		Sfx.at("land", global_position, 18.0, -4.0)
 		game.noise(global_position, 16.0, self)
 		if vy < -13.5:
 			game.damage(self, null, int((-vy - 13.5) * 9.0), "fall", 3, Vector3.DOWN)
 	# 脚步
 	var spd := Vector2(velocity.x, velocity.z).length()
-	if is_on_floor() and spd > 0.3:
+	if grounded and spd > 0.3:
 		_step += spd * dt
 		if _step > (2.05 if spd > 4.0 else 1.5):
 			_step = 0.0
 			_step_i += 1
 			if spd > 135.0 * U:
-				Sfx.at("step%d" % (_step_i % 4 + 1), global_position, 26.0, -3.0 if not is_player else -9.0, 0.08)
+				Sfx.at("step%d" % (_step_i % 4 + 1), global_position, 26.0, -3.0 if not is_local() else -9.0, 0.08)
 				game.noise(global_position, 20.0, self)
+
+func _fit() -> void:
+	shape.height = lerpf(STAND_H, CROUCH_H, crouch)
+	col.position.y = shape.height * 0.5
 
 func _can_stand() -> bool:
 	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.6, 0), global_position + Vector3(0, STAND_H + 0.04, 0), 1)
@@ -394,13 +452,16 @@ func _weapon_tick(dt: float, frozen: bool) -> void:
 			it.reserve -= n
 			if w.has("shell") and it.ammo < w.mag and it.reserve > 0 and not (cmd.fire and not frozen):
 				reload_t = w.reload
-				model.play_reload(reload_t)
-				reload_started.emit(it.id, reload_t)
+				_show_reload(it.id)
 			else:
 				Sfx.at("bolt", eye(), 16.0, -5.0)
 	if _rezoom > 0 and next_fire <= 0.05:
 		zoom = _rezoom
 		_rezoom = 0
+	if _auto_t > 0.0:
+		_auto_t -= dt
+		if _auto_t <= 0.0 and inst() and inst().ammo == 0:
+			start_reload()
 	if cmd.reload:
 		start_reload()
 	var fire := cmd.fire and not frozen
@@ -420,7 +481,7 @@ func _weapon_tick(dt: float, frozen: bool) -> void:
 		_:
 			if press2 and w.has("zoom") and draw_t <= 0.0 and reload_t <= 0.0 and next_fire <= 0.0:
 				zoom = (zoom + 1) % 3
-				if is_player:
+				if is_local():
 					Sfx.ui("ui_click", -14.0)
 			if fire and reload_t > 0.0 and w.has("shell") and inst().ammo > 0 and not _fire_latch:
 				reload_t = 0.0
@@ -440,8 +501,25 @@ func start_reload() -> void:
 	_rezoom = 0
 	shots = 0.0
 	Sfx.at("reload_out", eye(), 16.0, -4.0)
+	_show_reload(it.id)
+
+## 开火动作。重算时不重复播放
+func _show_fire(id := "") -> void:
+	if Sfx.muted:
+		return
+	model.on_fire()
+	if Net.host:
+		Net.host.ev(["fire", cid])
+	if id != "":
+		fired.emit(id)
+
+func _show_reload(id: String) -> void:
+	if Sfx.muted:
+		return
 	model.play_reload(reload_t)
-	reload_started.emit(it.id, reload_t)
+	if Net.host:
+		Net.host.ev(["reload", cid, reload_t])
+	reload_started.emit(id, reload_t)
 
 ## 当前散布（度）
 func spread() -> float:
@@ -472,8 +550,10 @@ func _shoot(w: Dictionary) -> void:
 	spawn_protect = 0.0
 	next_fire = maxf(next_fire, -0.016) + 60.0 / w.rpm
 	var sp := deg_to_rad(spread())
-	var ang := randf() * TAU
-	var rad := sqrt(randf()) * sp
+	if cmd.seq > 0:                     # 联机：两边用同一个种子，预测的弹着点与房主一致
+		_rng.seed = cmd.seq * 7919 + cid
+	var ang := _rng.randf() * TAU
+	var rad := sqrt(_rng.randf()) * sp
 	var pat := Weapons.pattern(cur)
 	var rc := pat[clampi(int(shots), 0, pat.size() - 1)]
 	var ap := pitch + deg_to_rad(rc.y) + sin(ang) * rad
@@ -482,16 +562,15 @@ func _shoot(w: Dictionary) -> void:
 	_since_shot = 0.0
 	var s: Array = w.spread_zoom if zoom > 0 and w.has("spread_zoom") else w.spread
 	spread_acc = minf(spread_acc + float(s[4]), float(s[4]) * 6.0)
-	Sfx.at(w.snd, eye() + aim_dir() * 0.5, 130.0, 2.0 if not is_player else -3.0, 0.03)
+	Sfx.at(w.snd, eye() + aim_dir() * 0.5, 130.0, 2.0 if not is_local() else -3.0, 0.03)
 	game.noise(global_position, 60.0, self)
-	model.on_fire()
-	fired.emit(cur)
+	_show_fire(cur)
 	var n_p := int(w.get("pellets", 1))
 	for k in n_p:
 		var o := Vector2.ZERO
 		if n_p > 1:                         # 弹丸：中心一粒，其余环形分布并带随机
 			var a2 := TAU * k / (n_p - 1.0) + ang
-			o = Vector2(cos(a2), sin(a2)) * deg_to_rad(float(w.cone)) * (sqrt(randf_range(0.15, 1.0)) if k > 0 else 0.0)
+			o = Vector2(cos(a2), sin(a2)) * deg_to_rad(float(w.cone)) * (sqrt(_rng.randf_range(0.15, 1.0)) if k > 0 else 0.0)
 		game.fire_bullet(self, eye(), Basis.from_euler(Vector3(ap + o.y, ay + o.x, 0)) * Vector3.FORWARD, cur, k > 0)
 	if game.dm or game.practice and is_player:
 		it.reserve = w.reserve
@@ -501,20 +580,15 @@ func _shoot(w: Dictionary) -> void:
 	if w.has("zoom") or w.has("shell"):
 		Sfx.at("bolt", eye(), 14.0, -8.0)
 	if it.ammo == 0 and it.reserve > 0:
-		_auto_reload.call_deferred()
-
-func _auto_reload() -> void:
-	var id := cur
-	await get_tree().create_timer(maxf(0.25, next_fire + 0.05), false, true).timeout
-	if alive and cur == id and inst() and inst().ammo == 0:
-		start_reload()
+		_auto_t = maxf(0.25, next_fire + 0.05)
 
 func _knife(heavy: bool) -> void:
 	next_fire = 1.0 if heavy else 0.5
 	spawn_protect = 0.0
 	Sfx.at("knife_swing", eye(), 14.0, -4.0)
-	model.on_fire()
-	knife_swung.emit(heavy)
+	_show_fire()
+	if not Sfx.muted:
+		knife_swung.emit(heavy)
 	game.knife_attack(self, heavy)
 
 func _nade_tick(fire: bool, fire2: bool) -> void:
@@ -533,15 +607,14 @@ func _nade_tick(fire: bool, fire2: bool) -> void:
 		var d := Basis.from_euler(Vector3(minf(pitch + 0.14 * cos(pitch), 1.5), yaw, 0)) * Vector3.FORWARD
 		var v := d * (8.0 if _nade_weak else 18.5) + velocity * 1.1
 		game.throw_nade(self, id, eye() + aim_dir() * 0.25, v)
-		model.on_fire()
-		fired.emit(id)
+		_show_fire(id)
 		if id in nades:
 			select(id, true)
 		else:
 			select_best(true)
 
 func _plant_tick(dt: float, fire: bool) -> void:
-	if fire and is_on_floor() and draw_t <= 0.0 and game.can_plant(self):
+	if fire and grounded and draw_t <= 0.0 and game.can_plant(self):
 		if plant_t <= 0.0:
 			Sfx.at("bomb_plant_key", global_position, 22.0)
 		var was := int(plant_t / 0.45)
@@ -560,7 +633,7 @@ func defuse_need() -> float:
 	return 5.0 if kit else 10.0
 
 func _defuse_tick(dt: float) -> void:
-	if cmd.use and team == 1 and is_on_floor() and game.can_defuse(self):
+	if cmd.use and team == 1 and grounded and game.can_defuse(self):
 		if defuse_t <= 0.0:
 			Sfx.at("defuse_start", global_position, 24.0)
 			game.noise(global_position, 18.0, self)
@@ -588,21 +661,24 @@ func die(dir: Vector3) -> void:
 
 # ---------- 命中判定（解析几何，不依赖物理帧） ----------
 
-## 返回 {t, group} 或空。group: 0 头 1 胸 2 腹 3 腿
-func ray_hit(a: Vector3, b: Vector3) -> Dictionary:
-	var gp := global_position
+## 返回 {t, group} 或空。group: 0 头 1 胸 2 腹 3 腿。pose 为 [位置, yaw, pitch, crouch]，默认取当前姿势
+func ray_hit(a: Vector3, b: Vector3, pose := []) -> Dictionary:
+	if pose.is_empty():
+		pose = [global_position, yaw, pitch, crouch]
+	var gp: Vector3 = pose[0]
+	var cr: float = pose[3]
 	var mid := gp + Vector3(0, 0.9, 0)
 	var near := Geometry3D.get_closest_point_to_segment(mid, a, b)
 	if near.distance_squared_to(mid) > 1.5:
 		return {}
 	var best := {}
 	var len := a.distance_to(b)
-	var h := head_pos()
+	var h := head_at(gp, pose[1], pose[2], cr)
 	var parts := [
 		[h, h + Vector3(0, 0.03, 0), 0.135, 0],
-		[gp + Vector3(0, lerpf(1.2, 0.86, crouch), 0), gp + Vector3(0, lerpf(1.4, 1.02, crouch), 0), 0.235, 1],
-		[gp + Vector3(0, lerpf(0.96, 0.62, crouch), 0), gp + Vector3(0, lerpf(1.08, 0.72, crouch), 0), 0.205, 2],
-		[gp + Vector3(0, 0.12, 0), gp + Vector3(0, lerpf(0.82, 0.5, crouch), 0), 0.19, 3],
+		[gp + Vector3(0, lerpf(1.2, 0.86, cr), 0), gp + Vector3(0, lerpf(1.4, 1.02, cr), 0), 0.235, 1],
+		[gp + Vector3(0, lerpf(0.96, 0.62, cr), 0), gp + Vector3(0, lerpf(1.08, 0.72, cr), 0), 0.205, 2],
+		[gp + Vector3(0, 0.12, 0), gp + Vector3(0, lerpf(0.82, 0.5, cr), 0), 0.19, 3],
 	]
 	for p: Array in parts:
 		var c := Geometry3D.get_closest_points_between_segments(a, b, p[0], p[1])
@@ -613,3 +689,69 @@ func ray_hit(a: Vector3, b: Vector3) -> Dictionary:
 			if best.is_empty() or t < best.t:
 				best = {t = maxf(t, 0.0), group = p[3], pos = a.lerp(b, maxf(t, 0.0))}
 	return best
+
+# ---------- 联机：完整的可预测状态 ----------
+
+## 决定下一帧结果的全部变量。加入者本地预测，房主发回权威值，不一致时回滚重算
+func pack_state() -> PackedFloat32Array:
+	var gp := global_position
+	var a := PackedFloat32Array([gp.x, gp.y, gp.z, velocity.x, velocity.y, velocity.z, crouch, float(grounded), tag, blind_t, blind_total, spawn_protect,
+		float(_jump_latch), float(_fire_latch), float(_fire2_latch), float(nade_ready), float(_nade_weak), float(has_bomb),
+		Weapons.IDS.find(cur), Weapons.IDS.find(last_cur), zoom, _rezoom, maxf(next_fire, -1.0), draw_t, reload_t, minf(_since_shot, 9.0), shots, spread_acc, recoil.x, recoil.y,
+		plant_t, defuse_t, _auto_t])
+	for w: Weapons.Inst in weapons:
+		a.append(Weapons.IDS.find(w.id) if w else -1)
+		a.append(w.ammo if w else 0)
+		a.append(w.reserve if w else 0)
+	for n: String in Weapons.NADES:
+		a.append(nades.count(n))
+	return a
+
+const STATE_SIZE := 45
+
+func unpack_state(a: PackedFloat32Array) -> void:
+	velocity = Vector3(a[3], a[4], a[5])
+	crouch = a[6]
+	_fit()
+	global_position = Vector3(a[0], a[1], a[2])
+	grounded = a[7] > 0.5
+	if grounded:                      # 让物理体内部也记住“站在地上”，再放回准确位置
+		apply_floor_snap()
+		global_position = Vector3(a[0], a[1], a[2])
+	tag = a[8]
+	blind_t = a[9]
+	blind_total = a[10]
+	spawn_protect = a[11]
+	_jump_latch = a[12] > 0.5
+	_fire_latch = a[13] > 0.5
+	_fire2_latch = a[14] > 0.5
+	nade_ready = a[15] > 0.5
+	_nade_weak = a[16] > 0.5
+	has_bomb = a[17] > 0.5
+	cur = Weapons.IDS[int(a[18])]
+	last_cur = Weapons.IDS[int(a[19])]
+	zoom = int(a[20])
+	_rezoom = int(a[21])
+	next_fire = a[22]
+	draw_t = a[23]
+	reload_t = a[24]
+	_since_shot = a[25]
+	shots = a[26]
+	spread_acc = a[27]
+	recoil = Vector2(a[28], a[29])
+	plant_t = a[30]
+	defuse_t = a[31]
+	_auto_t = a[32]
+	for s in 3:
+		var k := int(a[33 + s * 3])
+		if k < 0:
+			weapons[s] = null
+			continue
+		if weapons[s] == null or weapons[s].id != Weapons.IDS[k]:
+			weapons[s] = Weapons.Inst.new(Weapons.IDS[k])
+		weapons[s].ammo = int(a[34 + s * 3])
+		weapons[s].reserve = int(a[35 + s * 3])
+	nades.clear()
+	for i in Weapons.NADES.size():
+		for k in int(a[42 + i]):
+			nades.append(Weapons.NADES[i])

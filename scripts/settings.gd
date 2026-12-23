@@ -23,9 +23,13 @@ var practice_mode := 2      # 靶子 0 静止 1 移动 2 混合
 var practice_count := 4
 var practice_armor := false
 var dm_minutes := 10
+var player_name := ""      # 联机时显示的名字
+var net_dm := false
+var net_bots := true
+var last_ip := ""
 
 const CROSS_COLORS: Array[Color] = [Color(0.35, 1.0, 0.45), Color(0.3, 0.95, 1.0), Color(1.0, 0.95, 0.35), Color(1.0, 0.45, 0.9), Color.WHITE]
-const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes"]
+const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_dm", "net_bots", "last_ip"]
 
 func _ready() -> void:
 	binds = default_binds()
@@ -36,6 +40,8 @@ func _ready() -> void:
 			if typeof(v) == typeof(get(k)):
 				set(k, v)
 		_load_binds(cf)
+	if player_name == "":
+		player_name = "玩家%d" % randi_range(10, 99)
 	apply_binds()
 	apply()
 
@@ -68,7 +74,7 @@ const ACTIONS := [
 		["use", "使用 / 拆包", KEY_E, 0], ["drop", "丢弃", KEY_G, 0], ["buy", "购买菜单", KEY_B, 0], ["score", "计分板", KEY_TAB, 0]]],
 	["武器", [["slot1", "主武器", KEY_1, 0], ["slot2", "手枪", KEY_2, 0], ["slot3", "匕首", KEY_3, 0], ["slot4", "投掷物", KEY_4, 0], ["slot5", "炸药包", KEY_5, 0],
 		["next", "下一把", -MOUSE_BUTTON_WHEEL_DOWN, 0], ["prev", "上一把", -MOUSE_BUTTON_WHEEL_UP, 0], ["lastweapon", "切回上次武器", KEY_Q, 0]]],
-	["指挥", [["cmd1", "跟我来", KEY_F1, 0], ["cmd2", "去 A 点", KEY_F2, 0], ["cmd3", "去 B 点", KEY_F3, 0], ["cmd4", "原地防守", KEY_F4, 0], ["cmd5", "自由行动", KEY_F5, 0]]],
+	["指挥", [["cmd1", "跟我来", KEY_F1, 0], ["cmd2", "去 A 点", KEY_F2, 0], ["cmd3", "去 B 点", KEY_F3, 0], ["cmd4", "原地防守", KEY_F4, 0], ["cmd5", "自由行动", KEY_F5, 0], ["chat", "联机聊天", KEY_Y, 0]]],
 ]
 const _MOUSE_NAMES := {1: "左键", 2: "右键", 3: "中键", 4: "滚轮上", 5: "滚轮下", 8: "侧键 1", 9: "侧键 2"}
 const _KEY_NAMES := {KEY_SPACE: "空格", KEY_SHIFT: "Shift", KEY_CTRL: "Ctrl", KEY_ALT: "Alt", KEY_TAB: "Tab", KEY_ENTER: "回车", KEY_BACKSPACE: "退格", KEY_CAPSLOCK: "Caps",

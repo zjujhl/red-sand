@@ -87,6 +87,17 @@ func _ready() -> void:
 	ok(main.game != g and main.game.dm and main.game.state == Game.State.LIVE and main.menu._view == null, "再来一局仍是死亡竞赛")
 	main.to_menu()
 	await frames()
+	ok(absf(main._chat.size.y - 42.0) < 4.0 and main._chat.size.x == 520.0 and main._chat.position.y > 600.0, "聊天框位置 %s" % main._chat.get_rect())
+	main.menu.show_lan()
+	ok(Net.open_room() == "", "创建房间")
+	main.menu.show_room()
+	for dm: bool in [false, true]:
+		Net.set_option("dm", dm)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		ok(main.menu._right.size.y < 860.0, "房间页放得下 %.0f" % main.menu._right.size.y)
+	main.to_menu()
+	ok(not Net.active() and main.menu.mode == "main", "关闭房间")
 	main.start_match()
 	await frames(4)
 	ok(not main.game.dm and main.game.state == Game.State.FREEZE, "普通对局不受影响")

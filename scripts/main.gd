@@ -14,6 +14,8 @@ var _args := {}
 var map_id := ""
 var amb := AudioStreamPlayer.new()
 var _loading: Control
+var _chat: LineEdit          # 联机时的聊天输入框
+var _net_gen := 0            # 第几次联机开局；载入途中又变了就放弃旧的
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -43,6 +45,12 @@ func _ready() -> void:
 	_play_ambience()
 	menu.resume_requested.connect(_resume)
 	menu.quit_to_menu.connect(to_menu)
+	Net.match_begin.connect(_net_begin)
+	Net.match_init.connect(_net_init)
+	Net.match_back.connect(_net_back)
+	Net.lost.connect(_net_lost)
+	_chat = _make_chat()
+	ui.add_child(_chat)
 	to_menu()
 	if _args.has("smoke"):
 		_smoke()
@@ -87,21 +95,28 @@ func _make_loading() -> Control:
 func _begin(what: Callable) -> void:
 	if Settings.map_id != map_id:
 		_end_game()
-		for m: Dictionary in GameMap.LIST:
-			if m.id == Settings.map_id:
-				_loading.get_node("L").text = "正在载入 " + m.name + " …"
-		_loading.visible = true
-		ui.move_child(_loading, -1)
-		get_tree().paused = false
-		await get_tree().process_frame
-		await get_tree().process_frame
-		_load_map(Settings.map_id)
-		await get_tree().physics_frame
-		await get_tree().physics_frame
+		await _load_with_cover(Settings.map_id)
 		_loading.visible = false
 	what.call()
 
+func _cover(text: String) -> void:
+	_loading.get_node("L").text = text
+	_loading.visible = true
+	ui.move_child(_loading, -1)
+
+func _load_with_cover(id: String) -> void:
+	for m: Dictionary in GameMap.LIST:
+		if m.id == id:
+			_cover("正在载入 " + m.name + " …")
+	get_tree().paused = false
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_load_map(id)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
 func to_menu() -> void:
+	Net.close()
 	_end_game()
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -109,6 +124,9 @@ func to_menu() -> void:
 	menu_cam.make_current()
 
 func _end_game() -> void:
+	Net.host = null
+	Net.client = null
+	_close_chat(false)
 	for n: Node in [hud, buy, pc, game]:
 		if n and is_instance_valid(n):
 			n.queue_free()
@@ -134,16 +152,20 @@ func start_match(kind := "") -> void:
 	game.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(game)
 	game.setup(map)
+	game.map_id = map_id
 	var side := Settings.team if Settings.team < 2 else randi() % 2
-	pc = PlayerControl.new()
-	pc.process_mode = Node.PROCESS_MODE_PAUSABLE
-	# 先建立角色再绑定控制器
 	if practice:
 		Dummy.mode = Settings.practice_mode
 		Dummy.armored = Settings.practice_armor
 		game.start_practice(side, Settings.practice_count)
 	else:
 		game.start_match(side, Settings.bots_per_team, Settings.difficulty, true, Settings.dm_minutes if kind == "dm" else 0.0)
+	_enter()
+
+## 角色已就位：接上操作、界面
+func _enter() -> void:
+	pc = PlayerControl.new()
+	pc.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(pc)
 	pc.setup(game.player, game)
 	pc.on_spawn()
@@ -164,8 +186,112 @@ func start_match(kind := "") -> void:
 		game.notice.emit("你携带着炸药包，前往 A 或 B 包点安放")
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
+# ---------- 联机 ----------
+
+func _net_begin() -> void:
+	_net_gen += 1
+	var gen := _net_gen
+	var id: String = Net.lobby.map
+	if not GameMap.LIST.any(func(m: Dictionary) -> bool: return m.id == id):
+		_net_lost("房主选择了本机没有的地图")
+		return
+	_end_game()
+	menu.hide_menu()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	await _load_with_cover(id)
+	if gen != _net_gen or not Net.active():
+		return
+	_cover("等待其他玩家载入 …")
+	Net.loaded()
+	if not Net.is_host():
+		return
+	var limit := 25.0                       # 超时的人载入完再进场
+	while limit > 0.0 and not Net.all_loaded():
+		await get_tree().process_frame
+		limit -= get_process_delta_time()
+		if gen != _net_gen or not Net.active():
+			return
+	await get_tree().physics_frame
+	var lb := Net.lobby
+	game = Game.new()
+	game.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(game)
+	game.setup(map)
+	game.map_id = id
+	var h := NetHost.new()
+	h.game = game
+	game.add_child(h)
+	Net.host = h
+	game.start_net(lb.players, lb.per_team, lb.diff, lb.minutes if lb.dm else 0.0, lb.bots)
+	for p: Dictionary in lb.players:
+		if p.peer != 1 and p.loaded:
+			h.on_loaded(p.peer)
+	_loading.visible = false
+	_enter()
+
+func _net_init(d: Dictionary) -> void:
+	if game or Net.is_host():
+		return
+	var g := NetGame.new()
+	g.process_mode = Node.PROCESS_MODE_PAUSABLE
+	game = g
+	add_child(g)
+	g.setup(map)
+	g.map_id = map_id
+	g.start(d)
+	Net.client = g
+	_loading.visible = false
+	_enter()
+
+func _net_back() -> void:
+	_net_gen += 1
+	_end_game()
+	_loading.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	menu.show_room()
+	menu_cam.make_current()
+
+func _net_lost(why: String) -> void:
+	_net_gen += 1
+	_loading.visible = false
+	to_menu()
+	menu.show_lan(why, true)
+
+func _make_chat() -> LineEdit:
+	var e := LineEdit.new()
+	e.theme = UiKit.theme()
+	e.placeholder_text = "对所有人说…（回车发送，Esc 取消）"
+	e.max_length = 80
+	e.anchor_bottom = 0.81            # 压在聊天记录下面
+	e.anchor_top = 0.81
+	e.offset_left = 28
+	e.offset_right = 548
+	e.offset_top = 0
+	e.offset_bottom = 42
+	e.visible = false
+	e.text_submitted.connect(func(t: String) -> void:
+		Net.say(t)
+		_close_chat())
+	return e
+
+func _open_chat() -> void:
+	buy.close()
+	_chat.text = ""
+	_chat.visible = true
+	ui.move_child(_chat, -1)
+	Input.mouse_mode = Input.MOUSE_MODE_CONFINED_HIDDEN
+	_chat.grab_focus()
+
+func _close_chat(capture := true) -> void:
+	if _chat and _chat.visible:
+		_chat.release_focus()
+		_chat.visible = false
+		if capture:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
 func _on_over(winner_group: int) -> void:
 	buy.close()
+	_close_chat(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var mine := game.group(pc.c)
 	if game.dm:
@@ -182,26 +308,34 @@ func _resume() -> void:
 
 func _pause() -> void:
 	buy.close()
-	get_tree().paused = true
+	_close_chat(false)
+	get_tree().paused = not game.net        # 联机时比赛照常进行
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	menu.show_pause()
+	menu.show_pause(game.net)
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and game and game.state != Game.State.OVER and not get_tree().paused and not _args.has("smoke"):
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and game and game.state != Game.State.OVER and not menu.visible and not _args.has("smoke"):
 		_pause()
 
 func _input(ev: InputEvent) -> void:
 	if game == null or game.state == Game.State.OVER:
 		return
 	if ev.is_action_pressed("pause"):
-		if buy.visible:
+		if _chat.visible:
+			_close_chat()
+		elif buy.visible:
 			buy.close()
-		elif get_tree().paused:
+		elif menu.visible:
 			_resume()
 		else:
 			_pause()
 		get_viewport().set_input_as_handled()
-	elif ev.is_action_pressed("buy") and not get_tree().paused:
+	elif menu.visible or _chat.visible:
+		return
+	elif game.net and ev.is_action_pressed("chat"):
+		_open_chat()
+		get_viewport().set_input_as_handled()
+	elif ev.is_action_pressed("buy"):
 		if buy.visible:
 			buy.close()
 		else:
@@ -219,6 +353,9 @@ func _process(dt: float) -> void:
 ## 导出版自检：自动开一局，截图后退出。 -- --smoke=输出目录
 func _smoke() -> void:
 	var dir: String = _args.smoke
+	if _args.has("net"):
+		_net_smoke(_args.net)
+		return
 	await get_tree().create_timer(1.5).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/smoke_menu.png")
 	start_match()
@@ -226,3 +363,31 @@ func _smoke() -> void:
 	get_viewport().get_texture().get_image().save_png(dir + "/smoke_game.png")
 	print("SMOKE OK state=%d chars=%d" % [game.state, game.chars.size()])
 	get_tree().quit()
+
+## 联机自检：两个进程，一个 --net=host，另一个 --net=find（经由局域网搜索加入）
+func _net_smoke(role: String) -> void:
+	var tm := get_tree()
+	var limit := Time.get_ticks_msec() + 100000
+	if role == "host":
+		print("NET open '%s'" % Net.open_room())
+		while Net.lobby.players.size() < 2 and Time.get_ticks_msec() < limit:
+			await tm.process_frame
+		Net.start_match()
+	else:
+		Net.start_find()
+		while Net.rooms.is_empty() and Time.get_ticks_msec() < limit:
+			await tm.process_frame
+		if not Net.rooms.is_empty():
+			var r: Dictionary = Net.rooms.values()[0]
+			print("NET found %s v%s join '%s'" % [r.room, r.v, Net.join_room("%s:%d" % [r.ip, r.port])])
+	while (game == null or not game.player.alive) and Time.get_ticks_msec() < limit:
+		await tm.process_frame
+	await tm.create_timer(6.0).timeout
+	if game:
+		if DisplayServer.get_name() != "headless":
+			get_viewport().get_texture().get_image().save_png("%s/net_%s.png" % [_args.smoke, role])
+		print("NET SMOKE OK %s state=%d round=%d chars=%d alive=%s name=%s" % [role, game.state, game.round_no, game.chars.size(), game.player.alive, game.player.display_name])
+	else:
+		print("NET SMOKE FAIL " + role)
+	await tm.create_timer(4.0 if role == "host" else 0.1).timeout
+	tm.quit()

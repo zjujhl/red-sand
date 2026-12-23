@@ -26,6 +26,7 @@ const TEAM_NAMES := ["赤砂武装", "蓝盾特勤"]
 const TEAM_COLORS := [Color(0.93, 0.62, 0.28), Color(0.42, 0.68, 0.98)]
 
 var map: GameMap
+var map_id := ""
 var fx: Effects
 var chars: Array[Character] = []
 var player: Character
@@ -46,6 +47,10 @@ var brain := [TeamBrain.new(), TeamBrain.new()]
 var practice := false          # 训练场：无限资金弹药，靶子会重生
 var dm := false                # 死亡竞赛：限时，阵亡后马上重生，武器自选
 var dm_points: Array[Vector3] = []
+var mirror := false            # 联机加入者：规则由房主计算，这里只负责显示与预测
+var net := false               # 联机对局：不能暂停，玩家用自己的名字
+var fill := true               # 空位由机器人补上
+var _uid := 0
 var spotted := {}              # Character -> 截止时间，用于雷达
 var clock := 0.0
 var _tick := 0
@@ -92,9 +97,12 @@ func start_practice(player_team: int, count: int) -> void:
 			c.controller.respawn()
 	round_began.emit()
 
+func can_take_over(p: Character, b: Character) -> bool:
+	return not p.alive and b != null and b.alive and not b.is_player and b.team == p.team and state == State.LIVE and not free_buy()
+
 ## 玩家阵亡后接管一名还活着的机器人队友
 func take_over(p: Character, b: Character) -> bool:
-	if p.alive or b == null or not b.alive or b.is_player or b.team != p.team or state != State.LIVE or dm:
+	if not can_take_over(p, b):
 		return false
 	var rk := p.round_kills
 	var keep := p.damage_from.duplicate()
@@ -124,7 +132,9 @@ func take_over(p: Character, b: Character) -> bool:
 	b.global_position = Vector3(0, -60, 0)
 	b.reset_physics_interpolation()
 	brain[p.team].plan.erase(b)
-	notice.emit("你接管了 %s" % b.display_name)
+	if Net.host:
+		Net.host.ev(["gone", b.cid])
+	tell("你接管了 %s" % b.display_name, p)
 	return true
 
 func setup(m: GameMap) -> void:
@@ -135,27 +145,19 @@ func setup(m: GameMap) -> void:
 func start_match(player_team: int, per_team: int, diff: int, with_player := true, dm_minutes := 0.0) -> void:
 	dm = dm_minutes > 0.0
 	difficulty = diff
-	var names := NAMES.duplicate()
 	names.shuffle()
 	for g in 2:
 		for i in per_team:
-			var c := Character.new()
-			c.game = self
-			c.team = g
-			c.set_meta("group", g)
-			c.bot_index = i
+			var c := _new_char(g, i)
 			if with_player and g == player_team and i == 0:
 				c.is_player = true
 				c.display_name = "你"
 				player = c
 			else:
-				c.display_name = names.pop_back()
-				var b := Bot.new()
-				b.setup(c, self, diff)
-				c.controller = b
-				c.add_child(b)
-			add_child(c)
-			chars.append(c)
+				_make_bot(c)
+	_begin(dm_minutes)
+
+func _begin(dm_minutes: float) -> void:
 	for t in 2:
 		brain[t].game = self
 		brain[t].team = t
@@ -163,6 +165,140 @@ func start_match(player_team: int, per_team: int, diff: int, with_player := true
 		_start_dm(dm_minutes)
 	else:
 		_start_round()
+
+var names := NAMES.duplicate()
+
+func _new_char(g: int, i: int) -> Character:
+	var c := Character.new()
+	c.game = self
+	c.team = g if not swapped else 1 - g
+	c.set_meta("group", g)
+	c.bot_index = i
+	c.cid = chars.size()
+	add_child(c)
+	chars.append(c)
+	return c
+
+func _make_bot(c: Character) -> void:
+	c.is_player = false
+	c.peer = 0
+	c.view = 0.0
+	c.ping = 0
+	c.display_name = names.pop_back() if not names.is_empty() else "机器人 %d" % (c.cid + 1)
+	var b := Bot.new()
+	b.setup(c, self, difficulty)
+	c.controller = b
+	c.add_child(b)
+	if Net.host:
+		Net.host.ev(Net.host.char_info(c))
+
+# ---------- 联机：真人进出 ----------
+
+## roster: [{peer, name, team}]，team 为开局阵营
+func start_net(roster: Array, per_team: int, diff: int, dm_minutes: float, with_bots: bool) -> void:
+	net = true
+	dm = dm_minutes > 0.0
+	difficulty = diff
+	fill = with_bots
+	names.shuffle()
+	var sides := [0, 1].map(func(g: int) -> Array: return roster.filter(func(r: Dictionary) -> bool: return r.team == g))
+	# 补机器人时双方人数相同；不补时空的一方也至少放一个，否则回合会立刻结束
+	var least := maxi(per_team, maxi(sides[0].size(), sides[1].size())) if with_bots else 1
+	for g in 2:
+		var humans: Array = sides[g]
+		for i in maxi(humans.size(), least):
+			var c := _new_char(g, i)
+			if i < humans.size():
+				_make_human(c, humans[i].peer, humans[i].name)
+			else:
+				_make_bot(c)
+	_begin(dm_minutes)
+
+func _make_human(c: Character, peer: int, who: String) -> void:
+	if c.controller:
+		c.controller.queue_free()
+		c.controller = null
+		names.append(c.display_name)
+		brain[c.team].plan.erase(c)
+	c.is_player = true
+	c.peer = peer
+	c.display_name = who
+	if peer == 1:
+		player = c
+	else:
+		var n := NetControl.new()
+		n.c = c
+		c.controller = n
+		c.add_child(n)
+	if Net.host:
+		Net.host.ev(Net.host.char_info(c))
+
+func by_peer(peer: int) -> Character:
+	for c in chars:
+		if c.peer == peer:
+			return c
+	return null
+
+## 中途加入：接替人少一方的机器人；没有机器人时新增一人，下回合上场
+func join(peer: int, who: String) -> Character:
+	var humans := [0, 0]
+	for c in chars:
+		if c.is_player:
+			humans[c.team] += 1
+	var order := [0, 1] if humans[0] < humans[1] or humans[0] == humans[1] and randf() < 0.5 else [1, 0]
+	for want_alive: bool in [true, false]:
+		for t: int in order:
+			for c in chars:
+				if c.team == t and not c.is_player and c.alive == want_alive and (humans[t] <= humans[1 - t] or team_chars(1 - t, false).all(func(o: Character) -> bool: return o.is_player)):
+					_make_human(c, peer, who)
+					c.epoch += 1
+					return c
+	var side: int = order[0]
+	if team_chars(side, false).size() >= 5:
+		side = 1 - side
+	if team_chars(side, false).size() >= 5:
+		return null
+	var c := _new_char(side if not swapped else 1 - side, team_chars(side, false).size())
+	_make_human(c, peer, who)
+	c.reset_gear()
+	if dm:
+		_dm_spawn(c)
+	else:
+		c.death_t = 9.0
+		c.global_position = map.spawns(side)[0] + Vector3.DOWN * 60.0
+	return c
+
+## 离开：由机器人接替，双方人数不变
+func leave(peer: int) -> void:
+	var c := by_peer(peer)
+	if c == null:
+		return
+	c.controller.queue_free()
+	c.controller = null
+	_make_bot(c)
+	c.cmd = Cmd.new()
+	c.epoch += 1
+	if not dm:
+		var b: TeamBrain = brain[c.team]
+		var r := [map.site_center(b.site)]
+		b.plan[c] = {route = r, zone = b.site, spot = {}, stage = b.stage_point(map.routes(b.site)[0], b.site)}
+	if c.alive:
+		c.controller.on_spawn()
+
+## 给玩家的提示：to 指定某人，team 指定一方，都不给则所有人可见
+func tell(text: String, to: Character = null, team := -1) -> void:
+	if player and (to == null or to == player) and (team < 0 or player.team == team):
+		notice.emit(text)
+	if Net.host:
+		for c in chars:
+			if c.peer > 1 and (to == null or to == c) and (team < 0 or c.team == team):
+				Net.host.ev(["notice", text], c.peer)
+
+## 画面特效：本机播放，做房主时也发给其他人
+func _fx(kind: String, args: Array, others := []) -> void:
+	fx.callv(kind, args)
+	if Net.host:
+		Net.host.ev(["fx", kind, others if not others.is_empty() else args])
 
 ## 武器随便拿：训练场与死亡竞赛
 func free_buy() -> bool:
@@ -178,6 +314,8 @@ func _start_dm(minutes: float) -> void:
 	state = State.LIVE
 	time_left = minutes * 60.0
 	_dm_points()
+	if Net.host:
+		Net.host.ev(["round"])
 	for c in chars:
 		_dm_spawn(c)
 	round_began.emit()
@@ -332,16 +470,9 @@ func _start_round() -> void:
 	buy_left = FREEZE_TIME + BUY_TIME
 	_mvp = null
 	_mvp_reason = ""
-	for it: Dictionary in items:
-		it.node.queue_free()
-	items.clear()
-	_clear_bomb()
-	smokes.clear()
-	spotted.clear()
-	fx.clear()
-	for n in get_children():
-		if n is Nade:
-			n.queue_free()
+	_sweep()
+	if Net.host:
+		Net.host.ev(["round"])
 	for t in 2:
 		var sp := map.spawns(t)
 		sp.shuffle()
@@ -358,8 +489,22 @@ func _start_round() -> void:
 	for t in 2:
 		brain[t].new_round()
 	round_began.emit()
-	if player and player.has_bomb:
-		notice.emit("你携带着炸药包，前往 A 或 B 包点安放")
+	for c in ts:
+		if c.has_bomb and c.is_player:
+			tell("你携带着炸药包，前往 A 或 B 包点安放", c)
+
+## 清理上一回合留在场上的东西
+func _sweep() -> void:
+	for it: Dictionary in items:
+		it.node.queue_free()
+	items.clear()
+	_clear_bomb()
+	smokes.clear()
+	spotted.clear()
+	fx.clear()
+	for n in get_children():
+		if n is Nade:
+			n.queue_free()
 
 func _swap_sides() -> void:
 	swapped = not swapped
@@ -371,7 +516,7 @@ func _swap_sides() -> void:
 		c.money = 10000 if ot else 800
 		c.reset_gear()
 		c.alive = false
-	notice.emit("攻守互换")
+	tell("攻守互换")
 
 func _end_round(win_team: int, reason: String) -> void:
 	if state != State.LIVE:
@@ -380,7 +525,9 @@ func _end_round(win_team: int, reason: String) -> void:
 	time_left = POST_TIME
 	var wg := win_team if not swapped else 1 - win_team
 	score[wg] += 1
-	history.append({team = win_team, group = wg, reason = reason, round = round_no, kills = player.round_kills if player else 0, died = player != null and not player.alive})
+	history.append({team = win_team, group = wg, reason = reason, round = round_no, kills = player.round_kills if player else 0, died = player != null and not player.alive, by = chars.map(func(c: Character) -> int: return c.round_kills)})
+	if Net.host:
+		Net.host.ev(hist_info(history[-1]))
 	for c in chars:
 		c.rec.multi[mini(c.round_kills, 5)] += 1
 	var win_money := 3500 if reason in ["bomb", "defuse"] else 3250
@@ -406,12 +553,17 @@ func _end_round(win_team: int, reason: String) -> void:
 	if _mvp:
 		sub += "   MVP  %s · %s" % [_mvp.display_name, _mvp_reason]
 	banner.emit("%s 获胜" % TEAM_NAMES[win_team], sub, win_team)
+	if Net.host:
+		Net.host.ev(["banner", "%s 获胜" % TEAM_NAMES[win_team], sub, win_team])
 	if player:
 		Sfx.ui("round_win" if player.team == win_team else "round_lose", -4.0)
 	# 12:12 进入加时
 	if score[0] == target - 1 and score[1] == target - 1:
 		target += 3
 		next_swap = round_no
+
+func hist_info(h: Dictionary) -> Array:
+	return ["hist", h.team, h.group, h.reason, h.round, h.by]
 
 ## 连败奖励：1400 起，每多输一局加 500，封顶 3400
 func loss_bonus(g: int) -> int:
@@ -478,6 +630,8 @@ func _check_elim() -> void:
 # ---------- 炸药包 ----------
 
 func _clear_bomb() -> void:
+	if Net.host and not bomb.is_empty():
+		Net.host.ev(["bomb", ""])
 	if bomb.has("node") and is_instance_valid(bomb.node):
 		bomb.node.queue_free()
 	bomb = {}
@@ -499,14 +653,23 @@ func drop_bomb(c: Character) -> void:
 	var p := floor_at(c.global_position + c.aim_dir() * Vector3(1, 0, 1) * (0.9 if c.alive else 0.2))
 	_clear_bomb()
 	bomb = {state = "dropped", node = _bomb_node(p + Vector3.UP * 0.035, c.yaw), pos = p, t = 0.8}
+	_bomb_sync()
 	bomb_event.emit("dropped")
-	if player and player.team == 0:
-		notice.emit("炸药包掉落")
+	tell("炸药包掉落", null, 0)
+
+func _bomb_sync() -> void:
+	if Net.host:
+		Net.host.ev(bomb_info())
+
+## 联机时描述炸药包现状
+func bomb_info() -> Array:
+	return ["bomb", bomb.state, bomb.pos, bomb.node.rotation.y, bomb.t, bomb.get("site", 0)] if not bomb.is_empty() else ["bomb", ""]
 
 func can_plant(c: Character) -> bool:
 	return state == State.LIVE and c.has_bomb and map.site_at(c.global_position) >= 0
 
 func plant(c: Character) -> void:
+	var sk := Net.unskip()
 	var p := floor_at(c.global_position)
 	_clear_bomb()
 	bomb = {state = "planted", node = _bomb_node(p + Vector3.UP * 0.035, c.yaw), pos = p, t = BOMB_TIME, beep = 0.0, site = map.site_at(p)}
@@ -515,9 +678,11 @@ func plant(c: Character) -> void:
 	add_money(c, 300)
 	_mvp = c
 	_mvp_reason = "安放炸药包"
+	_bomb_sync()
 	Sfx.at("bomb_planted", p, 60.0)
 	bomb_event.emit("planted")
-	notice.emit("炸药包已安放在 %s 点" % ["A", "B"][bomb.site])
+	tell("炸药包已安放在 %s 点" % ["A", "B"][bomb.site])
+	Net.skip = sk
 
 func can_defuse(c: Character) -> bool:
 	if bomb.get("state", "") != "planted" or state != State.LIVE:
@@ -525,7 +690,9 @@ func can_defuse(c: Character) -> bool:
 	return c.eye().distance_to(bomb.pos) < 2.4 and Vector2(c.global_position.x - bomb.pos.x, c.global_position.z - bomb.pos.z).length() < 1.5 and (not c.is_player or c.aim_dir().dot((bomb.pos - c.eye()).normalized()) > 0.72)
 
 func defused(c: Character) -> void:
+	var sk := Net.unskip()
 	bomb.state = "defused"
+	_bomb_sync()
 	stats.defuses += 1
 	c.rec.defuses += 1
 	add_money(c, 300)
@@ -534,6 +701,7 @@ func defused(c: Character) -> void:
 	Sfx.at("bomb_defused", bomb.pos, 60.0)
 	bomb_event.emit("defused")
 	_end_round(1, "defuse")
+	Net.skip = sk
 
 func _bomb_tick(dt: float) -> void:
 	match bomb.get("state", ""):
@@ -547,7 +715,7 @@ func _bomb_tick(dt: float) -> void:
 					c.has_bomb = true
 					Sfx.at("pickup", c.global_position, 12.0)
 					if c.is_player:
-						notice.emit("你捡起了炸药包")
+						tell("你捡起了炸药包", c)
 					return
 		"planted":
 			bomb.t -= dt
@@ -555,15 +723,16 @@ func _bomb_tick(dt: float) -> void:
 			if bomb.beep <= 0.0:
 				bomb.beep = lerpf(0.14, 1.0, clampf(bomb.t / BOMB_TIME, 0.0, 1.0))
 				Sfx.at("bomb_beep", bomb.pos, 45.0, 0.0, 0.0)
-				fx.light(bomb.pos + Vector3.UP * 0.25, Color(1, 0.1, 0.05), 1.2, 2.5, 0.12)
+				_fx("light", [bomb.pos + Vector3.UP * 0.25, Color(1, 0.1, 0.05), 1.2, 2.5, 0.12])
 			if bomb.t <= 0.0:
 				_explode_bomb()
 
 func _explode_bomb() -> void:
 	bomb.state = "exploded"
 	bomb.node.visible = false
+	_bomb_sync()
 	stats.explosions += 1
-	fx.explosion(bomb.pos + Vector3.UP * 0.5, true)
+	_fx("explosion", [bomb.pos + Vector3.UP * 0.5, true])
 	Sfx.at("bomb_explode", bomb.pos, 260.0, 8.0, 0.0)
 	bomb_event.emit("exploded")
 	_end_round(0, "bomb")
@@ -576,6 +745,8 @@ func _explode_bomb() -> void:
 	_shake(bomb.pos, 60.0, 1.6)
 
 func _shake(pos: Vector3, r: float, amt: float) -> void:
+	if Net.host:
+		Net.host.ev(["shake", pos, r, amt])
 	if player:
 		var cam := get_viewport().get_camera_3d()
 		if cam:
@@ -599,8 +770,8 @@ func price_of(c: Character, id: String) -> int:
 		return Weapons.GEAR[id].price
 	return Weapons.d(id).price
 
-## 返回空串表示成功，否则为失败原因
-func buy(c: Character, id: String) -> String:
+## 现在不能买的原因；能买则为空串
+func buy_error(c: Character, id: String) -> String:
 	if not can_buy(c):
 		return "不在购买时间或购买区"
 	if dm:                      # 换枪立即生效，并作为之后重生的装备
@@ -608,10 +779,7 @@ func buy(c: Character, id: String) -> String:
 			return "死亡竞赛不提供"
 		if c.has_item(id):
 			return "已拥有"
-		c.loadout[Weapons.d(id).slot] = id
-		c.give(id)
 		return ""
-	var p := price_of(c, id)
 	match id:
 		"kevlar":
 			if c.armor >= 100:
@@ -633,9 +801,18 @@ func buy(c: Character, id: String) -> String:
 					return "携带数量已满"
 			elif c.has_item(id):
 				return "已拥有"
-	if c.money < p:
-		return "资金不足"
-	c.money -= p
+	return "资金不足" if c.money < price_of(c, id) else ""
+
+## 返回空串表示成功，否则为失败原因
+func buy(c: Character, id: String) -> String:
+	var why := buy_error(c, id)
+	if why != "":
+		return why
+	if dm:
+		c.loadout[Weapons.d(id).slot] = id
+		c.give(id)
+		return ""
+	c.money -= price_of(c, id)
 	match id:
 		"kevlar":
 			c.armor = 100
@@ -652,15 +829,30 @@ func buy(c: Character, id: String) -> String:
 
 func drop_weapon(c: Character, w: Weapons.Inst) -> void:
 	var p := floor_at(c.global_position + c.aim_dir() * Vector3(1, 0, 1) * (1.1 if c.alive else 0.35))
-	var n := WeaponModel.create(w.id)
+	var n := _item_node(w.id, p, randf() * TAU)
+	_uid += 1
+	items.append({inst = w, node = n, pos = p, t = clock + 0.7, uid = _uid})
+	if Net.host:
+		Net.host.ev(item_info(items[-1]))
+	if items.size() > 24:
+		_remove_item(items[0])
+
+func _item_node(id: String, p: Vector3, yaw: float) -> Node3D:
+	var n := WeaponModel.create(id)
 	add_child(n)
 	n.global_position = p + Vector3.UP * 0.045
-	n.rotation = Vector3(0, randf() * TAU, PI / 2)
+	n.rotation = Vector3(0, yaw, PI / 2)
 	n.reset_physics_interpolation()
-	items.append({inst = w, node = n, pos = p, t = clock + 0.7})
-	if items.size() > 24:
-		items[0].node.queue_free()
-		items.pop_front()
+	return n
+
+func item_info(it: Dictionary) -> Array:
+	return ["item", it.uid, Weapons.IDS.find(it.inst.id), it.pos, it.node.rotation.y]
+
+func _remove_item(it: Dictionary) -> void:
+	items.erase(it)
+	it.node.queue_free()
+	if Net.host:
+		Net.host.ev(["item_gone", it.uid])
 
 func nearest_item(c: Character) -> Dictionary:
 	var best := {}
@@ -675,8 +867,7 @@ func nearest_item(c: Character) -> Dictionary:
 func take_item(c: Character, it: Dictionary) -> void:
 	var s: int = it.inst.data().slot
 	var old: Weapons.Inst = c.weapons[s]
-	items.erase(it)
-	it.node.queue_free()
+	_remove_item(it)
 	c.take_inst(it.inst)
 	if old:
 		drop_weapon(c, old)
@@ -702,8 +893,10 @@ func _world_ray(a: Vector3, b: Vector3) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1))
 
 func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra := false) -> void:
+	if Sfx.muted:              # 联机回滚重算：画面已经播过
+		return
 	var w := Weapons.d(id)
-	if not extra:
+	if not extra and not mirror:
 		stats.shots += 1
 		sh.rec.on_shot(id)
 		sh._shot_hit = false
@@ -721,8 +914,8 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 		var end: Vector3 = far if h.is_empty() else h.position
 		var hits := []
 		for c in chars:
-			if c.alive and c != sh and c.team != sh.team and not c in hit_chars:
-				var r := c.ray_hit(start, end)
+			if not mirror and c.alive and c != sh and c.team != sh.team and not c in hit_chars:
+				var r := c.ray_hit(start, end, _seen(c, sh))
 				if not r.is_empty():
 					r.c = c
 					hits.append(r)
@@ -748,7 +941,7 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 			break
 		final = end
 		var mat := str(h.collider.get_meta("mat", "stone"))
-		fx.impact(end, h.normal, mat, dir)
+		_fx("impact", [end, h.normal, mat, dir])
 		if seg == 0 or randf() < 0.5:
 			Sfx.at("impact_wood" if mat == "wood" else "impact_stone", end, 22.0, -6.0, 0.12)
 			if mat != "wood" and randf() < 0.14:
@@ -765,44 +958,61 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 		pen -= thick / k
 		dmg *= 0.82 * (1.0 - 0.45 * thick / reach)
 		walls += 1
-		fx.impact(back.position, back.normal, mat, dir)
+		_fx("impact", [back.position, back.normal, mat, dir])
 		start = back.position + dir * 0.01
 		traveled += thick
 	var supp := id == "r4" or id == "u45"
-	var mz := sh.model.muzzle_world()
-	if sh.is_player and sh.controller and sh.controller.has_method("muzzle_world"):
+	var gunpoint := sh.model.muzzle_world()    # 别人看到的枪口；自己用第一人称枪口
+	var mz := gunpoint
+	if sh.is_local() and sh.controller and sh.controller.has_method("muzzle_world"):
 		mz = sh.controller.muzzle_world()
 	if extra:                  # 霰弹的其余弹丸：只画少量曳光
 		if randf() < 0.35:
-			fx.tracer(mz, final)
+			_fx("tracer", [mz, final], [gunpoint, final])
 		return
-	fx.muzzle(mz, dir, {"n96": 1.7, "s12": 1.6, "hawk": 1.3, "k47": 1.15}.get(id, 0.9), supp)
+	var big: float = {"n96": 1.7, "s12": 1.6, "hawk": 1.3, "k47": 1.15}.get(id, 0.9)
+	_fx("muzzle", [mz, dir, big, supp], [gunpoint, dir, big, supp])
 	if not supp or randf() < 0.4:
-		fx.tracer(mz, final)
+		_fx("tracer", [mz, final], [gunpoint, final])
+	if mirror:
+		return
 	# 子弹掠过：机器人警觉，玩家听到呼啸
 	for c in chars:
 		if c.alive and c.team != sh.team and not c in hit_chars:
 			var near := Geometry3D.get_closest_point_to_segment(c.eye(), from, final)
 			if near.distance_to(c.eye()) < 1.6 and near.distance_to(from) > 2.0:
-				if c.is_player:
-					Sfx.at("whiz", near, 12.0, -2.0, 0.1)
+				if c.is_local():
+					Sfx.play("whiz", near, 12.0, -2.0, 0.1)
+				elif c.is_player:
+					Net.host.ev(["snd", "whiz", near, 12.0, -2.0, 0.1], c.peer)
 				elif c.controller:
 					c.controller.on_threat(sh.global_position, sh)
 
+## 开枪者看到的目标姿势：联机玩家按其画面时刻回溯，其余取当前
+func _seen(c: Character, by: Character) -> Array:
+	return Net.host.pose(c, by.view) if Net.host and by.view > 0.0 else []
+
 func _hit_feedback(_sh: Character, c: Character, r: Dictionary, dir: Vector3) -> void:
+	var sk := Net.unskip()
 	c.model.on_hurt()
+	if Net.host:
+		Net.host.ev(["flinch", c.cid])
 	if r.group == 0:
 		if c.helmet:
-			fx.helmet_spark(r.pos, dir)
+			_fx("helmet_spark", [r.pos, dir])
 			Sfx.at("hit_helmet", r.pos, 45.0, 0.0)
 		else:
 			Sfx.at("hit_head", r.pos, 45.0, 0.0)
-		fx.blood(r.pos, dir, 1.0)
+		_fx("blood", [r.pos, dir, 1.0])
 	else:
-		fx.blood(r.pos, dir, 0.4)
+		_fx("blood", [r.pos, dir, 0.4])
 		Sfx.at("hit_flesh", r.pos, 24.0, -4.0)
+	Net.skip = sk
 
 func knife_attack(c: Character, heavy: bool) -> void:
+	if mirror:                 # 是否砍中由房主决定，结果随后就到
+		return
+	var sk := Net.unskip()
 	var a := c.eye()
 	var b := a + c.aim_dir() * Character.KNIFE_RANGE
 	var h := _world_ray(a, b)
@@ -812,7 +1022,10 @@ func knife_attack(c: Character, heavy: bool) -> void:
 	var bd := 9.0
 	for e in chars:
 		if e.alive and e.team != c.team:
-			var ax := e.global_position + Vector3(0, 0.5, 0)
+			var pose := _seen(e, c)
+			if pose.is_empty():
+				pose = [e.global_position, e.yaw]
+			var ax: Vector3 = pose[0] + Vector3(0, 0.5, 0)
 			var p := Geometry3D.get_closest_points_between_segments(a, b, ax, ax + Vector3(0, 1.1, 0))
 			if p[0].distance_to(p[1]) < 0.5 and a.distance_to(p[0]) < bd:
 				bd = a.distance_to(p[0])
@@ -823,15 +1036,21 @@ func knife_attack(c: Character, heavy: bool) -> void:
 		var behind := facing.dot(to) > 0.6
 		var dmg := (180 if behind else 65) if heavy else (90 if behind else 40)
 		Sfx.at("knife_hit", best.chest_pos(), 20.0)
-		fx.blood(best.chest_pos(), to, 0.8)
+		_fx("blood", [best.chest_pos(), to, 0.8])
 		damage(best, c, dmg, "knife", 1, to)
 	elif not h.is_empty():
 		Sfx.at("impact_stone", b, 14.0, -8.0)
-		fx.impact(b, h.normal, str(h.collider.get_meta("mat", "stone")), c.aim_dir())
+		_fx("impact", [b, h.normal, str(h.collider.get_meta("mat", "stone")), c.aim_dir()])
+	Net.skip = sk
 
 func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vector3, wallbang := false) -> void:
-	if not v.alive or dmg <= 0 or state == State.OVER:
+	if mirror or not v.alive or dmg <= 0 or state == State.OVER:
 		return
+	var sk := Net.unskip()
+	_damage(v, a, dmg, id, grp, dir, wallbang)
+	Net.skip = sk
+
+func _damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vector3, wallbang: bool) -> void:
 	if a and v.spawn_protect > 0.0:
 		return
 	var hpd := float(dmg)
@@ -848,6 +1067,8 @@ func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vec
 		a.rec.on_damage(id, real)
 	var src := a.global_position if a else v.global_position - dir * 3.0
 	v.hurt.emit(real, src)
+	if v.peer > 1 and Net.host:
+		Net.host.ev(["hurt", real, src], v.peer)
 	if a:
 		damaged.emit(v, a, int(hpd), grp == 0)
 	if a and v.controller and v.controller.has_method("on_threat"):
@@ -887,6 +1108,8 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 	v.helmet = false
 	v.kit = false
 	Sfx.at("death", v.global_position, 26.0, -3.0, 0.1)
+	if Net.host:
+		Net.host.ev(["kill", v.cid, a.cid if a else -1, id, head, wallbang, assist.cid if assist else -1, dir])
 	killed.emit({victim = v, attacker = a, weapon = id, head = head, wall = wallbang, assist = assist})
 	if not free_buy():
 		brain[v.team].on_ally_down(v)
@@ -894,7 +1117,18 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 # ---------- 投掷物 ----------
 
 func throw_nade(c: Character, id: String, pos: Vector3, vel: Vector3) -> void:
+	if mirror:
+		return
+	var sk := Net.unskip()
+	_uid += 1
+	if Net.host:
+		Net.host.ev(["nade", _uid, id, pos, vel, c.cid])
+	Net.skip = sk
+	_spawn_nade(c, id, pos, vel, _uid)
+
+func _spawn_nade(c: Character, id: String, pos: Vector3, vel: Vector3, uid: int) -> void:
 	var n := Nade.new()
+	n.uid = uid
 	n.id = id
 	n.vel = vel
 	n.thrower = c
@@ -905,9 +1139,11 @@ func throw_nade(c: Character, id: String, pos: Vector3, vel: Vector3) -> void:
 
 func nade_pop(n: Nade) -> void:
 	var p := n.global_position
+	if Net.host:
+		Net.host.ev(["nade_gone", n.uid])
 	match n.id:
 		"he":
-			fx.explosion(p, false)
+			_fx("explosion", [p, false])
 			Sfx.at("he_explode", p, 150.0, 5.0)
 			_shake(p, 18.0, 0.7)
 			noise(p, 45.0, n.thrower)
@@ -918,7 +1154,7 @@ func nade_pop(n: Nade) -> void:
 				if d < 9.0 and _clear(p + Vector3.UP * 0.1, c.chest_pos()):
 					damage(c, n.thrower, int(98.0 * exp(-d * d / 18.0)), "he", 1, (c.chest_pos() - p).normalized())
 		"flash":
-			fx.flash_burst(p)
+			_fx("flash_burst", [p])
 			Sfx.at("flash_explode", p, 110.0, 3.0)
 			for c in chars:
 				if not c.alive:
@@ -937,6 +1173,8 @@ func nade_pop(n: Nade) -> void:
 			var gp := floor_at(p)
 			smokes.append({pos = gp + Vector3.UP * 1.3, born = clock, end = clock + 18.0})
 			fx.smoke_cloud(gp, 18.0)
+			if Net.host:
+				Net.host.ev(["smoke", gp, 18.0])
 			Sfx.at("smoke_pop", p, 50.0)
 
 func _clear(a: Vector3, b: Vector3) -> bool:
@@ -963,6 +1201,8 @@ func visible_between(a: Vector3, b: Vector3) -> bool:
 	return not smoke_blocks(a, b) and _clear(a, b)
 
 func noise(pos: Vector3, radius: float, src: Character) -> void:
+	if mirror:
+		return
 	for c in chars:
 		if c.alive and c.team != src.team and c.controller and c.controller.has_method("on_noise"):
 			if c.global_position.distance_to(pos) < radius:
@@ -970,3 +1210,32 @@ func noise(pos: Vector3, radius: float, src: Character) -> void:
 
 func mark_spotted(c: Character) -> void:
 	spotted[c] = clock + 1.2
+
+# ---------- 玩家请求（加入者在 NetGame 里改为发给房主） ----------
+
+const ORDERS := [["follow", -1, "跟我来"], ["site", 0, "去 A 点"], ["site", 1, "去 B 点"], ["hold", -1, "原地防守"], ["free", -1, "自由行动"]]
+
+func order(c: Character, i: int) -> void:
+	if free_buy() or not c.alive or state not in [State.LIVE, State.FREEZE] or clock < c.get_meta("order_cd", 0.0) or team_chars(c.team).size() < 2:
+		return
+	c.set_meta("order_cd", clock + 0.8)
+	say_radio(c, ORDERS[i][2])
+	brain[c.team].command(c, ORDERS[i][0], ORDERS[i][1])
+
+func say_radio(c: Character, text: String) -> void:
+	radio.emit(c, text)
+	if Net.host:
+		for o in chars:
+			if o.peer > 1 and o.team == c.team:
+				Net.host.ev(["radio", c.cid, text], o.peer)
+
+func drop_held(c: Character) -> void:
+	if c.alive and not is_frozen():
+		c.drop_current()
+
+## 联机预测，仅 NetGame 使用
+func predict(c: Character, dt: float) -> void:
+	c.step(dt)
+
+func puppet_tick(_c: Character, _dt: float) -> void:
+	pass

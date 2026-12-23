@@ -1,0 +1,576 @@
+extends Node
+## 局域网联机：搜索房间、连接、房间状态、消息收发。
+## 房主的机器运行完整规则；加入者只发操作（Cmd）和请求，收状态与事件。
+
+signal lobby_changed
+signal rooms_changed
+signal connected
+signal lost(reason: String)                 # 连接失败、被拒绝、掉线、房间关闭
+signal chat(who: String, team: int, text: String)
+signal match_begin                          # 载入地图
+signal match_init(data: Dictionary)         # 加入者：完整现状，可以进场
+signal match_back                           # 回到房间
+
+const PORT := 24680
+const FIND_PORTS: Array[int] = [24690, 24691, 24692]
+const MAGIC := "RedSand"
+const MAX_PLAYERS := 10
+const CH_MSG := 1
+const CH_FAST := 2
+const TICK := 1.0 / 64.0
+
+enum Mode { OFF, HOST, CLIENT }
+
+var mode := Mode.OFF
+var version: String = ProjectSettings.get_setting("application/config/version")
+var peer: ENetMultiplayerPeer
+var port := PORT
+var lobby := {}            # {room, map, dm, minutes, per_team, diff, bots, started, players:[{peer, name, team, ready, ping}]}
+var rooms := {}            # "ip:port" -> {ip, port, room, map, dm, n, started, v, t}
+var host: NetHost          # 房主正在进行的对局
+var client: NetGame        # 加入者正在进行的对局
+var skip := 0              # 正在执行该玩家的命令：他已自行预测的声音与特效不再发给他
+var driving := 0           # 正在执行谁的命令
+var tick := 0              # 房主时间，单位为物理帧，跨对局递增
+var joined_ip := ""
+
+var _udp: PacketPeerUDP    # 房主：应答搜索；其他人：发出搜索
+var _finding := false
+var _find_t := 0.0
+var _ping_t := 0.0
+var _links := {}           # 当前连着的编号
+var _waiting := 0.0        # 等待连接或等待房主接纳的剩余时间
+var _greeted := false
+
+# 模拟较差的网络，仅测试使用
+var sim_lag := 0.0         # 单程毫秒
+var sim_jitter := 0.0
+var sim_loss := 0.0
+var _late: Array = []
+var _late_order := 0.0
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	process_physics_priority = -1000
+
+func active() -> bool:
+	return mode != Mode.OFF
+
+func is_host() -> bool:
+	return mode == Mode.HOST
+
+func my_id() -> int:
+	return peer.get_unique_id() if peer else 0
+
+func me() -> Dictionary:
+	return player(my_id())
+
+func player(id: int) -> Dictionary:
+	for p: Dictionary in lobby.get("players", []):
+		if p.peer == id:
+			return p
+	return {}
+
+## 以下内容不在加入者的预测范围内，所有人都要收到。用法：var s := unskip() … skip = s
+func unskip() -> int:
+	var s := skip
+	skip = 0
+	return s
+
+# ---------- 开房与加入 ----------
+
+func clean_name(s: String, fallback := "玩家") -> String:
+	var o := ""
+	for ch in s.strip_edges():
+		if ch.unicode_at(0) >= 32 and ch.unicode_at(0) != 127:
+			o += ch
+	o = o.substr(0, 12).strip_edges()
+	return o if o != "" else fallback
+
+func _unique(n: String) -> String:
+	var used: Array = lobby.players.map(func(p: Dictionary) -> String: return p.name)
+	var r := n
+	var i := 2
+	while r in used:
+		r = "%s(%d)" % [n.substr(0, 9), i]
+		i += 1
+	return r
+
+## 返回空串表示成功
+func open_room() -> String:
+	close()
+	peer = ENetMultiplayerPeer.new()
+	var err := ERR_CANT_CREATE
+	for i in 5:
+		port = PORT + i
+		err = peer.create_server(port, MAX_PLAYERS + 2, 3)
+		if err == OK:
+			break
+	if err != OK:
+		peer = null
+		return "无法创建房间：端口 %d 被占用" % PORT
+	peer.peer_connected.connect(func(id: int) -> void: _links[id] = true)
+	peer.peer_disconnected.connect(_on_gone)
+	mode = Mode.HOST
+	var n := clean_name(Settings.player_name)
+	lobby = {room = n + " 的房间", map = Settings.map_id, dm = Settings.net_dm, minutes = Settings.dm_minutes, per_team = Settings.bots_per_team, diff = Settings.difficulty,
+		bots = Settings.net_bots, started = false, players = [{peer = 1, name = n, team = mini(Settings.team, 1), ready = true, ping = 0}]}
+	_udp = PacketPeerUDP.new()
+	for p in FIND_PORTS:
+		if _udp.bind(p) == OK:
+			break
+	lobby_changed.emit()
+	return ""
+
+func join_room(address: String) -> String:
+	close()
+	address = address.strip_edges().replace("：", ":")
+	var at := address.split(":")
+	var p := PORT
+	if at.size() == 2:
+		if not at[1].is_valid_int() or int(at[1]) < 1 or int(at[1]) > 65535:
+			return "端口不正确"
+		p = int(at[1])
+	if at.size() > 2 or not at[0].is_valid_ip_address():
+		return "请输入房主的 IP 地址，例如 192.168.1.5"
+	peer = ENetMultiplayerPeer.new()
+	if peer.create_client(at[0], p, 3) != OK:
+		peer = null
+		return "无法连接 " + address
+	peer.peer_connected.connect(func(id: int) -> void: _links[id] = true)
+	peer.peer_disconnected.connect(_on_gone)
+	mode = Mode.CLIENT
+	joined_ip = at[0]
+	_greeted = false
+	_waiting = 6.0
+	return ""
+
+## 离开或关闭房间
+func close() -> void:
+	if peer:
+		if peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED and mode == Mode.HOST:
+			_post(["bye", "房主关闭了房间"], 0)
+			peer.host.flush()
+		peer.close()
+	peer = null
+	mode = Mode.OFF
+	host = null
+	client = null
+	lobby = {}
+	_late.clear()
+	_links.clear()
+	skip = 0
+	driving = 0
+	stop_find()
+
+func _fail(why: String) -> void:
+	close()
+	lost.emit(why)
+
+func _on_gone(id: int) -> void:
+	_links.erase(id)
+	if mode == Mode.CLIENT:
+		_fail.call_deferred("与房主的连接已断开")
+		return
+	_drop.call_deferred(id)
+
+func _drop(id: int) -> void:
+	var p := player(id)
+	if p.is_empty():
+		return
+	lobby.players.erase(p)
+	if host:
+		host.on_leave(id)
+	say_system("%s 离开了" % p.name)
+	push_lobby()
+
+# ---------- 房间（房主） ----------
+
+func push_lobby() -> void:
+	if mode != Mode.HOST:
+		return
+	_post(["lobby", lobby], 0)
+	lobby_changed.emit()
+
+func set_option(k: String, v: Variant) -> void:
+	lobby[k] = v
+	push_lobby()
+
+func count(team: int) -> int:
+	return lobby.players.filter(func(p: Dictionary) -> bool: return p.team == team).size()
+
+func all_ready() -> bool:
+	return lobby.get("players", []).all(func(p: Dictionary) -> bool: return p.ready)
+
+func start_match() -> void:
+	if mode != Mode.HOST:
+		return
+	lobby.started = true
+	host = null
+	for p: Dictionary in lobby.players:
+		p.loaded = false
+		_patience(p.peer, true)
+	push_lobby()
+	_post(["begin"], 0)
+	match_begin.emit()
+
+func all_loaded() -> bool:
+	return lobby.players.all(func(p: Dictionary) -> bool: return p.get("loaded", false))
+
+func end_match() -> void:
+	host = null
+	lobby.started = false
+	for p: Dictionary in lobby.players:
+		p.ready = p.peer == 1
+		_patience(p.peer, false)
+	_post(["back"], 0)
+	push_lobby()
+	match_back.emit()
+
+## 载入地图会卡住几秒，期间放宽掉线判定
+func _patience(id: int, long: bool) -> void:
+	if peer == null or not _links.has(id):
+		return
+	var q := peer.get_peer(id)
+	if q:
+		if long:
+			q.set_timeout(64, 60000, 90000)
+		else:
+			q.set_timeout(32, 6000, 12000)
+
+# ---------- 房间（所有人） ----------
+
+func set_team(t: int) -> void:
+	if mode == Mode.HOST:
+		_set_team(1, t)
+	else:
+		send(["team", t])
+
+func _set_team(id: int, t: int) -> void:
+	var p := player(id)
+	if p.is_empty() or lobby.started or p.team == t or count(t) >= 5:
+		return
+	p.team = t
+	push_lobby()
+
+func set_ready(on: bool) -> void:
+	send(["ready", on])
+
+func say(text: String) -> void:
+	text = clean_text(text)
+	if text == "":
+		return
+	if mode == Mode.HOST:
+		_relay(1, text)
+	else:
+		send(["chat", text])
+
+func clean_text(s: String) -> String:
+	return s.replace("\n", " ").replace("\r", " ").replace("\t", " ").strip_edges().substr(0, 80)
+
+func _relay(id: int, text: String) -> void:
+	var p := player(id)
+	if p.is_empty():
+		return
+	var t: int = p.team
+	if host and host.game.by_peer(id):
+		t = host.game.by_peer(id).team
+	_post(["chat", p.name, t, text], 0)
+	chat.emit(p.name, t, text)
+
+func say_system(text: String) -> void:
+	_post(["chat", "", -1, text], 0)
+	chat.emit("", -1, text)
+
+## 加入者：地图已载入
+func loaded() -> void:
+	if mode == Mode.HOST:
+		var p := me()
+		p.loaded = true
+	else:
+		send(["loaded"])
+
+## 本机在局域网中的地址
+func addresses() -> Array[String]:
+	var a: Array[String] = []
+	for ip in IP.get_local_addresses():
+		if ip.contains(":") or ip.begins_with("127.") or ip.begins_with("169.254."):
+			continue
+		if ip.begins_with("192.168."):
+			a.push_front(ip)
+		else:
+			a.append(ip)
+	return a
+
+# ---------- 收发 ----------
+
+## 发给房主
+func send(m: Array) -> void:
+	if mode == Mode.CLIENT:
+		_post(m, 1)
+
+## 可靠消息；to 为 0 时发给所有人
+func _post(m: Array, to: int) -> void:
+	var b := PackedByteArray([0])
+	b.append_array(var_to_bytes(m))
+	_send(b, to, true)
+
+func post_raw(b: PackedByteArray, to: int, reliable: bool) -> void:
+	_send(b, to, reliable)
+
+func _send(b: PackedByteArray, to: int, reliable: bool) -> void:
+	if peer == null or peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return
+	if sim_lag > 0.0 or sim_loss > 0.0:
+		if not reliable and randf() < sim_loss:
+			return
+		var at := Time.get_ticks_msec() + sim_lag + randf() * sim_jitter + (sim_lag * 2.0 if reliable and randf() < sim_loss else 0.0)
+		if reliable:
+			at = maxf(at, _late_order)
+			_late_order = at
+		_late.append([at, b, to, reliable])
+		return
+	_put(b, to, reliable)
+
+func _put(b: PackedByteArray, to: int, reliable: bool) -> void:
+	if mode == Mode.HOST:
+		if to == 0:
+			for p: Dictionary in lobby.players:
+				if p.peer != 1:
+					_put(b, p.peer, reliable)
+			return
+		if not _links.has(to):
+			return
+	peer.set_target_peer(to)
+	peer.transfer_channel = CH_MSG if reliable else CH_FAST
+	peer.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE if reliable else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE
+	peer.put_packet(b)
+
+func _process(dt: float) -> void:
+	_find_tick(dt)
+
+func _physics_process(dt: float) -> void:
+	tick += 1
+	if peer == null:
+		return
+	peer.poll()
+	if peer == null:
+		return
+	if not _late.is_empty():
+		var now := Time.get_ticks_msec()
+		for l: Array in _late.filter(func(x: Array) -> bool: return x[0] <= now):
+			_put(l[1], l[2], l[3])
+		_late = _late.filter(func(x: Array) -> bool: return x[0] > now)
+	var st := peer.get_connection_status()
+	if mode == Mode.CLIENT:
+		if st == MultiplayerPeer.CONNECTION_CONNECTED and not _greeted:
+			_greeted = true
+			_waiting = 6.0
+			_patience(1, false)
+			send(["hello", version, clean_name(Settings.player_name)])
+		if _waiting > 0.0:
+			_waiting -= dt
+			if _waiting <= 0.0 or st == MultiplayerPeer.CONNECTION_DISCONNECTED:
+				_fail("连接不上房主。请确认两台电脑在同一个网络，并且房主的防火墙允许了本游戏")
+				return
+	while peer and peer.get_available_packet_count() > 0:
+		var from := peer.get_packet_peer()
+		var b := peer.get_packet()
+		if b.is_empty():
+			continue
+		match b[0]:
+			0:
+				var m: Variant = bytes_to_var(b.slice(1))
+				if m is Array and not m.is_empty() and m[0] is String:
+					if mode == Mode.HOST:
+						_from_client(from, m)
+					elif from == 1:
+						_from_host(m)
+			1:
+				if host:
+					host.on_cmds(from, b)
+			2:
+				if client:
+					client.on_snapshot(b)
+			3:
+				if client:
+					client.on_events(b)
+	if mode == Mode.HOST:
+		_ping_t -= dt
+		if _ping_t <= 0.0:
+			_ping_t = 1.0
+			for p: Dictionary in lobby.players:
+				if _links.has(p.peer):
+					p.ping = int(peer.get_peer(p.peer).get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
+
+func _is(m: Array, types: Array) -> bool:
+	if m.size() != types.size() + 1:
+		return false
+	for i in types.size():
+		if typeof(m[i + 1]) != types[i]:
+			return false
+	return true
+
+func _from_client(from: int, m: Array) -> void:
+	var p := player(from)
+	if p.is_empty():
+		if m[0] == "hello" and _is(m, [TYPE_STRING, TYPE_STRING]):
+			_welcome(from, m[1], m[2])
+		return
+	match m[0]:
+		"team":
+			if _is(m, [TYPE_INT]) and m[1] in [0, 1]:
+				_set_team(from, m[1])
+		"ready":
+			if _is(m, [TYPE_BOOL]):
+				p.ready = m[1]
+				push_lobby()
+		"chat":
+			var now := Time.get_ticks_msec()
+			if _is(m, [TYPE_STRING]) and now - int(p.get("said", -9999)) > 400:      # 防刷屏
+				p.said = now
+				var t := clean_text(m[1])
+				if t != "":
+					_relay(from, t)
+		"loaded":
+			if lobby.started and not p.get("loaded", false):
+				p.loaded = true
+				_patience(from, false)
+				if host:
+					host.on_loaded(from)
+		_:
+			if host:
+				host.on_request(from, m)
+
+func _welcome(from: int, v: String, n: String) -> void:
+	var why := ""
+	if v != version:
+		why = "版本不一致：房主是 %s，你是 %s" % [version, v.substr(0, 12)]
+	elif lobby.players.size() >= MAX_PLAYERS:
+		why = "房间已满"
+	if why != "":
+		_direct(["no", why], from)
+		get_tree().create_timer(0.5, true).timeout.connect(func() -> void:
+			if mode == Mode.HOST and peer and player(from).is_empty() and _links.has(from):
+				peer.disconnect_peer(from))
+		return
+	n = _unique(clean_name(n))
+	lobby.players.append({peer = from, name = n, team = 0 if count(0) <= count(1) else 1, ready = false, ping = 0, loaded = false})
+	_patience(from, lobby.started)
+	_direct(["yes"], from)
+	push_lobby()
+	say_system("%s 加入了房间" % n)
+	if lobby.started:
+		_direct(["begin"], from)
+
+func _direct(m: Array, to: int) -> void:
+	_post(m, to)
+
+func _from_host(m: Array) -> void:
+	match m[0]:
+		"yes":
+			_waiting = 0.0
+			connected.emit()
+		"no":
+			_fail(str(m[1]))
+		"bye":
+			_fail(str(m[1]))
+		"lobby":
+			if m[1] is Dictionary and m[1].has_all(["room", "map", "dm", "minutes", "per_team", "diff", "bots", "started", "players"]):
+				lobby = m[1]
+				lobby_changed.emit()
+		"chat":
+			if _is(m, [TYPE_STRING, TYPE_INT, TYPE_STRING]):
+				chat.emit(m[1], clampi(m[2], -1, 1), m[3])
+		"begin":
+			client = null
+			_patience(1, true)
+			match_begin.emit()
+		"init":
+			if m[1] is Dictionary:
+				_patience(1, false)
+				match_init.emit(m[1])
+		"back":
+			client = null
+			_patience(1, false)
+			match_back.emit()
+
+# ---------- 搜索房间 ----------
+
+func start_find() -> void:
+	if mode != Mode.OFF:
+		return
+	stop_find()
+	_udp = PacketPeerUDP.new()
+	if _udp.bind(0) != OK:
+		_udp = null
+		return
+	_udp.set_broadcast_enabled(true)
+	_finding = true
+	_find_t = 0.0
+	rooms.clear()
+
+func stop_find() -> void:
+	if mode == Mode.HOST:         # 此时端口用于应答搜索
+		return
+	_finding = false
+	if _udp:
+		_udp.close()
+		_udp = null
+
+func _find_tick(dt: float) -> void:
+	if _udp == null:
+		return
+	if mode == Mode.HOST:
+		while _udp and _udp.get_available_packet_count() > 0:
+			var q := _udp.get_packet()
+			if q.get_string_from_utf8() != MAGIC + "?":
+				continue
+			_udp.set_dest_address(_udp.get_packet_ip(), _udp.get_packet_port())
+			_udp.put_packet((MAGIC + "!" + JSON.stringify({room = lobby.room, map = lobby.map, dm = lobby.dm, n = lobby.players.size(), started = lobby.started, v = version, port = port})).to_utf8_buffer())
+		return
+	if not _finding:
+		return
+	_find_t -= dt
+	if _find_t <= 0.0:
+		_find_t = 1.0
+		var to := {"255.255.255.255": 1, "127.0.0.1": 1}
+		for ip in addresses():                    # 有多块网卡时，全局广播只走其中一块
+			to[ip.get_slice(".", 0) + "." + ip.get_slice(".", 1) + "." + ip.get_slice(".", 2) + ".255"] = 1
+		for ip: String in to:
+			for p in FIND_PORTS:
+				_udp.set_dest_address(ip, p)
+				_udp.put_packet((MAGIC + "?").to_utf8_buffer())
+	var ch := false
+	while _udp.get_available_packet_count() > 0:
+		var s := _udp.get_packet().get_string_from_utf8()
+		var ip := _udp.get_packet_ip()
+		if not s.begins_with(MAGIC + "!"):
+			continue
+		var d: Variant = JSON.parse_string(s.substr(MAGIC.length() + 1))
+		if not d is Dictionary or not d.has_all(["room", "map", "dm", "n", "started", "v", "port"]):
+			continue
+		# 同一房间可能经由本机地址和网卡地址各答复一次
+		if ip == "127.0.0.1" and rooms.values().any(func(r: Dictionary) -> bool: return r.port == int(d.port) and r.ip in addresses()):
+			continue
+		if ip in addresses():
+			rooms.erase("127.0.0.1:%d" % int(d.port))
+		var k := "%s:%d" % [ip, int(d.port)]
+		var r := {ip = ip, port = int(d.port), room = str(d.room).substr(0, 20), map = str(d.map), dm = bool(d.dm), n = int(d.n), started = bool(d.started), v = str(d.v).substr(0, 12), t = Time.get_ticks_msec()}
+		if rooms.has(k):
+			var o: Dictionary = rooms[k]
+			o.t = r.t
+			ch = ch or o.hash() != r.hash()
+		else:
+			ch = true
+		rooms[k] = r
+	for k: String in rooms.keys():
+		if Time.get_ticks_msec() - rooms[k].t > 3500:
+			rooms.erase(k)
+			ch = true
+	if ch:
+		rooms_changed.emit()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_EXIT_TREE:
+		close()

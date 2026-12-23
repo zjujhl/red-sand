@@ -18,6 +18,7 @@ var _cat := -1
 var _heads: Array = []
 var _cols: Array = []
 var _title: Label
+var _seen := []
 
 class Card extends Button:
 	var id := ""
@@ -183,8 +184,11 @@ func _process(_dt: float) -> void:
 	if not game.can_buy(pc.c):
 		close()
 		return
-	if not game.dm:
-		_money.text = "$ %d" % pc.c.money
+	var c := pc.c
+	var now := [c.money, c.armor, c.helmet, c.kit, c.nades.size(), c.weapons[0].id if c.weapons[0] else "", c.weapons[1].id if c.weapons[1] else ""]
+	if now != _seen:            # 联机时买到的东西稍后才到
+		_seen = now
+		_refresh()
 
 func _input(ev: InputEvent) -> void:
 	if not visible or not (ev is InputEventKey) or not ev.pressed or ev.echo:

@@ -187,7 +187,7 @@ func command(who: Character, kind: String, z := -1) -> void:
 	var bots := _bots()
 	if bots.is_empty():
 		return
-	order = {} if kind in ["free", "site"] else {kind = kind, at = {}, yaw = {}, t = game.clock}
+	order = {} if kind in ["free", "site"] else {kind = kind, at = {}, yaw = {}, t = game.clock, who = who}
 	if kind == "hold":
 		for c in bots:
 			order.at[c] = c.global_position
@@ -223,7 +223,7 @@ func command(who: Character, kind: String, z := -1) -> void:
 		for c in bots:
 			if c.global_position.distance_to(who.global_position) < say.global_position.distance_to(who.global_position):
 				say = c
-	game.radio.emit(say, REPLIES[kind].pick_random())
+	game.say_radio(say, REPLIES[kind].pick_random())
 
 func on_staged(c: Character) -> void:
 	staged[c] = true
