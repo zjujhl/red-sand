@@ -87,7 +87,11 @@ func muzzle_world() -> Vector3:
 	var k := tan(deg_to_rad(cam.fov * 0.5)) / tan(deg_to_rad(WeaponModel.FP_FOV * 0.5))
 	return cam.global_transform * Vector3(p.x * k, p.y * k, p.z)
 
+static var force_captured := false   # 仅供无头测试
+
 func captured() -> bool:
+	if force_captured:
+		return not ui_block and not get_tree().paused
 	return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
 func _unhandled_input(ev: InputEvent) -> void:

@@ -126,3 +126,54 @@ func set_fight() -> void:
 	for k in 12:
 		await get_tree().process_frame
 	await snap("smoke_dead")
+
+func set_views() -> void:
+	var g := await begin(1)
+	for c in g.chars:
+		if c != g.player:
+			c.controller = null
+			c.cmd = Cmd.new()
+	g.state = Game.State.LIVE
+	g.time_left = 95.0
+	var m := g.map
+	# 狙击开镜看长道
+	g.player.give("n96")
+	g.player.draw_t = 0.0
+	var e := g.team_chars(0)[1]
+	var s: Dictionary = m.hold_spots(0)[0]
+	place(g, s.pos, s.look + Vector3.UP * 1.3)
+	e.global_position = m.floor_at_dbg(s.look) if m.has_method("floor_at_dbg") else Vector3(s.look.x, m.floor_height(s.look), s.look.z)
+	g.player.zoom = 1
+	await frames(12)
+	await snap("scope")
+	# 隧道内面对敌人
+	g.player.zoom = 0
+	g.player.give("r4")
+	g.player.draw_t = 0.0
+	main.pc.vm._t_draw = 1.0
+	var a := Vector3(9.0, 0, 50.0)
+	place(g, a, a + Vector3(0, 1.4, 12))
+	e.global_position = a + Vector3(0.6, 0, 9)
+	e.cmd.yaw = 0.0
+	e.give("k47")
+	await frames(8)
+	await snap("tunnel")
+	# 换弹中段
+	g.player.inst().ammo = 3
+	g.player.start_reload()
+	for i in 22:
+		await get_tree().process_frame
+	await snap("reload")
+	# 连发 + 受伤 + 闪光尾段
+	g.player.reload_t = 0.0
+	g.player.inst().ammo = 30
+	main.pc._on_fired("r4")
+	g.fire_bullet(g.player, g.player.eye(), g.player.aim_dir(), "r4")
+	g.damage(g.player, e, 60, "k47", 1, Vector3(0, 0, -1))
+	await frames(1)
+	await snap("hurt")
+	# 观战
+	g.damage(g.player, e, 500, "k47", 0, Vector3(0, 0, -1))
+	main.pc._dead_t = 3.0
+	await frames(14)
+	await snap("spectate")

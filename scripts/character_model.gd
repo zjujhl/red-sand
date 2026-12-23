@@ -30,6 +30,7 @@ func _m(parent: Node3D, mesh: Mesh, pos: Vector3, mat: Material, rot := Vector3.
 	mi.position = pos
 	mi.rotation = rot
 	mi.material_override = mat
+	mi.ignore_occlusion_culling = true    # 遮挡剔除有一帧延迟，敌人不能晚出现
 	parent.add_child(mi)
 	_parts.append(mi)
 	return mi

@@ -14,12 +14,13 @@ var fullscreen := true
 var vsync := false
 var crosshair_color := 0
 var crosshair_dynamic := true
+var show_fps := true
 var difficulty := 1
 var team := 2               # 0 T 1 CT 2 随机
 var bots_per_team := 5
 
 const CROSS_COLORS: Array[Color] = [Color(0.35, 1.0, 0.45), Color(0.3, 0.95, 1.0), Color(1.0, 0.95, 0.35), Color(1.0, 0.45, 0.9), Color.WHITE]
-const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "difficulty", "team", "bots_per_team"]
+const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "difficulty", "team", "bots_per_team"]
 
 func _ready() -> void:
 	_bind_inputs()

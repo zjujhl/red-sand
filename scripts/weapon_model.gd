@@ -310,6 +310,7 @@ static func create(gid: String, fp := false) -> WeaponModel:
 func _add(m: Mesh, fp: bool) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = m
+	mi.ignore_occlusion_culling = true
 	if fp:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.layers = FP_LAYER

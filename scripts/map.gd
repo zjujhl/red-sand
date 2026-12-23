@@ -580,6 +580,10 @@ func _dress_run(b: Dictionary, side: int, s: int, n: int, roofed: bool) -> void:
 		_batch.box("plaster", p + Vector3(0, base + 0.21, 0), _abs_size(bs, Vector3(len, 0.42, 0.16)), stone, 0.03)
 		_batch.box("plaster", p + Vector3(0, base + 0.44, 0), _abs_size(bs, Vector3(len, 0.05, 0.2)), stone * Color(1.1, 1.1, 1.1, 0), 0.0)
 	if roofed:
+		# 木立柱遮住相邻房屋的刷色分界，并与顶梁呼应
+		for sx: float in [-1.0, 1.0]:
+			_part("wood", p, bs, Vector3(sx * len * 0.5, ROOF_Y * 0.5, 0.05), Vector3(0.24, ROOF_Y, 0.16), WOOD_DARK * 1.2, 0.02)
+			_part("plaster", p, bs, Vector3(sx * len * 0.5, 0.2, 0.07), Vector3(0.36, 0.4, 0.24), Color(STONE, 0.0), 0.03)
 		return
 	# 腰线
 	if b.y > 6.0 and not SIGNS.any(func(g: Array) -> bool: return not g[5] and g[3] > 1.2 and Vector2(g[1].x - p.x, g[1].z - p.z).length() < len * 0.5 + 1.0 and absf((g[1] - p).dot(out)) < 0.5):
@@ -1530,7 +1534,7 @@ func _build_light() -> void:
 	environment.fog_density = 0.0022
 	environment.fog_sky_affect = 0.0
 	environment.fog_aerial_perspective = 0.4
-	environment.volumetric_fog_density = 0.0035
+	environment.volumetric_fog_density = 0.002
 	environment.volumetric_fog_albedo = Color(1.0, 0.92, 0.8)
 	environment.volumetric_fog_anisotropy = 0.5
 	environment.volumetric_fog_length = 60.0

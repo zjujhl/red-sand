@@ -116,6 +116,8 @@ func _draw() -> void:
 	_topbar(s)
 	_feed(s)
 	_messages(c, s)
+	if Settings.show_fps:
+		_text(Vector2(s.x * 0.5 + 330, 34), "%d FPS" % Engine.get_frames_per_second(), 14, UiKit.DIM)
 	if show_score:
 		_scoreboard(s)
 

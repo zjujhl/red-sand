@@ -208,6 +208,7 @@ func _show_settings() -> void:
 	_row(v, "垂直同步", _choice(["关", "开"], int(Settings.vsync), func(i: int) -> void:
 		Settings.vsync = i == 1
 		Settings.apply()))
+	_row(v, "显示帧率", _choice(["关", "开"], int(Settings.show_fps), func(i: int) -> void: Settings.show_fps = i == 1))
 	_row(v, "准星颜色", _choice(["绿", "青", "黄", "粉", "白"], Settings.crosshair_color, func(i: int) -> void: Settings.crosshair_color = i))
 	_row(v, "动态准星", _choice(["关", "开"], int(Settings.crosshair_dynamic), func(i: int) -> void: Settings.crosshair_dynamic = i == 1))
 
