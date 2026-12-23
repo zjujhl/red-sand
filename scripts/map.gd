@@ -319,7 +319,7 @@ func apply_quality(q: int) -> void:
 	sun.directional_shadow_blend_splits = q >= 1
 	sun.shadow_bias = [0.06, 0.04, 0.03][q]
 	sun.shadow_normal_bias = [1.6, 1.2, 1.0][q]
-	RenderingServer.directional_shadow_atlas_set_size([3072, 4096, 4096][q], q == 0)
+	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 4096][q], q == 0)
 	RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, RenderingServer.SHADOW_QUALITY_SOFT_HIGH][q])
 	environment.ssao_enabled = q >= 1
 	environment.glow_enabled = q >= 1

@@ -85,6 +85,7 @@ jobs:
           godot --headless --path . res://tests/unit.tscn -- map=town
           godot --headless --path . res://tests/unit.tscn -- map=port
           godot --headless --path . res://tests/ui.tscn
+          godot --headless --path . res://tests/guard.tscn
           godot --headless --fixed-fps 64 --path . res://tests/play.tscn
       - name: 导出与打包
         run: tools/release/pack.sh
@@ -104,8 +105,40 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  publish:
+  windows:
+    # 在真正的 Windows 上解压、启动，并让两个进程经局域网搜索进入同一局
     needs: [check, build]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: RedSand
+          path: build
+      - name: 启动与联机自检
+        shell: pwsh
+        env:
+          V: ${{ needs.check.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive "build/RedSand-$env:V-windows.zip" game
+          $exe = (Resolve-Path game/RedSand/RedSand.exe).Path
+          $i = (Get-Item $exe).VersionInfo
+          "$($i.ProductName) $($i.FileVersion)"
+          if (-not $i.FileVersion.StartsWith($env:V)) { throw '程序里的版本号不对' }
+          $out = (New-Item -ItemType Directory log).FullName
+          function Run($role) {
+            Start-Process $exe -PassThru -ArgumentList '--headless', '--audio-driver', 'Dummy', '--log-file', "$out\$role.txt", '--', "--smoke=$out", "--net=$role"
+          }
+          $a = Run host; Start-Sleep 4; $b = Run find
+          foreach ($p in $a, $b) { if (-not $p.WaitForExit(200000)) { $p.Kill(); Write-Host '超时' } }
+          Get-Content "$out\*.txt" -Encoding utf8
+          foreach ($r in 'host', 'find') {
+            if (-not (Select-String -Path "$out\$r.txt" -Pattern "NET SMOKE OK $r" -Quiet)) { throw "$r 自检没有通过" }
+          }
+
+  publish:
+    needs: [check, build, windows]
     if: needs.check.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -88,6 +88,19 @@ func _make_loading() -> Control:
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	r.add_child(l)
+	var b := UiKit.button("离开房间", to_menu, 20)
+	b.name = "B"
+	b.theme = UiKit.theme()
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.anchor_left = 0.5
+	b.anchor_right = 0.5
+	b.anchor_top = 0.5
+	b.anchor_bottom = 0.5
+	b.offset_left = -100
+	b.offset_right = 100
+	b.offset_top = 64
+	b.offset_bottom = 112
+	r.add_child(b)
 	r.visible = false
 	return r
 
@@ -99,8 +112,9 @@ func _begin(what: Callable) -> void:
 		_loading.visible = false
 	what.call()
 
-func _cover(text: String) -> void:
+func _cover(text: String, can_leave := false) -> void:
 	_loading.get_node("L").text = text
+	_loading.get_node("B").visible = can_leave
 	_loading.visible = true
 	ui.move_child(_loading, -1)
 
@@ -116,8 +130,10 @@ func _load_with_cover(id: String) -> void:
 	await get_tree().physics_frame
 
 func to_menu() -> void:
+	_net_gen += 1
 	Net.close()
 	_end_game()
+	_loading.visible = false
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	menu.show_main()
@@ -201,7 +217,7 @@ func _net_begin() -> void:
 	await _load_with_cover(id)
 	if gen != _net_gen or not Net.active():
 		return
-	_cover("等待其他玩家载入 …")
+	_cover("等待其他玩家载入 …" if Net.is_host() else "等待房主 …", true)
 	Net.loaded()
 	if not Net.is_host():
 		return
@@ -242,6 +258,8 @@ func _net_init(d: Dictionary) -> void:
 	Net.client = g
 	_loading.visible = false
 	_enter()
+	if g.state == Game.State.OVER:          # 进来时比赛刚好结束
+		_on_over(d.winner)
 
 func _net_back() -> void:
 	_net_gen += 1

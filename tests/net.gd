@@ -3,7 +3,7 @@ extends Node
 ## 由 tests/net.sh 同时启动房主与加入者。房主用聊天消息指挥加入者。
 var main: Node
 var fails := 0
-var A := {role = "host", n = "2", kind = "rules", secs = "40", lag = "0", jit = "0", loss = "0", map = "town", id = "1", tag = ""}       # tag：同时跑几组时区分房间
+var A := {role = "host", n = "2", kind = "rules", secs = "40", lag = "0", jit = "0", loss = "0", map = "town", id = "1", tag = "", via = ""}       # tag：同时跑几组时区分房间
 var said: Array = []
 var notes: Array = []
 var banners: Array = []
@@ -64,6 +64,8 @@ func _ready() -> void:
 		await _late()
 	elif A.kind == "bots":
 		await _bots()
+	elif A.kind == "over":
+		await _over()
 	elif A.role == "host":
 		if A.kind == "rules":
 			await _host_rules()
@@ -75,6 +77,7 @@ func _ready() -> void:
 		await _client_dm()
 	print("net %s%s: 失败 %d" % [A.role, A.id if A.role == "client" else "", fails])
 	Net.close()
+	await wait(1.1)
 	get_tree().quit(1 if fails else 0)
 
 func hook(g: Game) -> void:
@@ -84,7 +87,7 @@ func hook(g: Game) -> void:
 func open() -> void:
 	ok(Net.open_room() == "", "创建房间")
 	main.menu.show_room()
-	var need := 2 if A.kind == "late" else int(A.n) + 1
+	var need := 2 if A.kind in ["late", "over"] else int(A.n) + 1
 	ok(await until(func() -> bool: return Net.lobby.players.size() == need, 30), "%d 人加入" % (need - 1))
 
 func find() -> void:
@@ -93,7 +96,7 @@ func find() -> void:
 	ok(await until(func() -> bool: return not mine.call().is_empty(), 30), "搜到房间")
 	var r: Dictionary = mine.call()[0]
 	ok(r.v == Net.version, "房间信息 %s" % str(r))
-	ok(Net.join_room("%s:%d" % [r.ip, r.port]) == "", "发起连接")
+	ok(Net.join_room("%s:%d" % [r.ip, r.port] if A.via == "" else "127.0.0.1:" + A.via) == "", "发起连接")
 	ok(await until(func() -> bool: return not Net.me().is_empty()), "已进入房间")
 	ok(main.menu.mode == "room", "显示房间页面")
 
@@ -192,8 +195,8 @@ func _host_rules() -> void:
 	await wait(1.0)
 	Net.say("move")
 	var p0 := t2.global_position
-	await wait(1.6)
-	ok(t2.global_position.distance_to(p0) > 2.0, "加入者移动 %.1f 米" % t2.global_position.distance_to(p0))
+	ok(await until(func() -> bool: return t2.global_position.distance_to(p0) > 2.0, 4), "加入者移动 %.1f 米" % t2.global_position.distance_to(p0))
+	await wait(1.0)
 	Net.say("drop")
 	ok(await until(func() -> bool: return g.items.size() == 1 and t2.weapons[0] == null, 5), "加入者丢枪")
 	ok(await until(func() -> bool: return g.items.is_empty() and t2.has_item("k47"), 6), "加入者捡回")
@@ -268,7 +271,7 @@ func _client_rules() -> void:
 		for id in ["r4", "kevlar", "kit"]:
 			main.buy._buy(id)
 			await wait(0.3)
-		ok(me.has_item("r4") and me.armor == 100 and me.kit, "买到步枪、护甲、拆弹器")
+		ok(await until(func() -> bool: return me.has_item("r4") and me.armor == 100 and me.kit, 3), "买到步枪、护甲、拆弹器")
 	ok(g.buy(me, "n96") == "资金不足", "买不起时有提示")
 	main.buy.close()
 	await until(func() -> bool: return heard("move"))
@@ -435,6 +438,49 @@ func _bots() -> void:
 	ok(await until(func() -> bool: return "he" not in me.nades and me.cur != "he", 2), "已投出")
 	ok(await until(func() -> bool: return me.rec.dmg > 0, 5), "伤害同步 %d" % me.rec.dmg)
 	await wait(1.0)
+
+# ---------- 结算时加入、等待时离开、房主崩溃 ----------
+
+func _over() -> void:
+	var t0 := 0
+	if A.role == "host":
+		Settings.net_dm = true
+		await open()
+		Net.start_match()
+		ok(await until(func() -> bool: return main.game != null and Net.host.live.size() == 1, 60), "开局")
+		await wait(1.0)
+		main.game.time_left = 0.01
+		ok(await until(func() -> bool: return main.game.state == Game.State.OVER and main.menu.mode == "over", 3), "已结算")
+		ok(await until(func() -> bool: return Net.host.live.size() == 2, 40), "结算画面中有人加入")
+		await wait(2.0)
+		Net.start_match()
+		await wait(0.2)
+		ok(await until(func() -> bool: return Net.host != null and Net.host.live.size() == 2, 40), "再来一局全员进场")
+		await wait(1.5)
+		# 下一局装作一直没载入完，让加入者停在等待画面
+		Net.lobby.started = true
+		Net._post(["begin"], 0)
+		Net._post(["up"], 0)
+		await wait(4.0)
+		ok(Net.lobby.players.size() == 2, "等待中的人可以离开")
+		print("net host: 失败 %d" % fails)
+		OS.kill(OS.get_process_id())
+		return
+	if A.id == "2":
+		await wait(8.0)
+	await find()
+	ok(await until(func() -> bool: return main.game != null, 60), "进场")
+	ok(await until(func() -> bool: return main.menu.visible and main.menu.mode == "over", 20), "看到结算画面")
+	ok(Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or DisplayServer.get_name() == "headless", "鼠标可用")
+	ok(await until(func() -> bool: return main.game != null and main.game.state == Game.State.LIVE and main.game.player.alive, 40), "跟着再来一局")
+	ok(await until(func() -> bool: return main._loading.visible and main._loading.get_node("B").visible, 20), "等待画面有离开按钮")
+	if A.id == "1":
+		main._loading.get_node("B").pressed.emit()
+		ok(not Net.active() and main.menu.mode == "main" and not main._loading.visible, "从等待画面离开")
+		return
+	t0 = Time.get_ticks_msec()
+	ok(await until(func() -> bool: return not Net.active(), 40), "发现房主崩溃")
+	ok(Time.get_ticks_msec() - t0 < 22000 and main.menu.visible and not main._loading.visible, "%.0f 秒后回到联机页" % ((Time.get_ticks_msec() - t0) / 1000.0))
 
 # ---------- 不补机器人，第三人在比赛开始后加入 ----------
 

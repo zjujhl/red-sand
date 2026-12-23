@@ -153,5 +153,13 @@ func _ready() -> void:
 	# --- 指令 ---
 	var br: TeamBrain = g.brain[0]
 	ok(g.chars[2].controller == null, "测试机器人无控制器")
+	# 界面字体是子集：界面里用到的字都要在里面
+	var font: Font = load("res://assets/fonts/ui.ttf")
+	var miss := {}
+	for f in ["res://CREDITS.md", "res://assets/CREDITS_maps.md"] + Array(DirAccess.get_files_at("res://scripts")).filter(func(x: String) -> bool: return x.ends_with(".gd")).map(func(x: String) -> String: return "res://scripts/" + x):
+		for ch in FileAccess.get_file_as_string(f):
+			if ch.unicode_at(0) > 127 and ch != "Ł" and not font.has_char(ch.unicode_at(0)):
+				miss[ch] = f
+	ok(miss.is_empty(), "字体缺字 %s" % str(miss))
 	print("unit: %d 项, 失败 %d" % [n, fails])
 	get_tree().quit(1 if fails else 0)

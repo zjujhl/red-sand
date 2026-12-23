@@ -60,6 +60,31 @@ func _ready() -> void:
 	buttons("恢复默认")[0].pressed.emit()
 	await frames()
 	ok(Settings.key("reload") == "R" and Settings.key("use") == "E", "恢复默认")
+	main.menu._show_video()
+	await frames()
+	ok(main.menu._right.size.y < 860.0, "画面页放得下 %.0f" % main.menu._right.size.y)
+	var was := Settings.render_scale
+	buttons("75%")[0].pressed.emit()
+	buttons("144")[0].pressed.emit()
+	ok(is_equal_approx(get_tree().root.scaling_3d_scale, 0.75) and get_tree().root.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR and Engine.max_fps == 144, "渲染分辨率与帧率上限生效")
+	Settings.quality = 0
+	Settings.render_scale = was
+	Settings.fps_cap = 0
+	Settings.apply()
+	ok(get_tree().root.msaa_3d == Viewport.MSAA_DISABLED and get_tree().root.scaling_3d_scale == was / 100.0, "低画质关闭多重采样")
+	for i in 990:
+		Perf.add(10000)
+	for i in 10:
+		Perf.add(100000)
+	var st := Perf.stats()
+	ok(absf(st[0] - 91.7) < 0.1 and absf(st[1] - 10.0) < 0.01 and st[2] == 100.0 and st[3] == 10, "帧时间统计 %s" % str(st))
+	for i in 7000:
+		Perf.add(10000)
+	ok(absf(Perf._sum / 1e6 - 60.0) < 0.1 and Perf.stats()[3] == 0, "只保留最近 60 秒")
+	Settings.player_name = "张三丰"
+	var rep := Perf.report()
+	ok("平均 100 帧" in rep and "张三丰" not in rep, "性能报告")
+	print(rep)
 	main.menu._show_dm()
 	await frames()
 	buttons("开始")[0].pressed.emit()

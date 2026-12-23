@@ -516,17 +516,13 @@ func _show_setup() -> void:
 
 func _settings_tabs(v: VBoxContainer, cur: int) -> void:
 	if mode == "room":
-		v.add_child(UiKit.button("‹  回到房间", func() -> void: show_room.call_deferred(), 18))
-	v.add_child(_choice(["常规", "按键"], cur, func(i: int) -> void:
-		if i == 0:
-			_show_settings.call_deferred()
-		else:
-			_show_keys.call_deferred()))
+		v.add_child(UiKit.button("←  回到房间", func() -> void: show_room.call_deferred(), 18))
+	v.add_child(_choice(["常规", "画面", "按键"], cur, func(i: int) -> void: [_show_settings, _show_video, _show_keys][i].call_deferred()))
 	v.add_child(_spacer(2))
 
 func _show_keys(msg := "点击要改的按键，再按下新的键或鼠标键。Esc 取消，Delete 清空。", bad := false) -> void:
 	var v := _panel("设置")
-	_settings_tabs(v, 1)
+	_settings_tabs(v, 2)
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 36)
 	v.add_child(h)
@@ -608,8 +604,21 @@ func _show_settings() -> void:
 	_row(v, "音量", _slider(0, 1, 0.01, Settings.volume, "%.2f", func(x: float) -> void:
 		Settings.volume = x
 		Settings.apply()))
+	_row(v, "显示帧率", _choice(["关", "开"], int(Settings.show_fps), func(i: int) -> void: Settings.show_fps = i == 1))
+	_row(v, "准星颜色", _choice(["绿", "青", "黄", "粉", "白"], Settings.crosshair_color, func(i: int) -> void: Settings.crosshair_color = i))
+	_row(v, "动态准星", _choice(["关", "开"], int(Settings.crosshair_dynamic), func(i: int) -> void: Settings.crosshair_dynamic = i == 1))
+
+func _show_video() -> void:
+	var v := _panel("设置")
+	_settings_tabs(v, 1)
 	_row(v, "画质", _choice(["低", "中", "高"], Settings.quality, func(i: int) -> void:
 		Settings.quality = i
+		Settings.apply()))
+	_row(v, "渲染分辨率", _choice(Settings.SCALES.map(func(x: int) -> String: return "%d%%" % x), Settings.SCALES.find(Settings.render_scale), func(i: int) -> void:
+		Settings.render_scale = Settings.SCALES[i]
+		Settings.apply()))
+	_row(v, "帧率上限", _choice(Settings.CAPS.map(func(x: int) -> String: return "不限" if x == 0 else str(x)), Settings.CAPS.find(Settings.fps_cap), func(i: int) -> void:
+		Settings.fps_cap = Settings.CAPS[i]
 		Settings.apply()))
 	_row(v, "显示", _choice(["窗口", "全屏"], int(Settings.fullscreen), func(i: int) -> void:
 		Settings.fullscreen = i == 1
@@ -617,9 +626,12 @@ func _show_settings() -> void:
 	_row(v, "垂直同步", _choice(["关", "开"], int(Settings.vsync), func(i: int) -> void:
 		Settings.vsync = i == 1
 		Settings.apply()))
-	_row(v, "显示帧率", _choice(["关", "开"], int(Settings.show_fps), func(i: int) -> void: Settings.show_fps = i == 1))
-	_row(v, "准星颜色", _choice(["绿", "青", "黄", "粉", "白"], Settings.crosshair_color, func(i: int) -> void: Settings.crosshair_color = i))
-	_row(v, "动态准星", _choice(["关", "开"], int(Settings.crosshair_dynamic), func(i: int) -> void: Settings.crosshair_dynamic = i == 1))
+	var tip := UiKit.label("帧率低时，先把渲染分辨率降到 75%，再降画质。", 17, UiKit.DIM)
+	v.add_child(tip)
+	v.add_child(_spacer(4))
+	v.add_child(UiKit.button("复制性能报告", func() -> void:
+		DisplayServer.clipboard_set(Perf.report())
+		tip.text = "已复制，可以直接粘贴发给别人。里面没有名字和 IP。" if Perf.enough() else "已复制，但还没有对局数据。先玩一分钟再复制更有用。", 20))
 
 func _show_credits() -> void:
 	var v := _panel("素材致谢")
@@ -635,6 +647,9 @@ func _show_credits() -> void:
 			if l.begins_with("|"):
 				l = "  ·  ".join(Array(l.trim_prefix("|").trim_suffix("|").split("|")).map(func(x: String) -> String: return x.strip_edges()))
 			t += l.replace("#", "").replace("`", "").strip_edges() + "\n"
+	t += "\nGodot Engine\n\n" + Engine.get_license_text() + "\n\n引擎内含的组件\n\n"
+	for c: Dictionary in Engine.get_copyright_info():
+		t += "%s  ·  %s\n" % [c.name, c.parts[0].license]
 	r.text = t
 	v.add_child(r)
 

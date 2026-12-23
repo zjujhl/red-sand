@@ -10,6 +10,8 @@ var zoom_sens := 1.0
 var volume := 0.8
 var fov := 74.0             # 垂直视角
 var quality := 1            # 0 低 1 中 2 高
+var render_scale := 100     # 3D 画面分辨率占屏幕的百分比；界面始终为原生分辨率
+var fps_cap := 0            # 0 不限
 var fullscreen := true
 var vsync := false
 var crosshair_color := 0
@@ -29,7 +31,9 @@ var net_bots := true
 var last_ip := ""
 
 const CROSS_COLORS: Array[Color] = [Color(0.35, 1.0, 0.45), Color(0.3, 0.95, 1.0), Color(1.0, 0.95, 0.35), Color(1.0, 0.45, 0.9), Color.WHITE]
-const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_dm", "net_bots", "last_ip"]
+const SCALES: Array[int] = [50, 60, 75, 85, 100]
+const CAPS: Array[int] = [60, 120, 144, 240, 0]
+const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_dm", "net_bots", "last_ip"]
 
 func _ready() -> void:
 	binds = default_binds()
@@ -40,10 +44,29 @@ func _ready() -> void:
 			if typeof(v) == typeof(get(k)):
 				set(k, v)
 		_load_binds(cf)
+	_check()
 	if player_name == "":
 		player_name = "玩家%d" % randi_range(10, 99)
 	apply_binds()
 	apply()
+
+## 设置文件损坏或被改过时，把越界的值拉回来
+func _check() -> void:
+	var lim := {sensitivity = [0.1, 8.0], zoom_sens = [0.2, 2.0], volume = [0.0, 1.0], fov = [60.0, 90.0], quality = [0, 2], crosshair_color = [0, CROSS_COLORS.size() - 1], difficulty = [0, 2], team = [0, 2], bots_per_team = [1, 5], practice_mode = [0, 2], practice_count = [1, 8]}
+	for k: String in lim:
+		var v: Variant = get(k)
+		if v is float and not is_finite(v):
+			v = lim[k][0]
+		set(k, clamp(v, lim[k][0], lim[k][1]))
+	if render_scale not in SCALES:
+		render_scale = 100
+	if fps_cap not in CAPS:
+		fps_cap = 0
+	if dm_minutes not in [5, 10, 15]:
+		dm_minutes = 10
+	if not GameMap.LIST.any(func(m: Dictionary) -> bool: return m.id == map_id):
+		map_id = "town"
+	player_name = player_name.substr(0, 12)
 
 func save() -> void:
 	var cf := ConfigFile.new()
@@ -62,6 +85,14 @@ func apply() -> void:
 		if DisplayServer.window_get_mode() != want:
 			DisplayServer.window_set_mode(want)
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = fps_cap
+	var v := get_tree().root
+	v.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if render_scale >= 100 else Viewport.SCALING_3D_MODE_FSR
+	v.scaling_3d_scale = render_scale / 100.0
+	v.fsr_sharpness = 0.6
+	# 低画质用 FXAA 代替 2 倍多重采样，省显存带宽
+	v.msaa_3d = Viewport.MSAA_DISABLED if quality == 0 else Viewport.MSAA_2X
+	v.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if quality == 0 else Viewport.SCREEN_SPACE_AA_DISABLED
 	changed.emit()
 
 # ---------- 按键 ----------

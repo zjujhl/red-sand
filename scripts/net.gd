@@ -18,6 +18,8 @@ const MAX_PLAYERS := 10
 const CH_MSG := 1
 const CH_FAST := 2
 const TICK := 1.0 / 64.0
+const MAX_ASK := 4096          # 加入者发来的单条消息上限（字节）
+const HELLO_TIME := 8.0        # 连上后多久内必须报到
 
 enum Mode { OFF, HOST, CLIENT }
 
@@ -38,7 +40,12 @@ var _udp: PacketPeerUDP    # 房主：应答搜索；其他人：发出搜索
 var _finding := false
 var _find_t := 0.0
 var _ping_t := 0.0
-var _links := {}           # 当前连着的编号
+var _links := {}           # 当前连着的编号 -> 尚未报到的时长（秒）
+var _budget := {}          # 编号 -> 还能处理几条请求（每秒补充，防止刷消息拖慢房主）
+var _up := false           # 加入者：房主已载入完
+var _in := false           # 加入者：自己已载入完
+var _old: ENetMultiplayerPeer     # 刚关闭的连接：再保持片刻，丢包时重发告别消息
+var _old_t := 0.0
 var _waiting := 0.0        # 等待连接或等待房主接纳的剩余时间
 var _greeted := false
 
@@ -81,7 +88,7 @@ func unskip() -> int:
 
 func clean_name(s: String, fallback := "玩家") -> String:
 	var o := ""
-	for ch in s.strip_edges():
+	for ch in s.substr(0, 64).strip_edges():
 		if ch.unicode_at(0) >= 32 and ch.unicode_at(0) != 127:
 			o += ch
 	o = o.substr(0, 12).strip_edges()
@@ -103,13 +110,13 @@ func open_room() -> String:
 	var err := ERR_CANT_CREATE
 	for i in 5:
 		port = PORT + i
-		err = peer.create_server(port, MAX_PLAYERS + 2, 3)
+		err = peer.create_server(port, 32, 3)       # 多留空位，未报到的连接不至于占满房间
 		if err == OK:
 			break
 	if err != OK:
 		peer = null
 		return "无法创建房间：端口 %d 被占用" % PORT
-	peer.peer_connected.connect(func(id: int) -> void: _links[id] = true)
+	peer.peer_connected.connect(_on_link)
 	peer.peer_disconnected.connect(_on_gone)
 	mode = Mode.HOST
 	var n := clean_name(Settings.player_name)
@@ -137,21 +144,31 @@ func join_room(address: String) -> String:
 	if peer.create_client(at[0], p, 3) != OK:
 		peer = null
 		return "无法连接 " + address
-	peer.peer_connected.connect(func(id: int) -> void: _links[id] = true)
+	peer.peer_connected.connect(_on_link)
 	peer.peer_disconnected.connect(_on_gone)
 	mode = Mode.CLIENT
 	joined_ip = at[0]
 	_greeted = false
-	_waiting = 6.0
+	_waiting = 12.0            # 房主可能正在载入地图，几秒内答不了话
 	return ""
 
 ## 离开或关闭房间
 func close() -> void:
+	_end_old()
 	if peer:
-		if peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED and mode == Mode.HOST:
-			_post(["bye", "房主关闭了房间"], 0)
-			peer.host.flush()
-		peer.close()
+		if peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED and not _links.is_empty():
+			if mode == Mode.HOST:
+				_post(["bye", "房主关闭了房间"], 0)
+				peer.host.flush()
+				peer.refuse_new_connections = true
+			else:
+				peer.disconnect_peer(1)
+			peer.peer_connected.disconnect(_on_link)
+			peer.peer_disconnected.disconnect(_on_gone)
+			_old = peer
+			_old_t = 1.0
+		else:
+			peer.close()
 	peer = null
 	mode = Mode.OFF
 	host = null
@@ -159,16 +176,30 @@ func close() -> void:
 	lobby = {}
 	_late.clear()
 	_links.clear()
+	_budget.clear()
 	skip = 0
 	driving = 0
 	stop_find()
+
+func _end_old() -> void:
+	if _old and _old.get_connection_status() != MultiplayerPeer.CONNECTION_DISCONNECTED:
+		_old.close()
+	_old = null
 
 func _fail(why: String) -> void:
 	close()
 	lost.emit(why)
 
+func _on_link(id: int) -> void:
+	_links[id] = 0.0
+	_budget[id] = 60.0
+	var q := peer.get_peer(id)
+	if q:
+		q.throttle_configure(5000, 2, 0)      # 延迟抖动时 ENet 默认会成批丢弃不可靠消息，快照就断了
+
 func _on_gone(id: int) -> void:
 	_links.erase(id)
+	_budget.erase(id)
 	if mode == Mode.CLIENT:
 		_fail.call_deferred("与房主的连接已断开")
 		return
@@ -234,7 +265,7 @@ func _patience(id: int, long: bool) -> void:
 	var q := peer.get_peer(id)
 	if q:
 		if long:
-			q.set_timeout(64, 60000, 90000)
+			q.set_timeout(64, 45000, 60000)
 		else:
 			q.set_timeout(32, 6000, 12000)
 
@@ -266,7 +297,7 @@ func say(text: String) -> void:
 		send(["chat", text])
 
 func clean_text(s: String) -> String:
-	return s.replace("\n", " ").replace("\r", " ").replace("\t", " ").strip_edges().substr(0, 80)
+	return s.substr(0, 320).replace("\n", " ").replace("\r", " ").replace("\t", " ").strip_edges().substr(0, 80)
 
 func _relay(id: int, text: String) -> void:
 	var p := player(id)
@@ -282,13 +313,21 @@ func say_system(text: String) -> void:
 	_post(["chat", "", -1, text], 0)
 	chat.emit("", -1, text)
 
-## 加入者：地图已载入
+## 地图已载入
 func loaded() -> void:
 	if mode == Mode.HOST:
 		var p := me()
 		p.loaded = true
+		_post(["up"], 0)
 	else:
+		_in = true
 		send(["loaded"])
+		_calm()
+
+## 加入者：双方都不会再卡住了，恢复正常的掉线判定；房主此时崩溃也能很快发现
+func _calm() -> void:
+	if _in and _up:
+		_patience(1, false)
 
 ## 本机在局域网中的地址
 func addresses() -> Array[String]:
@@ -351,6 +390,14 @@ func _process(dt: float) -> void:
 
 func _physics_process(dt: float) -> void:
 	tick += 1
+	if _old:
+		_old_t -= dt
+		if _old_t <= 0.0 or _old.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+			_end_old()
+		else:
+			_old.poll()
+			while _old.get_connection_status() != MultiplayerPeer.CONNECTION_DISCONNECTED and _old.get_available_packet_count() > 0:
+				_old.get_packet()
 	if peer == null:
 		return
 	peer.poll()
@@ -365,7 +412,7 @@ func _physics_process(dt: float) -> void:
 	if mode == Mode.CLIENT:
 		if st == MultiplayerPeer.CONNECTION_CONNECTED and not _greeted:
 			_greeted = true
-			_waiting = 6.0
+			_waiting = 15.0
 			_patience(1, false)
 			send(["hello", version, clean_name(Settings.player_name)])
 		if _waiting > 0.0:
@@ -376,7 +423,7 @@ func _physics_process(dt: float) -> void:
 	while peer and peer.get_available_packet_count() > 0:
 		var from := peer.get_packet_peer()
 		var b := peer.get_packet()
-		if b.is_empty():
+		if b.is_empty() or mode == Mode.HOST and not _allow(from, b):
 			continue
 		match b[0]:
 			0:
@@ -396,12 +443,29 @@ func _physics_process(dt: float) -> void:
 				if client:
 					client.on_events(b)
 	if mode == Mode.HOST:
+		for id: int in _links.keys():
+			_budget[id] = minf(_budget[id] + 30.0 * dt, 60.0)
+			if player(id).is_empty():
+				_links[id] += dt
+				if _links[id] > HELLO_TIME:       # 连上却不报到
+					_links.erase(id)
+					peer.disconnect_peer(id)
 		_ping_t -= dt
 		if _ping_t <= 0.0:
 			_ping_t = 1.0
 			for p: Dictionary in lobby.players:
 				if _links.has(p.peer):
 					p.ping = int(peer.get_peer(p.peer).get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
+
+## 房主：过大或过于频繁的消息直接丢弃
+func _allow(from: int, b: PackedByteArray) -> bool:
+	if b.size() > MAX_ASK or not _links.has(from):
+		return false
+	if b[0] == 0:
+		if _budget[from] < 1.0:
+			return false
+		_budget[from] -= 1.0
+	return true
 
 func _is(m: Array, types: Array) -> bool:
 	if m.size() != types.size() + 1:
@@ -422,7 +486,7 @@ func _from_client(from: int, m: Array) -> void:
 			if _is(m, [TYPE_INT]) and m[1] in [0, 1]:
 				_set_team(from, m[1])
 		"ready":
-			if _is(m, [TYPE_BOOL]):
+			if _is(m, [TYPE_BOOL]) and p.ready != m[1]:
 				p.ready = m[1]
 				push_lobby()
 		"chat":
@@ -462,6 +526,8 @@ func _welcome(from: int, v: String, n: String) -> void:
 	say_system("%s 加入了房间" % n)
 	if lobby.started:
 		_direct(["begin"], from)
+		if me().get("loaded", false):
+			_direct(["up"], from)
 
 func _direct(m: Array, to: int) -> void:
 	_post(m, to)
@@ -484,8 +550,13 @@ func _from_host(m: Array) -> void:
 				chat.emit(m[1], clampi(m[2], -1, 1), m[3])
 		"begin":
 			client = null
+			_in = false
+			_up = false
 			_patience(1, true)
 			match_begin.emit()
+		"up":
+			_up = true
+			_calm()
 		"init":
 			if m[1] is Dictionary:
 				_patience(1, false)
@@ -522,7 +593,9 @@ func _find_tick(dt: float) -> void:
 	if _udp == null:
 		return
 	if mode == Mode.HOST:
-		while _udp and _udp.get_available_packet_count() > 0:
+		var left := 32                  # 每帧最多答复这么多，防止被刷
+		while _udp and left > 0 and _udp.get_available_packet_count() > 0:
+			left -= 1
 			var q := _udp.get_packet()
 			if q.get_string_from_utf8() != MAGIC + "?":
 				continue
