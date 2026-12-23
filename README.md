@@ -4,7 +4,7 @@
 
 ## 下载与安装
 
-在[发布页](https://github.com/zjujhl/Counter-Strike/releases)下载，二选一（需要 64 位 Windows 10/11）：
+在[发布页](https://github.com/zjujhl/red-sand/releases)下载，二选一（需要 64 位 Windows 10/11）：
 
 - **RedSand-Setup.exe（推荐）**：约 8 MB 的联网安装程序。自动从发布页下载最新版（约 300 MB，断线会接着下）、核对 SHA-256、安装并建好快捷方式，不需要管理员权限。以后更新或卸载，打开开始菜单里的“更新或卸载”。
 - **RedSand-版本号-windows.zip**：解压后双击 `RedSand.exe`。

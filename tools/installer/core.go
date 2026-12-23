@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	repo         = "zjujhl/Counter-Strike"
+	repo         = "zjujhl/red-sand"
 	gameExe      = "RedSand.exe"
 	manifestName = "install.json"
 )
