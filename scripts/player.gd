@@ -132,7 +132,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 		for k: String in ["shots", "hits", "heads"]:
 			game.stats[k] = 0
 		c.kills = 0
-	elif not game.practice and c.alive:
+	elif not game.free_buy() and c.alive:
 		for i in 5:
 			if ev.is_action_pressed("cmd%d" % (i + 1)):
 				_command(i)

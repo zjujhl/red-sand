@@ -4,6 +4,9 @@ extends Control
 
 signal start_requested
 signal practice_requested
+signal dm_requested
+signal rematch_requested
+signal page_changed(board: bool)
 signal resume_requested
 signal quit_to_menu
 
@@ -14,6 +17,8 @@ var _shade: TextureRect
 var _dim: ColorRect
 var _title_box: VBoxContainer
 var over_text := ""
+var _wait := {}          # 正在等待按键 {action, slot}
+var _view: StatsView
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -72,7 +77,13 @@ func _heading(t: String, sub: String) -> void:
 	_left.add_child(l)
 	_left.add_child(_spacer(46))
 
+func _drop_view() -> void:
+	if _view:
+		_view.queue_free()
+		_view = null
+
 func show_main() -> void:
+	_drop_view()
 	mode = "main"
 	visible = true
 	_dim.visible = false
@@ -80,11 +91,14 @@ func show_main() -> void:
 	_right.visible = false
 	_heading("赤砂行动", "RED SAND  ·  5 对 5 爆破")
 	_left.add_child(UiKit.button("开始对局", _show_setup, 25))
+	_left.add_child(UiKit.button("死亡竞赛", _show_dm))
 	_left.add_child(UiKit.button("训练场", _show_practice))
 	_left.add_child(UiKit.button("操作说明", _show_help))
 	_left.add_child(UiKit.button("设置", _show_settings))
 	_left.add_child(UiKit.button("素材致谢", _show_credits))
-	_left.add_child(UiKit.button("退出游戏", func() -> void: get_tree().quit()))
+	_left.add_child(UiKit.button("退出游戏", func() -> void:
+		Settings.save()
+		get_tree().quit()))
 	var f := Control.new()
 	f.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_left.add_child(f)
@@ -102,25 +116,38 @@ func show_pause() -> void:
 	_left.add_child(UiKit.button("设置", _show_settings))
 	_left.add_child(UiKit.button("返回主菜单", func() -> void: quit_to_menu.emit()))
 
-func show_over(win: bool, draw_text: String) -> void:
+func show_over(title: String, win: bool, draw_text: String, game: Game) -> void:
 	mode = "over"
 	visible = true
 	_dim.visible = false
 	_shade.visible = false
 	_clear(_left)
 	_right.visible = false
-	_left.add_child(UiKit.label("胜利" if win else "失败", 64, UiKit.GOOD if win else UiKit.BAD))
+	_drop_view()
+	_view = StatsView.new()
+	_view.theme = theme
+	add_child(_view)
+	_view.setup(game)
+	_view.visible = false
+	_left.add_child(UiKit.label(title, 64, UiKit.GOOD if win else UiKit.BAD))
 	_left.add_child(UiKit.label(draw_text, 24))
 	_left.add_child(_spacer(20))
-	_left.add_child(UiKit.button("再来一局", func() -> void: start_requested.emit(), 24))
+	_left.add_child(_choice(["计分板", "我的数据"], 0, func(i: int) -> void:
+		_view.visible = i == 1
+		page_changed.emit(i == 0)))
+	_left.add_child(_spacer(20))
+	_left.add_child(UiKit.button("再来一局", func() -> void: rematch_requested.emit(), 24))
 	_left.add_child(UiKit.button("返回主菜单", func() -> void: quit_to_menu.emit()))
 
 func hide_menu() -> void:
+	_drop_view()
+	_wait = {}
 	visible = false
 	_shade.visible = true
 	Settings.save()
 
 func _panel(title: String) -> VBoxContainer:
+	_wait = {}
 	_clear(_right)
 	_right.visible = true
 	var v := VBoxContainer.new()
@@ -208,6 +235,17 @@ func _show_practice() -> void:
 	v.add_child(UiKit.label("弹药和资金无限，全部武器可买，命中会显示伤害数字。靶子不还手。", 17, UiKit.DIM))
 	_start_button(v, "进入训练", func() -> void: practice_requested.emit())
 
+func _show_dm() -> void:
+	var v := _panel("死亡竞赛")
+	_map_row(v)
+	_row(v, "阵营", _choice(["进攻方", "防守方", "随机"], Settings.team, func(i: int) -> void: Settings.team = i))
+	_row(v, "机器人难度", _choice(["简单", "普通", "困难"], Settings.difficulty, func(i: int) -> void: Settings.difficulty = i))
+	_row(v, "每队人数", _choice(["1", "2", "3", "4", "5"], Settings.bots_per_team - 1, func(i: int) -> void: Settings.bots_per_team = i + 1))
+	var opts := [5, 10, 15]
+	_row(v, "时长（分钟）", _choice(["5", "10", "15"], maxi(opts.find(Settings.dm_minutes), 0), func(i: int) -> void: Settings.dm_minutes = opts[i]))
+	v.add_child(UiKit.label("阵亡 2 秒后重生，武器免费且随时可换，时间到时击杀最多的人获胜。", 17, UiKit.DIM))
+	_start_button(v, "开始", func() -> void: dm_requested.emit())
+
 func _show_setup() -> void:
 	var v := _panel("开始对局")
 	_map_row(v)
@@ -217,8 +255,92 @@ func _show_setup() -> void:
 	v.add_child(UiKit.label("先赢 13 回合获胜，第 12 回合后攻守互换，12:12 进入加时。", 17, UiKit.DIM))
 	_start_button(v, "进入比赛", func() -> void: start_requested.emit())
 
+func _settings_tabs(v: VBoxContainer, cur: int) -> void:
+	v.add_child(_choice(["常规", "按键"], cur, func(i: int) -> void:
+		if i == 0:
+			_show_settings.call_deferred()
+		else:
+			_show_keys.call_deferred()))
+	v.add_child(_spacer(2))
+
+func _show_keys(msg := "点击要改的按键，再按下新的键或鼠标键。Esc 取消，Delete 清空。", bad := false) -> void:
+	var v := _panel("设置")
+	_settings_tabs(v, 1)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 36)
+	v.add_child(h)
+	for half in 2:
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 3)
+		h.add_child(col)
+		for gi in [half * 2, half * 2 + 1]:
+			var g: Array = Settings.ACTIONS[gi]
+			if gi % 2 == 1:
+				col.add_child(_spacer(4))
+			col.add_child(UiKit.label(g[0], 17, UiKit.ACC))
+			for a: Array in g[1]:
+				var r := HBoxContainer.new()
+				r.add_theme_constant_override("separation", 6)
+				var l := UiKit.label(a[1], 17)
+				l.custom_minimum_size.x = 124
+				r.add_child(l)
+				for slot in 2:
+					r.add_child(_key_button(a[0], slot))
+				col.add_child(r)
+	var foot := HBoxContainer.new()
+	v.add_child(foot)
+	var m := UiKit.label(msg, 16, UiKit.ACC if bad else UiKit.DIM)
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(m)
+	var rb := UiKit.button("恢复默认", func() -> void:
+		Settings.reset_binds()
+		Settings.save()
+		_show_keys.call_deferred("已恢复默认按键。"), 17)
+	foot.add_child(rb)
+
+func _key_button(action: String, slot: int) -> Button:
+	var b := Button.new()
+	var t := Settings.code_name(Settings.binds[action][slot])
+	b.text = t if t != "" else "—"
+	b.custom_minimum_size = Vector2(104, 29)
+	b.clip_text = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 16)
+	var st := UiKit.box(Color(1, 1, 1, 0.055), UiKit.LINE, 1, 3, 4)
+	b.add_theme_stylebox_override("normal", st)
+	b.pressed.connect(func() -> void:
+		Sfx.ui("ui_click", -10.0)
+		_wait = {action = action, slot = slot}
+		b.text = "请按键…"
+		b.add_theme_stylebox_override("normal", UiKit.box(Color(UiKit.ACC, 0.45), UiKit.ACC, 1, 3, 4)))
+	return b
+
+func _input(ev: InputEvent) -> void:
+	if _wait.is_empty() or not visible or not (ev is InputEventKey or ev is InputEventMouseButton):
+		return
+	get_viewport().set_input_as_handled()
+	if not ev.is_pressed() or ev.is_echo():
+		return
+	var w := _wait
+	_wait = {}
+	if ev is InputEventKey and ev.physical_keycode == KEY_ESCAPE:
+		_show_keys()
+		return
+	var code := Settings.code_of(ev)
+	var del: bool = ev is InputEventKey and ev.physical_keycode == KEY_DELETE
+	if code == 0 and not del:
+		_show_keys("这个键不能使用，请换一个。", true)
+		return
+	var from := Settings.bind(w.action, w.slot, 0 if del else code)
+	Settings.save()
+	if from != "":
+		_show_keys("“%s”原来用于“%s”，已改给“%s”。" % [Settings.code_name(code), Settings.action_name(from), Settings.action_name(w.action)], true)
+	else:
+		_show_keys()
+
 func _show_settings() -> void:
 	var v := _panel("设置")
+	_settings_tabs(v, 0)
 	_row(v, "鼠标灵敏度", _slider(0.1, 8.0, 0.05, Settings.sensitivity, "%.2f", func(x: float) -> void: Settings.sensitivity = x))
 	_row(v, "开镜灵敏度", _slider(0.2, 2.0, 0.05, Settings.zoom_sens, "%.2f", func(x: float) -> void: Settings.zoom_sens = x))
 	_row(v, "视野", _slider(60, 90, 1, Settings.fov, "%.0f°", func(x: float) -> void: Settings.fov = x))
@@ -262,9 +384,12 @@ func _show_help() -> void:
 	g.add_theme_constant_override("h_separation", 22)
 	g.add_theme_constant_override("v_separation", 11)
 	v.add_child(g)
-	for p: Array in [["W A S D", "移动"], ["空格", "跳跃"], ["Shift", "静步"], ["Ctrl / C", "蹲下"], ["鼠标左键", "开火 / 投掷 / 安放"], ["鼠标右键", "开镜 / 重击 / 轻抛"], ["R", "换弹"], ["E", "拆包 / 捡枪"], ["B", "购买菜单"], ["G", "丢弃"], ["1 - 5 / 滚轮", "切换武器"], ["Q", "上一把武器"], ["Tab", "计分板"], ["F1", "队友跟我来"], ["F2 / F3", "队友去 A / B 点"], ["F4 / F5", "原地防守 / 自由行动"], ["阵亡后 E", "接管正在观看的队友"], ["Esc", "暂停"]]:
+	var k := Settings.key
+	var two := func(a: String, b: String) -> String: return k.call(a) + " / " + k.call(b)
+	var move := " ".join(["fwd", "left", "back", "right"].map(k))
+	for p: Array in [[move, "移动"], [k.call("jump"), "跳跃"], [k.call("walk"), "静步"], [k.call("crouch"), "蹲下"], [k.call("fire"), "开火 / 投掷 / 安放"], [k.call("fire2"), "开镜 / 重击 / 轻抛"], [k.call("reload"), "换弹"], [k.call("use"), "拆包 / 捡枪"], [k.call("buy"), "购买菜单"], [k.call("drop"), "丢弃"], [k.call("slot1") + " - " + k.call("slot5"), "切换武器"], [two.call("prev", "next"), "切换武器"], [k.call("lastweapon"), "上一把武器"], [k.call("score"), "计分板"], [k.call("cmd1"), "队友跟我来"], [two.call("cmd2", "cmd3"), "队友去 A / B 点"], [two.call("cmd4", "cmd5"), "原地防守 / 自由行动"], ["阵亡后 " + k.call("use"), "接管正在观看的队友"], ["Esc", "暂停"]]:
 		g.add_child(UiKit.label(p[0], 18, UiKit.ACC))
 		g.add_child(UiKit.label(p[1], 18))
 	v.add_child(_spacer(4))
-	for t in ["跑动时射击很不准，松开方向键停稳后再开枪。", "长按扫射时枪口会按固定轨迹上抬，向下拉鼠标压枪。", "跑动有脚步声，按住 Shift 静步可以不被听见。", "木箱和木门可以打穿。", "霰弹枪逐发装填，装到一半也能直接开火。"]:
+	for t in ["跑动时射击很不准，松开方向键停稳后再开枪。", "长按扫射时枪口会按固定轨迹上抬，向下拉鼠标压枪。", "跑动有脚步声，按住 %s 静步可以不被听见。" % Settings.key("walk"), "木箱和木门可以打穿。", "霰弹枪逐发装填，装到一半也能直接开火。"]:
 		v.add_child(UiKit.label("·  " + t, 17, UiKit.DIM))

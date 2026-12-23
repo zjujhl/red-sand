@@ -1,0 +1,102 @@
+extends Node
+## 界面流程：改键、死亡竞赛开局与结算、再来一局。godot --headless --path . res://tests/ui.tscn
+var fails := 0
+var main: Node
+
+func ok(c: bool, w: String) -> void:
+	print(("ok   " if c else "FAIL ") + w)
+	fails += int(not c)
+
+func frames(n := 3) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+func press(code: int) -> void:
+	for d in [true, false]:
+		var e: InputEvent
+		if code > 0:
+			e = InputEventKey.new()
+			e.physical_keycode = code as Key
+		else:
+			e = InputEventMouseButton.new()
+			e.button_index = -code as MouseButton
+		e.pressed = d
+		Input.parse_input_event(e)
+		await frames(2)
+
+func buttons(text: String) -> Array:
+	return main.menu.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.is_visible_in_tree() and b.text == text)
+
+func _ready() -> void:
+	var keep := FileAccess.get_file_as_string(Settings.PATH)      # 测试会存盘，结束时还原
+	var had := FileAccess.file_exists(Settings.PATH)
+	Settings.reset_binds()
+	Settings.map_id = "town"
+	Settings.bots_per_team = 3
+	Settings.dm_minutes = 5
+	main = load("res://scenes/main.tscn").instantiate()
+	add_child(main)
+	await frames()
+	main.menu._show_keys()
+	await frames()
+	buttons("R")[0].pressed.emit()
+	await press(KEY_F)
+	ok(Settings.key("reload") == "F" and buttons("F").size() == 1, "点按钮后按 F 改键")
+	buttons("G")[0].pressed.emit()
+	await press(KEY_ESCAPE)
+	ok(Settings.key("drop") == "G" and main.menu._wait.is_empty(), "Esc 取消")
+	buttons("G")[0].pressed.emit()
+	await press(-MOUSE_BUTTON_MIDDLE)
+	ok(Settings.key("drop") == "中键", "绑定鼠标中键")
+	buttons("Q")[0].pressed.emit()
+	await press(KEY_DELETE)
+	ok(Settings.key("lastweapon") == "未设置", "Delete 清空")
+	buttons("Tab")[0].pressed.emit()
+	await press(KEY_E)
+	ok(Settings.key("score") == "E" and Settings.key("use") == "未设置", "冲突转移")
+	var cf := ConfigFile.new()
+	cf.load(Settings.PATH)
+	ok(cf.get_value("keys", "reload") == [int(KEY_F), 0], "已存盘")
+	buttons("恢复默认")[0].pressed.emit()
+	await frames()
+	ok(Settings.key("reload") == "R" and Settings.key("use") == "E", "恢复默认")
+	main.menu._show_dm()
+	await frames()
+	buttons("开始")[0].pressed.emit()
+	await frames(8)
+	var g: Game = main.game
+	ok(g != null and g.dm and g.chars.size() == 6 and not main.menu.visible, "死亡竞赛开局")
+	main._pause()
+	main.menu._show_keys()
+	await frames()
+	buttons("空格")[0].pressed.emit()
+	await press(KEY_ESCAPE)
+	ok(get_tree().paused and main.menu.visible, "改键时按 Esc 不会退出暂停")
+	main._resume()
+	g.player.kills = 9
+	g.time_left = 0.01
+	for i in 5:
+		await get_tree().physics_frame
+	await frames()
+	ok(main.menu.mode == "over" and buttons("我的数据").size() == 1 and main.hud.show_score, "结算页")
+	buttons("我的数据")[0].pressed.emit()
+	await frames()
+	ok(main.menu._view.visible and not main.hud.show_score, "切到个人数据")
+	buttons("再来一局")[0].pressed.emit()
+	await frames(8)
+	ok(main.game != g and main.game.dm and main.game.state == Game.State.LIVE and main.menu._view == null, "再来一局仍是死亡竞赛")
+	main.to_menu()
+	await frames()
+	main.start_match()
+	await frames(4)
+	ok(not main.game.dm and main.game.state == Game.State.FREEZE, "普通对局不受影响")
+	main.to_menu()
+	await frames()
+	if had:
+		var f := FileAccess.open(Settings.PATH, FileAccess.WRITE)
+		f.store_string(keep)
+		f.close()
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.PATH))
+	print("ui: 失败 ", fails)
+	get_tree().quit(fails)

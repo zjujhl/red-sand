@@ -124,6 +124,7 @@ func _init() -> void:
 		["厂房", Vector3(30.06, 4.35, 49.0), PI / 2, 0.7, white, false],
 		["北辰航运", Vector3(81.5, 3.0, 32.0), -PI / 2, 2.2, wh, false],
 		["海 望", Vector3(81.5, 3.6, 57.0), -PI / 2, 1.5, wh, false],
+		["海 望", Vector3(89.6, 3.5, 62.08), 0.0, 1.3, wh, false],
 		["限速 15", Vector3(70.0, 0, 66.0), 0.0, 1.3, white, true],
 		["泊位 3", Vector3(75.2, 0, 38.0), -PI / 2, 1.3, HAZARD, true],
 	]
@@ -172,6 +173,7 @@ func _setup_materials() -> void:
 	_scan("hazard", 15, ["metal"], 0.55)
 	_scan("cloth", 5, ["linen"], 0.95)
 	_scan("bark", 6, ["bark"], 0.9)
+	_far_mat = _scan("far", 20, ["brick", "shed", "concrete"], 0.85, 0.0, {lit_k = 0.16, far_rust = Vector2(0.8, 0.0), haze_col = Vector3(0.46, 0.50, 0.53), haze_k = Vector3(0.0022, 35.0, 0.6), far_sky = Vector3(0.66, 0.74, 0.82), far_bounce = Vector3(0.24, 0.25, 0.26)})
 	_emitter("glow", WARM, 3.2)
 	_emitter("cold", COLD, 1.1)
 	_led_material(1.6)
@@ -1112,106 +1114,81 @@ func _build_outside() -> void:
 	_batch.lod = MeshKit.Batch.FAR
 	# 岸线外的陆地：绕地图四周铺开
 	var L := gh * CELL
-	_batch.box("plaster", Vector3(EDGE_X - 1.0, -2.5, 40), Vector3(1.96, 4.96, 300), CONCRETE * Color(0.6, 0.6, 0.6))
-	for r: Rect2 in [Rect2(-150, -160, 226, 160), Rect2(-150, L, 226, 160), Rect2(-150, 0, 150, L)]:
+	_batch.box("plaster", Vector3(EDGE_X - 1.0, -2.5, 40), Vector3(1.96, 4.96, 420), CONCRETE * Color(0.6, 0.6, 0.6))
+	for r: Rect2 in [Rect2(-160, -170, 236, 170), Rect2(-160, L, 236, 170), Rect2(-160, 0, 160, L)]:
 		_batch.box("ground", Vector3(r.get_center().x, -0.3, r.get_center().y), Vector3(r.size.x, 0.56, r.size.y), Color(ASPHALT, 0.0))
-	_ship()
-	# 邻近泊位的岸吊剪影
-	for z: float in [-46.0, -78.0, 122.0, 160.0]:
-		var c := Color(0.16, 0.21, 0.25, 0.0) if z < 0 else Color(0.30, 0.16, 0.13, 0.0)
-		for x: float in [60.0, 75.0]:
-			for k: float in [-7.0, 7.0]:
-				_batch.box("metal", Vector3(x, 12, z + k), Vector3(1.1, 24, 1.1), c)
-			_batch.box("metal", Vector3(x, 24, z), Vector3(1.2, 1.4, 15), c)
-		_batch.box("metal", Vector3(76, 26, z), Vector3(62, 1.6, 3.0), c)
-		_batch.box("metal", Vector3(75, 34, z), Vector3(1.0, 16, 1.0), c)
-		_strut("metal", Vector3(75, 42, z), Vector3(106, 27, z), 0.2, c)
-		_strut("metal", Vector3(75, 42, z), Vector3(48, 27, z), 0.2, c)
-	# 仓库群、筒仓、烟囱
-	for i in 26:
-		var a := i * 0.41 + 0.2
-		var south := i % 2 == 0
-		var x := -60.0 + (i / 2) * 9.5
-		var z := (L + 22.0 + 14.0 * absf(sin(a * 5.0))) if south else (-24.0 - 16.0 * absf(sin(a * 3.0)))
-		var h := 8.0 + 7.0 * absf(sin(a * 7.0))
-		_batch.box(["shed", "brick", "shed"][i % 3], Vector3(x, h * 0.5, z), Vector3(9.0 + 5.0 * absf(cos(a)), h, 14.0), [Color(0.24, 0.31, 0.35, 0.5), Color(0.32, 0.16, 0.12, 0.5), Color(0.33, 0.35, 0.35, 0.5)][i % 3])
-	for i in 9:
-		var z := -20.0 + i * 15.0
-		var h := 9.0 + 6.0 * absf(sin(i * 2.3))
-		_batch.box(["brick", "shed"][i % 2], Vector3(-22.0 - 9.0 * absf(sin(i * 1.7)), h * 0.5, z), Vector3(14.0, h, 13.0), [Color(0.32, 0.16, 0.12, 0.5), Color(0.24, 0.31, 0.35, 0.5)][i % 2])
-	for i in 5:
-		_batch.add("plaster", MeshKit.cylinder(4.2, 4.2, 26.0, 20), Transform3D(Basis.IDENTITY, Vector3(-52.0, 13.0, 0.0 + i * 8.8)), Color(0.45, 0.47, 0.47, 0.6))
-	_batch.box("plaster", Vector3(-52.0, 27.6, 17.6), Vector3(6.0, 3.6, 44.0), Color(0.36, 0.38, 0.38, 0.5))
-	for p: Vector2 in [Vector2(-34, 74), Vector2(12, 128)]:
-		_batch.add("brick", MeshKit.cylinder(1.3, 2.2, 38.0, 16), Transform3D(Basis.IDENTITY, Vector3(p.x, 19.0, p.y)), Color(0.36, 0.16, 0.11, 0.4))
-		_batch.add("paint", MeshKit.cylinder(1.45, 1.5, 2.4, 16), Transform3D(Basis.IDENTITY, Vector3(p.x, 34.0, p.y)), Color(0.55, 0.55, 0.52))
-	# 防波堤与灯塔
-	_batch.box("plaster", Vector3(180, -1.0, 118), Vector3(150, 2.6, 6), Color(0.26, 0.27, 0.27, 0.5))
-	_batch.add("paint", MeshKit.cylinder(1.5, 2.3, 15.0, 16), Transform3D(Basis.IDENTITY, Vector3(112, 7.5, 118)), Color(0.62, 0.63, 0.61))
-	_batch.add("paint", MeshKit.cylinder(1.85, 2.0, 3.2, 16), Transform3D(Basis.IDENTITY, Vector3(112, 7.0, 118)), Color(0.52, 0.09, 0.06))
-	_batch.add("glow", MeshKit.cylinder(0.9, 0.9, 1.6, 12), Transform3D(Basis.IDENTITY, Vector3(112, 15.9, 118)), Color(1.0, 0.9, 0.7))
-	_batch.add("paint", MeshKit.cylinder(0.1, 1.4, 1.4, 12), Transform3D(Basis.IDENTITY, Vector3(112, 17.4, 118)), Color(0.52, 0.09, 0.06))
+	# 防波堤
+	_batch.box("plaster", Vector3(180, -1.0, 118), Vector3(136, 2.6, 6), Color(0.26, 0.27, 0.27, 0.5))
 	_batch.lod = MeshKit.Batch.SOLID
+	_ship()
+	_skyline()
+	_flush_sky(_far_mat)
 
 
-## 靠泊的散货集装箱船：船头朝北，尾楼在南
-func _ship() -> void:
-	var hull := Color(0.045, 0.085, 0.14, 0.7)
-	var x0 := 81.6
-	var x1 := 97.6
-	var xc := (x0 + x1) * 0.5
-	var zs := -12.0
-	var ze := 62.0
-	var top := 5.2
-	_col_box(_body("metal"), Vector3(xc, 1.5, 25.0), Vector3(x1 - x0, 9.0, 74.0))
-	_batch.box("metal", Vector3(xc, 2.35, (zs + ze) * 0.5), Vector3(x1 - x0, 5.7, ze - zs), hull)
-	_batch.box("metal", Vector3(xc, -1.0, (zs + ze) * 0.5), Vector3(x1 - x0 + 0.06, 1.1, ze - zs), Color(0.34, 0.07, 0.05, 0.8))
-	_batch.box("paint", Vector3(xc, top - 0.55, (zs + ze) * 0.5), Vector3(x1 - x0 + 0.04, 0.16, ze - zs), Color(0.6, 0.62, 0.6))
-	# 船艏
-	var bow := func(y0: float, y1: float, reach0: float, reach1: float, col: Color) -> void:
-		var a := [Vector3(x0, y0, zs), Vector3(x1, y0, zs), Vector3(xc, y0, zs - reach0)]
-		var b := [Vector3(x0, y1, zs), Vector3(x1, y1, zs), Vector3(xc, y1, zs - reach1)]
-		_batch.add("metal", MeshKit.convex([PackedVector3Array(b), PackedVector3Array([a[0], a[2], b[2], b[0]]), PackedVector3Array([a[1], a[2], b[2], b[1]])], Vector3(xc, (y0 + y1) * 0.5, zs - 2)), Transform3D.IDENTITY, col)
-	bow.call(-1.6, 6.6, 11.0, 16.0, hull)
-	# 舷墙与栏杆
-	for x: float in [x0 + 0.1, x1 - 0.1]:
-		_batch.box("metal", Vector3(x, top + 1.0, 25), Vector3(0.05, 0.06, 74), Color(0.6, 0.62, 0.6, 0.2))
-		_batch.box("metal", Vector3(x, top + 0.5, 25), Vector3(0.04, 0.04, 74), Color(0.6, 0.62, 0.6, 0.2))
-		for k in 37:
-			_batch.box("metal", Vector3(x, top + 0.5, -11.0 + k * 2.0), Vector3(0.05, 1.0, 0.05), Color(0.6, 0.62, 0.6, 0.2))
-	# 甲板箱
-	for i in 6:
-		var z := -5.0 + i * 7.6
-		if i == 3:
+## 天际线：贴边的砖楼与库房、第二排办公楼与烟囱、筒仓、油罐区，南北两侧的岸吊与堆场，远处城区与丘陵。
+func _skyline() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6021
+	var brick := func() -> Color:
+		var c: Color = BRICKS[rng.randi() % BRICKS.size()] * rng.randf_range(0.75, 1.1)
+		c.a = rng.randf_range(0.4, 1.0)
+		return c
+	var sheet := func() -> Color:
+		var c: Color = SHEDS[rng.randi() % SHEDS.size()] * rng.randf_range(0.75, 1.1)
+		c.a = rng.randf_range(0.4, 1.0)
+		return c
+	# [构件, x, z, 朝向(度), 下沉, 缩放]
+	for a: Array in [
+		# 北侧
+		["mill1", -3, -9, 0], ["mill0", 18, -11, 0], ["shed1", 41, -10.5, 0, -2.0], ["boxes1", 66, -13, 90],
+		["office", 2, -34, 0], ["saw", 36, -33, 0, -4.0], ["stack", 23, -44, 0], ["mill2", -36, -22, 20], ["rtg", 62, -40, 0], ["boxes0", 36, -62, 0],
+		["silo", -34, -62, 12], ["shed0", 12, -72, 0, -2.0], ["boxes0", 66, -96, 90],
+		# 南侧
+		["mill2", 14, 93, 180], ["mill0", 41, 95, 180], ["boxes1", 66, 98, 90], ["mill1", -9, 95, 150],
+		["shed0", 20, 117, 180, -3.0], ["office", 48, 121, 180], ["stack", 6, 128, 0], ["boxes0", 66, 126, 90], ["mill0", -28, 116, 160], ["rtg", 60, 158, 0], ["saw", 22, 146, 180, -3.0],
+		# 西侧
+		["shed1", -9.5, 14, 90, -2.0], ["mill0", -9.5, 41, 90], ["mill1", -8.5, 64, 90],
+		["office", -31, 26, 90], ["stack", -34, 74, 0], ["shed0", -30, 54, 90, -4.0], ["silo", -62, 12, 80], ["tanks", -62, 72, 90], ["mill2", -52, 44, 90], ["mill1", -30, -2, 80],
+	]:
+		var id := "port_" + String(a[0])
+		var tint: Color = sheet.call() if String(a[0]).begins_with("shed") else brick.call()
+		_sky(id, Vector3(a[1], -(a[4] if a.size() > 4 else 0.0) - 0.05, a[2]), deg_to_rad(a[3]), tint)
+	# 岸吊：海侧轨道贴着岸边；邻泊位各停一条船
+	for c: Array in [["crane1", -44.0], ["crane0", -74.0], ["crane0", -112.0], ["crane0", 118.0], ["crane1", 148.0], ["crane0", 188.0]]:
+		_sky("port_" + c[0], Vector3(57.0, 0.0, c[1]), 0.0)
+	_sky("port_ship", Vector3(89.8, SEA_Y, -100.0), 0.0)
+	_sky("port_ship_far", Vector3(212.0, SEA_Y, 14.0), 1.05)
+	_sky("port_ship_far", Vector3(150.0, SEA_Y, 216.0), -0.35)
+	_sky("port_tug", Vector3(104.0, SEA_Y, 92.0), 2.4)
+	_sky("port_light", Vector3(112.0, 0.0, 118.0), 0.0)
+	for p: Array in [[-14, -20], [54, -24], [70, 112], [30, 106], [-22, 84], [-44, 30], [-18, 4]]:
+		_sky("port_mast", Vector3(p[0], 0, p[1]), rng.randf() * TAU)
+	for i in 5:
+		_sky("port_pylon", Vector3(-104.0 + i * 9.0, 2.0, -130.0 + i * 66.0), 0.13)
+	for i in 5:
+		_sky("port_turbine", Vector3(286.0 + (i % 2) * 34.0, SEA_Y - 4.0, -150.0 + i * 78.0), -1.2 + 0.1 * i)
+	# 陆侧远处：缓坡丘陵与城区楼群
+	var ns := FastNoiseLite.new()
+	ns.seed = 9
+	ns.frequency = 0.008
+	var height := func(x: float, z: float) -> float:
+		var d := _out_dist(x, z)
+		return -9.0 + smoothstep(96.0, 150.0, d) * 9.0 + smoothstep(140.0, 300.0, d) * smoothstep(60.0, -40.0, x) * (34.0 + 40.0 * ns.get_noise_2d(x, z)) - 14.0 * smoothstep(40.0, 70.0, x)
+	_terrain([112.0, 130.0, 150.0, 170.0, 190.0, 212.0, 236.0, 262.0, 290.0, 325.0], 96, height,
+		func(_x: float, _z: float, up: float) -> Color: return Color(0.115, 0.135, 0.095).lerp(Color(0.18, 0.17, 0.15), smoothstep(0.95, 0.8, up)))
+	var got: Array[Vector2] = []
+	for i in 160:
+		if got.size() >= 34:
+			break
+		var a := rng.randf_range(PI * 0.58, PI * 1.42)
+		var p := size_m() * 0.5 + Vector2(cos(a), sin(a)) * rng.randf_range(150.0, 235.0)
+		if got.any(func(q: Vector2) -> bool: return q.distance_to(p) < 24.0):
 			continue
-		for j in 6:
-			for y in 1 + (i * 5 + j * 3) % 3:
-				_batch.box("corr", Vector3(x0 + 1.9 + j * 2.5, top + 0.4 + y * 2.5 + 1.25, z), Vector3(2.38, 2.42, 6.8), _box_color())
-	# 尾楼
-	var white := Color(0.50, 0.53, 0.52, 0.9)
-	_batch.box("metal", Vector3(xc, top + 4.5, 50.0), Vector3(14.0, 9.0, 9.0), white)
-	_batch.box("metal", Vector3(xc, top + 10.4, 49.4), Vector3(17.4, 2.8, 7.0), white)
-	_batch.box("glass", Vector3(xc, top + 10.7, 49.4), Vector3(17.5, 1.0, 7.1), Color(0.05, 0.08, 0.10, 0.0))
-	for y in 3:
-		_batch.box("metal", Vector3(xc, top + 0.3 + y * 2.7 + 2.7, 50.0), Vector3(14.5, 0.10, 9.5), Color(0.42, 0.45, 0.45, 0.4))
-		for k in 6:
-			_batch.box("glass", Vector3(xc - 6.0 + k * 2.4, top + 1.8 + y * 2.7, 54.52), Vector3(0.9, 0.8, 0.05), Color(0.05, 0.08, 0.10, 1.0 if (y + k) % 4 == 1 else 0.0))
-		for x: float in [xc - 7.2, xc + 7.2]:
-			_batch.box("metal", Vector3(x, top + 4.0 + y * 2.7, 50.0), Vector3(0.04, 0.04, 9.4), white)
-			_batch.box("metal", Vector3(x, top + 3.5 + y * 2.7, 50.0), Vector3(0.03, 0.03, 9.4), white)
-	# 救生艇与外梯
-	for x: float in [xc - 7.9, xc + 7.9]:
-		_batch.box("paint", Vector3(x, top + 5.4, 52.0), Vector3(1.3, 1.2, 4.0), Color(0.62, 0.22, 0.04), 0.35)
-		for z: float in [50.4, 53.6]:
-			_batch.box("metal", Vector3(x * 0.96 + xc * 0.04, top + 6.4, z), Vector3(1.6, 0.12, 0.12), white)
-	for y in 3:
-		_strut("metal", Vector3(xc - 3.0, top + 0.3 + y * 2.7, 54.9), Vector3(xc + 1.0, top + 3.0 + y * 2.7, 54.9), 0.07, Color(0.35, 0.37, 0.37, 0.4))
-	for y in 3:
-		for k in 5:
-			_batch.box("glow" if (y * 3 + k) % 4 == 0 else "paint", Vector3(xc - 7.02, top + 1.8 + y * 2.7, 46.6 + k * 1.7), Vector3(0.05, 0.8, 0.8), Color(0.5, 0.34, 0.18) if (y * 3 + k) % 4 == 0 else Color(0.05, 0.08, 0.10))
-			_batch.box("paint", Vector3(xc - 6.0 + k * 3.0, top + 1.8 + y * 2.7, 45.48), Vector3(1.0, 0.8, 0.05), Color(0.05, 0.08, 0.10))
-	_batch.box("paint", Vector3(xc, top + 14.0, 53.0), Vector3(4.0, 5.0, 3.4), Color(0.55, 0.21, 0.05))
-	_batch.box("paint", Vector3(xc, top + 15.0, 53.0), Vector3(4.06, 1.0, 3.46), Color(0.06, 0.07, 0.08))
-	_strut("metal", Vector3(xc, top + 11.8, 48.0), Vector3(xc, top + 20.0, 48.0), 0.14, white)
-	_batch.box("metal", Vector3(xc, top + 17.0, 48.0), Vector3(3.4, 0.12, 0.3), white)
-	_strut("metal", Vector3(xc, top, -10.0), Vector3(xc, top + 9.0, -10.0), 0.16, white)
+		got.append(p)
+		_sky("port_block%d" % (rng.randi() % 3), Vector3(p.x, height.call(p.x, p.y) - 3.0, p.y), PI * 0.5 - a + PI + rng.randf_range(-0.4, 0.4), Color.WHITE, Vector3.ONE * rng.randf_range(0.85, 1.2))
+
+
+## 靠泊的集装箱船：船头朝北，尾楼在南。平行中体与碰撞盒重合
+func _ship() -> void:
+	_col_box(_body("metal"), Vector3(89.6, 1.5, 25.0), Vector3(16.0, 9.0, 74.0))
+	_sky("port_ship", Vector3(89.6, SEA_Y, 17.0), 0.0)

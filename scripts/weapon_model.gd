@@ -7,7 +7,7 @@ const GUNS := {
 	"k47": {muzzle = Vector3(0, 0.069, -0.675), grip = Vector3(0, -0.026, 0.016), fore = Vector3(0, 0.046, -0.320), mag_at = Vector3(0, -0.055, -0.190), len = 0.97},
 	"r4": {muzzle = Vector3(0, 0.042, -0.700), grip = Vector3(0, -0.050, 0.056), fore = Vector3(0, 0.012, -0.235), mag_at = Vector3(0, -0.085, -0.095), len = 0.98, rack = 0.055, silencer = Vector3(0, 0.042, -0.540)},
 	"v10": {muzzle = Vector3(0, 0.032, -0.172), grip = Vector3(0, -0.050, 0.014), fore = Vector3(0, -0.050, 0.004), mag_at = Vector3(0, -0.175, 0.008), len = 0.30, two_hand = true},
-	"s12": {muzzle = Vector3(0, 0.036, -0.745), grip = Vector3(0, -0.026, 0.062), fore = Vector3(0, -0.022, -0.380), mag_at = Vector3(0, -0.012, -0.160), len = 1.02, straight = true},
+	"s12": {muzzle = Vector3(0, 0.036, -0.745), grip = Vector3(0, -0.026, 0.062), fore = Vector3(0, -0.022, -0.405), mag_at = Vector3(0, -0.012, -0.160), len = 1.02, straight = true, rack = 0.072},
 	"n96": {muzzle = Vector3(0, 0.067, -0.955), grip = Vector3(0, -0.022, 0.080), fore = Vector3(0, 0.026, -0.330), mag_at = Vector3(0, -0.025, -0.160), len = 1.23, straight = true, bolt = Vector3(0, 0.067, 0), rack = 0.085},
 	"g9": {muzzle = Vector3(0, 0.027, -0.166), grip = Vector3(0, -0.052, 0.024), fore = Vector3(0, -0.054, 0.010), mag_at = Vector3(0, -0.085, 0.0), len = 0.22, pistol = true, rack = 0.036},
 	"u45": {muzzle = Vector3(0, 0.030, -0.315), grip = Vector3(0, -0.055, 0.032), fore = Vector3(0, -0.058, 0.018), mag_at = Vector3(0, -0.095, 0.03), len = 0.37, pistol = true, rack = 0.036, silencer = Vector3(0, 0.030, -0.152)},

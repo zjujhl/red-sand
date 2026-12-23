@@ -1,5 +1,7 @@
 """把 build_*.py 的输出装进 assets/，顺带生成武器剪影图标。用法: python install.py 输入目录 assets子目录 [--icons]"""
 import bpy, sys, os, glob, shutil
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import pump
 import numpy as np
 from PIL import Image, ImageDraw
 src, dst = sys.argv[1], sys.argv[2]; os.makedirs(dst, exist_ok=True)
@@ -37,6 +39,7 @@ for g in sorted(glob.glob(src + "/*.glb")):
     if not os.path.exists(f"{src}/{n}_nrm.png"): continue
     shutil.copy(g, dst)
     if n[0] in "tc" and n[1:].isdigit(): print(n, "门襟翻面", fix_seam(f"{dst}/{n}.glb"))
+    if n == "s12": print(n, pump.split(g, f"{dst}/{n}.glb"))
     for k in ("col", "orm", "nrm"):
         im = Image.open(f"{src}/{n}_{k}.png").convert("RGB"); p = f"{dst}/{n}_{k}.jpg"
         im.save(p, quality=94 if k == "nrm" else 91, subsampling=0 if k != "col" else 2)

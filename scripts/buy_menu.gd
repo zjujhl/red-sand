@@ -16,12 +16,15 @@ var _money: Label
 var _msg: Label
 var _cat := -1
 var _heads: Array = []
+var _cols: Array = []
+var _title: Label
 
 class Card extends Button:
 	var id := ""
 	var price := 0
 	var item := ""
 	var key := ""
+	var free := false
 	var state := 0    # 0 可买 1 买不起 2 已有
 	func _draw() -> void:
 		var f := get_theme_default_font()
@@ -29,7 +32,7 @@ class Card extends Button:
 		var col := Color(UiKit.TEXT, a)
 		draw_string(f, Vector2(12, 24), key, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(UiKit.ACC, a))
 		draw_string(f, Vector2(28, 25), item, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, col)
-		draw_string(f, Vector2(12, size.y - 12), "$%d" % price, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(UiKit.GOOD if state != 1 else UiKit.BAD, 1.0 if state == 0 else 0.6))
+		draw_string(f, Vector2(12, size.y - 12), "" if free else "$%d" % price, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(UiKit.GOOD if state != 1 else UiKit.BAD, 1.0 if state == 0 else 0.6))
 		if state == 2:
 			draw_string(f, Vector2(size.x - 60, size.y - 12), "已拥有", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UiKit.ACC)
 		var r := Rect2(size.x - 152, 32, 138, 44)
@@ -71,7 +74,8 @@ func setup(g: Game, p: PlayerControl) -> void:
 	panel.add_child(v)
 	var top := HBoxContainer.new()
 	v.add_child(top)
-	top.add_child(UiKit.label("购买装备", 28))
+	_title = UiKit.label("购买装备", 28)
+	top.add_child(_title)
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(sp)
@@ -85,6 +89,7 @@ func setup(g: Game, p: PlayerControl) -> void:
 		col.add_theme_constant_override("separation", 8)
 		col.custom_minimum_size.x = 232
 		h.add_child(col)
+		_cols.append(col)
 		var hd := UiKit.label("%d  %s" % [ci + 1, COLS[ci][0]], 18, UiKit.DIM)
 		col.add_child(hd)
 		_heads.append(hd)
@@ -106,7 +111,10 @@ func open() -> void:
 		return
 	visible = true
 	_cat = -1
-	_msg.text = "B 或 Esc 关闭"
+	_msg.text = "%s 或 Esc 关闭" % Settings.key("buy")
+	if game.dm:
+		_title.text = "选择武器"
+		_msg.text = "立即换上，之后每次重生都用这套武器。" + _msg.text
 	pc.ui_block = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_refresh()
@@ -122,8 +130,11 @@ func _buy(id: String) -> void:
 	var r := game.buy(pc.c, id)
 	if r == "":
 		Sfx.ui("buy", -4.0)
-		_msg.text = "已购买 " + _cards[id].item
+		_msg.text = ("已换上 " if game.dm else "已购买 ") + _cards[id].item
 		_msg.add_theme_color_override("font_color", UiKit.GOOD)
+		if game.dm:
+			close()
+			return
 	else:
 		Sfx.ui("buy_fail", -6.0)
 		_msg.text = r
@@ -135,7 +146,9 @@ func _shown(ci: int) -> Array:
 
 func _refresh() -> void:
 	var c := pc.c
-	_money.text = "$ %d" % c.money
+	_money.text = "免费" if game.dm else "$ %d" % c.money
+	for ci in COLS.size():
+		_cols[ci].visible = not game.dm or ci < 2
 	for id: String in _cards:
 		var b: Card = _cards[id]
 		var t := -1
@@ -143,8 +156,9 @@ func _refresh() -> void:
 			t = 1
 		elif Weapons.DATA.has(id):
 			t = Weapons.d(id).team
-		b.visible = t < 0 or t == c.team or game.practice
+		b.visible = t < 0 or t == c.team or game.free_buy()
 		b.price = game.price_of(c, id)
+		b.free = game.dm
 		var own := false
 		match id:
 			"kevlar": own = c.armor >= 100
@@ -169,7 +183,8 @@ func _process(_dt: float) -> void:
 	if not game.can_buy(pc.c):
 		close()
 		return
-	_money.text = "$ %d" % pc.c.money
+	if not game.dm:
+		_money.text = "$ %d" % pc.c.money
 
 func _input(ev: InputEvent) -> void:
 	if not visible or not (ev is InputEventKey) or not ev.pressed or ev.echo:
@@ -178,7 +193,7 @@ func _input(ev: InputEvent) -> void:
 	if k >= 0 and k < 9:
 		get_viewport().set_input_as_handled()
 		if _cat < 0:
-			if k < COLS.size():
+			if k < (2 if game.dm else COLS.size()):
 				_cat = k
 				_refresh()
 		else:

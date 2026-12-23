@@ -44,6 +44,8 @@ var items: Array = []          # {inst, node, pos}
 var smokes: Array = []         # {pos, born, end}
 var brain := [TeamBrain.new(), TeamBrain.new()]
 var practice := false          # 训练场：无限资金弹药，靶子会重生
+var dm := false                # 死亡竞赛：限时，阵亡后马上重生，武器自选
+var dm_points: Array[Vector3] = []
 var spotted := {}              # Character -> 截止时间，用于雷达
 var clock := 0.0
 var _tick := 0
@@ -92,7 +94,7 @@ func start_practice(player_team: int, count: int) -> void:
 
 ## 玩家阵亡后接管一名还活着的机器人队友
 func take_over(p: Character, b: Character) -> bool:
-	if p.alive or b == null or not b.alive or b.is_player or b.team != p.team or state != State.LIVE:
+	if p.alive or b == null or not b.alive or b.is_player or b.team != p.team or state != State.LIVE or dm:
 		return false
 	var rk := p.round_kills
 	var keep := p.damage_from.duplicate()
@@ -130,7 +132,8 @@ func setup(m: GameMap) -> void:
 	fx = Effects.new()
 	add_child(fx)
 
-func start_match(player_team: int, per_team: int, diff: int, with_player := true) -> void:
+func start_match(player_team: int, per_team: int, diff: int, with_player := true, dm_minutes := 0.0) -> void:
+	dm = dm_minutes > 0.0
 	difficulty = diff
 	var names := NAMES.duplicate()
 	names.shuffle()
@@ -156,7 +159,144 @@ func start_match(player_team: int, per_team: int, diff: int, with_player := true
 	for t in 2:
 		brain[t].game = self
 		brain[t].team = t
-	_start_round()
+	if dm:
+		_start_dm(dm_minutes)
+	else:
+		_start_round()
+
+## 武器随便拿：训练场与死亡竞赛
+func free_buy() -> bool:
+	return practice or dm
+
+# ---------- 死亡竞赛 ----------
+
+const DM_RESPAWN := 2.0
+const DM_PROTECT := 2.5
+
+func _start_dm(minutes: float) -> void:
+	round_no = 1
+	state = State.LIVE
+	time_left = minutes * 60.0
+	_dm_points()
+	for c in chars:
+		_dm_spawn(c)
+	round_began.emit()
+	Sfx.ui("round_start", -8.0)
+
+## 重生与游走用的落点：守位、路线、出生点，贴到导航网格并剔除站不下人的
+func _dm_points() -> void:
+	var all: Array[Vector3] = []
+	for z in 3:
+		for s: Dictionary in map.hold_spots(z):
+			all.append(s.pos)
+			all.append((s.look as Vector3) * Vector3(1, 0, 1))
+	for t in 2:
+		all.append_array(map.spawns(t))
+		for r: Array in map.routes(t):
+			all.append_array(r)
+	var nav := get_world_3d().navigation_map
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.38
+	cap.height = 1.7
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = cap
+	q.collision_mask = 1 | 16
+	dm_points.clear()
+	for a in all:
+		var p := NavigationServer3D.map_get_closest_point(nav, a)
+		p.y = map.floor_height(p)
+		q.transform = Transform3D(Basis.IDENTITY, p + Vector3.UP * 1.0)
+		if not get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty():
+			continue
+		if dm_points.all(func(o: Vector3) -> bool: return o.distance_to(p) > 2.5):
+			dm_points.append(p)
+
+## 选离敌人远、敌人看不见的落点
+func dm_spot(c: Character) -> Vector3:
+	var best := dm_points[0]
+	var bs := -INF
+	for p in dm_points:
+		var near := 60.0
+		var sc := randf() * 6.0
+		for o in chars:
+			if o == c or not o.alive:
+				continue
+			var d := o.global_position.distance_to(p)
+			if o.team == c.team:
+				if d < 2.0:
+					sc -= 20.0
+				continue
+			near = minf(near, d)
+			if d < 55.0 and _clear(o.eye(), p + Vector3.UP * 1.4):
+				sc -= 14.0
+		sc += minf(near, 32.0)
+		if c.death_t > 0.0 and p.distance_to(c.global_position) < 12.0:
+			sc -= 8.0
+		if sc > bs:
+			bs = sc
+			best = p
+	return best
+
+## 朝视野最开阔的方向
+func _open_yaw(p: Vector3) -> float:
+	var best := 0.0
+	var bd := -1.0
+	for i in 12:
+		var y := TAU * i / 12.0
+		var a := p + Vector3.UP * 1.5
+		var h := _world_ray(a, a + Vector3(-sin(y), 0, -cos(y)) * 40.0)
+		var d: float = 40.0 if h.is_empty() else a.distance_to(h.position)
+		d += randf() * 4.0
+		if d > bd:
+			bd = d
+			best = y
+	return best
+
+func _dm_spawn(c: Character) -> void:
+	var p := dm_spot(c)
+	c.reset_gear()
+	if not c.is_player:
+		c.loadout = ["", ""]
+		var r := randf()
+		c.loadout[0] = "" if r < 0.14 else ("k47" if r < 0.36 else ("r4" if r < 0.58 else ("v10" if r < 0.74 else ("s12" if r < 0.87 else "n96"))))
+		if c.loadout[0] == "":
+			c.loadout[1] = ["g9", "u45", "hawk"].pick_random()
+	elif c.loadout[0] == "" and c.loadout[1] == "":
+		c.loadout[0] = "k47" if c.team == 0 else "r4"
+	for s in 2:
+		if c.loadout[s] != "":
+			c.weapons[s] = Weapons.Inst.new(c.loadout[s])
+	c.armor = 100
+	c.helmet = true
+	c.money = 0
+	c.spawn(p, _open_yaw(p))
+	c.spawn_protect = DM_PROTECT
+
+func _dm_tick(dt: float) -> void:
+	time_left -= dt
+	if time_left <= 0.0:
+		time_left = 0.0
+		state = State.OVER
+		for c in chars:
+			c.velocity = Vector3.ZERO
+		match_over.emit(group(ranking()[0]))
+		return
+	for c in chars:
+		if not c.alive and c.death_t >= DM_RESPAWN:
+			_dm_spawn(c)
+	if _tick % 8 == 0:
+		smokes = smokes.filter(func(s: Dictionary) -> bool: return s.end > clock)
+
+## 按击杀、死亡、伤害排名
+func ranking() -> Array[Character]:
+	var l := chars.duplicate()
+	l.sort_custom(func(a: Character, b: Character) -> bool:
+		if a.kills != b.kills:
+			return a.kills > b.kills
+		if a.deaths != b.deaths:
+			return a.deaths < b.deaths
+		return a.rec.dmg > b.rec.dmg)
+	return l
 
 func group(c: Character) -> int:
 	return c.get_meta("group")
@@ -165,7 +305,7 @@ func side_score(team: int) -> int:
 	return score[team if not swapped else 1 - team]
 
 func is_frozen() -> bool:
-	return state == State.FREEZE
+	return state == State.FREEZE or dm and state == State.OVER
 
 func team_chars(t: int, only_alive := true) -> Array[Character]:
 	var out: Array[Character] = []
@@ -240,7 +380,9 @@ func _end_round(win_team: int, reason: String) -> void:
 	time_left = POST_TIME
 	var wg := win_team if not swapped else 1 - win_team
 	score[wg] += 1
-	history.append({team = win_team, reason = reason, round = round_no})
+	history.append({team = win_team, group = wg, reason = reason, round = round_no, kills = player.round_kills if player else 0, died = player != null and not player.alive})
+	for c in chars:
+		c.rec.multi[mini(c.round_kills, 5)] += 1
 	var win_money := 3500 if reason in ["bomb", "defuse"] else 3250
 	loss_streak[1 - wg] = mini(loss_streak[1 - wg] + 1, 5)
 	loss_streak[wg] = maxi(loss_streak[wg] - 1, 0)
@@ -285,6 +427,9 @@ func _physics_process(dt: float) -> void:
 	_tick += 1
 	if practice:
 		_practice_tick()
+		return
+	if dm:
+		_dm_tick(dt)
 		return
 	time_left -= dt
 	buy_left -= dt
@@ -366,6 +511,7 @@ func plant(c: Character) -> void:
 	_clear_bomb()
 	bomb = {state = "planted", node = _bomb_node(p + Vector3.UP * 0.035, c.yaw), pos = p, t = BOMB_TIME, beep = 0.0, site = map.site_at(p)}
 	stats.plants += 1
+	c.rec.plants += 1
 	add_money(c, 300)
 	_mvp = c
 	_mvp_reason = "安放炸药包"
@@ -381,6 +527,7 @@ func can_defuse(c: Character) -> bool:
 func defused(c: Character) -> void:
 	bomb.state = "defused"
 	stats.defuses += 1
+	c.rec.defuses += 1
 	add_money(c, 300)
 	_mvp = c
 	_mvp_reason = "拆除炸药包"
@@ -437,11 +584,13 @@ func _shake(pos: Vector3, r: float, amt: float) -> void:
 # ---------- 购买 ----------
 
 func can_buy(c: Character) -> bool:
-	if practice:
-		return c.alive
+	if free_buy():
+		return c.alive and state == State.LIVE
 	return c.alive and state in [State.FREEZE, State.LIVE] and buy_left > 0.0 and map.in_buy_zone(c.global_position, c.team)
 
 func price_of(c: Character, id: String) -> int:
+	if dm:
+		return 0
 	if id == "helmet":
 		if c.armor >= 100 and not c.helmet:
 			return 350
@@ -454,6 +603,14 @@ func price_of(c: Character, id: String) -> int:
 func buy(c: Character, id: String) -> String:
 	if not can_buy(c):
 		return "不在购买时间或购买区"
+	if dm:                      # 换枪立即生效，并作为之后重生的装备
+		if Weapons.GEAR.has(id) or id in Weapons.NADES:
+			return "死亡竞赛不提供"
+		if c.has_item(id):
+			return "已拥有"
+		c.loadout[Weapons.d(id).slot] = id
+		c.give(id)
+		return ""
 	var p := price_of(c, id)
 	match id:
 		"kevlar":
@@ -548,6 +705,9 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 	var w := Weapons.d(id)
 	if not extra:
 		stats.shots += 1
+		sh.rec.on_shot(id)
+		sh._shot_hit = false
+		sh._shot_head = false
 	var dmg := float(w.dmg)
 	var pen: float = w.wall
 	var start := from
@@ -575,6 +735,12 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 			stats.hits += 1
 			if r.group == 0:
 				stats.heads += 1
+			if not sh._shot_hit:
+				sh._shot_hit = true
+				sh.rec.on_hit(id)
+			if r.group == 0 and not sh._shot_head:
+				sh._shot_head = true
+				sh.rec.on_head(id)
 			_hit_feedback(sh, c, r, dir)
 			damage(c, sh, int(dd), id, r.group, dir, walls > 0)
 			dmg *= 0.55
@@ -664,7 +830,9 @@ func knife_attack(c: Character, heavy: bool) -> void:
 		fx.impact(b, h.normal, str(h.collider.get_meta("mat", "stone")), c.aim_dir())
 
 func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vector3, wallbang := false) -> void:
-	if not v.alive or dmg <= 0:
+	if not v.alive or dmg <= 0 or state == State.OVER:
+		return
+	if a and v.spawn_protect > 0.0:
 		return
 	var hpd := float(dmg)
 	var pen: float = Weapons.DATA[id].get("pen", 0.6) if Weapons.DATA.has(id) else 1.0
@@ -677,6 +845,7 @@ func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vec
 	v.tag = minf(v.tag, 0.45 if not covered else 0.62)
 	if a and a.team != v.team:
 		v.damage_from[a] = v.damage_from.get(a, 0) + real
+		a.rec.on_damage(id, real)
 	var src := a.global_position if a else v.global_position - dir * 3.0
 	v.hurt.emit(real, src)
 	if a:
@@ -689,6 +858,7 @@ func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vec
 
 func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, dir: Vector3) -> void:
 	v.deaths += 1
+	v.rec.streak = 0
 	var assist: Character = null
 	for c: Character in v.damage_from:
 		if c != a and v.damage_from[c] >= 41 and is_instance_valid(c):
@@ -698,6 +868,9 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 	if a and a != v and a.team != v.team:
 		a.kills += 1
 		a.round_kills += 1
+		a.rec.on_kill(id, head, a.global_position.distance_to(v.global_position))
+		if dm:
+			score[group(a)] += 1
 		add_money(a, Weapons.DATA[id].get("reward", 300) if Weapons.DATA.has(id) else 300)
 	if v.has_bomb:
 		v.has_bomb = false
@@ -706,7 +879,7 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 	else:
 		v.die(dir)
 	var best: Weapons.Inst = v.weapons[0] if v.weapons[0] else v.weapons[1]
-	if best and not practice:
+	if best and not free_buy():
 		drop_weapon(v, best)
 	v.weapons = [null, null, null]
 	v.nades.clear()
@@ -715,7 +888,7 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 	v.kit = false
 	Sfx.at("death", v.global_position, 26.0, -3.0, 0.1)
 	killed.emit({victim = v, attacker = a, weapon = id, head = head, wall = wallbang, assist = assist})
-	if not practice:
+	if not free_buy():
 		brain[v.team].on_ally_down(v)
 
 # ---------- 投掷物 ----------

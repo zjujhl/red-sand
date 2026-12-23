@@ -221,6 +221,96 @@ func set_tour() -> void:
 		await snap("tour_%s_%d" % [Settings.map_id, n])
 		n += 1
 
+## 按键设置、死亡竞赛、赛后两页
+func set_new() -> void:
+	main.menu._show_keys()
+	await frames(2)
+	await snap("keys")
+	main.menu._show_dm()
+	await frames(2)
+	await snap("menu_dm")
+	main.menu._show_help()
+	await frames(2)
+	await snap("help")
+	main.start_dm()
+	var g: Game = main.game
+	await frames(8)
+	_fake(g)
+	await snap("dm")
+	main.buy.open()
+	await frames(3)
+	await snap("dm_buy")
+	main.buy.close()
+	g.time_left = 0.01
+	await frames(4)
+	await snap("dm_over")
+	main.menu._view.visible = true
+	main.hud.board = false
+	await frames(3)
+	await snap("dm_stats")
+
+## 霰弹枪拉护木、步枪换弹
+func set_pump() -> void:
+	var g := await begin(1)
+	g.state = Game.State.LIVE
+	g.time_left = 90.0
+	for c in g.chars:
+		c.controller = main.pc if c == g.player else null
+		c.cmd = Cmd.new()
+	var r: Array = g.map.routes(0)[0]
+	place(g, r[0], r[1] + Vector3.UP * 1.4)
+	for id: String in ["s12", "k47"]:
+		g.player.give(id)
+		g.player.draw_t = 0.0
+		main.pc.vm._t_draw = 1.0
+		await frames(10)
+		if id == "s12":
+			main.pc.vm._pump = 0.44
+		else:
+			g.player.inst().ammo = 4
+			g.player.start_reload()
+			main.pc.vm._reload = 0.50
+		await frames(2)
+		await snap("act_" + id)
+
+func set_over() -> void:
+	var g := await begin(0)
+	_fake(g)
+	for i in 21:
+		var w := int(i % 5 in [1, 4])
+		g.history.append({team = w, group = w, reason = "elim", round = i + 1, kills = [0, 2, 1, 0, 3, 1][i % 6], died = false})
+	g.player.rec.multi = [6, 8, 4, 3, 0, 0]
+	g.player.mvps = 5
+	g.score = [13, 8]
+	g.state = Game.State.OVER
+	g.match_over.emit(0)
+	await frames(4)
+	await snap("over")
+	main.menu._view.visible = true
+	main.hud.board = false
+	await frames(3)
+	await snap("over_stats")
+
+func _fake(g: Game) -> void:
+	for c in g.chars:
+		c.kills = randi_range(6, 24)
+		c.deaths = randi_range(5, 18)
+		c.assists = randi_range(0, 7)
+		for id in ["k47", "r4", "n96", "g9", "knife", "he"]:
+			var d := c.rec.gun(id)
+			d.kills = randi_range(0, 8)
+			d.dmg = d.kills * 96 + 40
+			c.rec.dmg += d.dmg
+			if id not in ["knife", "he"]:
+				d.shots = 60 + d.kills * 11
+				d.hits = d.shots / 4
+				d.heads = d.hits / 5
+				c.rec.shots += d.shots
+				c.rec.hits += d.hits
+		c.rec.head_kills = c.kills / 3
+		c.rec.best_streak = 5
+		c.rec.longest = 47.3
+
 ## 训练场：伤害数字与靶子
 func set_range() -> void:
 	Settings.team = 0

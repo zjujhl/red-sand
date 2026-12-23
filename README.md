@@ -9,8 +9,13 @@
 - 每回合开始可在出生点按 `B` 购买武器、护甲、投掷物。
 - 两张地图：沙漠小镇“赤砂小镇”，晨雾货运码头“北辰港”。
 - 可以用 F1–F5 指挥机器人队友；阵亡后可以接管还活着的队友继续打。
+- 死亡竞赛：限时 5 / 10 / 15 分钟，阵亡 2 秒后重生，武器免费且随时可换，击杀最多者获胜。
 - 训练场：弹药和资金无限，靶子可静止或移动，命中显示伤害数字。
 - 机器人有简单、普通、困难三档，会选点、集结、扔投掷物、听声、回防、拆包和存钱。
+
+比赛结束后可查看计分板和“我的数据”：综合评分、每回合伤害、命中率、爆头率、各武器表现和每回合胜负。
+
+默认按键如下，可以在“设置 → 按键”里全部改掉（每个动作最多两个键，支持鼠标侧键）：
 
 | 按键 | 作用 | 按键 | 作用 |
 |---|---|---|---|
@@ -48,6 +53,8 @@ godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 | `scripts/human_rig.gd`、`character_model.gd` | 人物骨骼姿势与动作（全部由代码驱动） |
 | `scripts/weapon_model.gd`、`viewmodel.gd` | 武器模型、第一人称手臂 |
 | `scripts/dummy.gd` | 训练场靶子 |
+| `scripts/settings.gd` | 设置存档与按键绑定 |
+| `scripts/stats.gd`、`stats_view.gd` | 个人数据统计与赛后页面 |
 | `scripts/hud.gd`、`buy_menu.gd`、`menu.gd` | 界面 |
 | `tools/gen_sfx.py` | 音效生成 |
 | `tools/art/` | 人物、武器的减面与烘焙脚本（需要 Blender 的 bpy 模块和原始素材） |
@@ -59,6 +66,8 @@ godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 godot --headless --path . res://tests/unit.tscn                    # 规则
 godot --headless --fixed-fps 64 --path . res://tests/play.tscn     # 模拟真人按键走完整流程
 godot --headless --fixed-fps 64 --path . res://tests/coop.tscn -- map=port   # 队友指令与训练场
+godot --headless --fixed-fps 64 --path . res://tests/dm.tscn -- map=port secs=60     # 死亡竞赛、统计、按键绑定
+godot --headless --path . res://tests/ui.tscn                      # 菜单、改键、结算流程
 godot --headless --path . res://tests/hitbox.tscn                  # 命中盒与模型是否对齐
 MAP=port tests/sims.sh /tmp/sims 10 "1 1" "1 2" "1 3"                       # 机器人对战统计（回合数、"难度 种子"）
 tests/shots.sh /tmp/shots hold hud fight menu range                # 截图（Linux，需要 xvfb）

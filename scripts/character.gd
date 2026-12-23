@@ -74,7 +74,11 @@ var _jump_latch := false
 var _since_shot := 9.0
 var _step := 0.0
 var _step_i := 0
-var spawn_protect := 0.0
+var spawn_protect := 0.0          # 死亡竞赛重生后的短暂无敌
+var loadout := ["", ""]           # 死亡竞赛自选武器：主武器、手枪
+var rec := Stats.new()            # 整场数据
+var _shot_hit := false            # 本次击发是否已计入命中（霰弹、穿透只算一次）
+var _shot_head := false
 var death_t := 0.0
 
 var shape := CapsuleShape3D.new()
@@ -222,7 +226,7 @@ func give(id: String) -> void:
 		nades.append(id)
 		return
 	var s: int = Weapons.d(id).slot
-	if weapons[s] and alive and not game.practice:
+	if weapons[s] and alive and not game.free_buy():
 		game.drop_weapon(self, weapons[s])
 	weapons[s] = Weapons.Inst.new(id)
 	select(id, true)
@@ -238,7 +242,7 @@ func drop_current() -> void:
 		select_best(true)
 		return
 	var w := inst()
-	if w == null or w.id == "knife":
+	if w == null or w.id == "knife" or game.dm:
 		return
 	weapons[w.data().slot] = null
 	game.drop_weapon(self, w)
@@ -281,6 +285,7 @@ func _physics_process(dt: float) -> void:
 	pitch = clampf(cmd.pitch, -1.55, 1.55)
 	blind_t = maxf(0.0, blind_t - dt)
 	tag = minf(1.0, tag + dt * 1.6)
+	spawn_protect = maxf(0.0, spawn_protect - dt)
 	var frozen := game.is_frozen() or plant_t > 0.0 or defuse_t > 0.0
 	_move(dt, frozen)
 	_weapon_tick(dt, game.is_frozen())
@@ -464,6 +469,7 @@ func _shoot(w: Dictionary) -> void:
 			start_reload()
 		return
 	it.ammo -= 1
+	spawn_protect = 0.0
 	next_fire = maxf(next_fire, -0.016) + 60.0 / w.rpm
 	var sp := deg_to_rad(spread())
 	var ang := randf() * TAU
@@ -487,7 +493,7 @@ func _shoot(w: Dictionary) -> void:
 			var a2 := TAU * k / (n_p - 1.0) + ang
 			o = Vector2(cos(a2), sin(a2)) * deg_to_rad(float(w.cone)) * (sqrt(randf_range(0.15, 1.0)) if k > 0 else 0.0)
 		game.fire_bullet(self, eye(), Basis.from_euler(Vector3(ap + o.y, ay + o.x, 0)) * Vector3.FORWARD, cur, k > 0)
-	if game.practice and is_player:
+	if game.dm or game.practice and is_player:
 		it.reserve = w.reserve
 	if zoom > 0:
 		_rezoom = zoom
@@ -505,6 +511,7 @@ func _auto_reload() -> void:
 
 func _knife(heavy: bool) -> void:
 	next_fire = 1.0 if heavy else 0.5
+	spawn_protect = 0.0
 	Sfx.at("knife_swing", eye(), 14.0, -4.0)
 	model.on_fire()
 	knife_swung.emit(heavy)

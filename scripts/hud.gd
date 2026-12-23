@@ -11,6 +11,7 @@ var note := ""
 var note_t := 0.0
 var ban := {}                 # {title, sub, team, t}
 var show_score := false
+var board := true             # 结算时是否显示计分板（另一页是个人数据）
 var radar_tex: Texture2D
 var _hp_lag := 100.0
 var _dyn := 0.0
@@ -84,7 +85,7 @@ func _process(dt: float) -> void:
 	chat = chat.filter(func(q: Dictionary) -> bool: return q.t > 0.0)
 	if not ban.is_empty():
 		ban.t += dt
-	show_score = Input.is_action_pressed("score") or game.state == Game.State.OVER
+	show_score = board if game.state == Game.State.OVER else Input.is_action_pressed("score")
 	var c := pc.c
 	_hp_lag = maxf(float(c.hp), move_toward(_hp_lag, c.hp, dt * 60.0))
 	_dyn = lerpf(_dyn, c.spread(), 1.0 - exp(-dt * 22.0))
@@ -120,6 +121,14 @@ func _draw() -> void:
 		return
 	var c := pc.c
 	var s := size
+	if game.state == Game.State.OVER:          # 结算：只留画面与计分板
+		draw_rect(Rect2(Vector2.ZERO, s), Color(0.02, 0.02, 0.02, 0.45))
+		if show_score:
+			if game.dm:
+				_dm_board(s)
+			else:
+				_scoreboard(s)
+		return
 	_overlays(c, s)
 	if c.alive and c.zoom > 0:
 		_scope(c, s)
@@ -136,6 +145,8 @@ func _draw() -> void:
 	_chat(s)
 	if game.practice:
 		_practice(s)
+	elif game.dm:
+		_dm_bar(s)
 	else:
 		_topbar(s)
 	_feed(s)
@@ -143,7 +154,10 @@ func _draw() -> void:
 	if Settings.show_fps:
 		_text(Vector2(s.x * 0.5 + 330, 34), "%d FPS" % Engine.get_frames_per_second(), 14, UiKit.DIM)
 	if show_score:
-		_scoreboard(s)
+		if game.dm:
+			_dm_board(s)
+		else:
+			_scoreboard(s)
 
 func _overlays(c: Character, s: Vector2) -> void:
 	var cam := pc.cam
@@ -258,9 +272,15 @@ func _status(c: Character, s: Vector2) -> void:
 	draw_rect(Rect2(312, y + 22, 52.0 * c.armor / 100.0, 7), ac)
 	# 金钱
 	var ib := game.can_buy(c)
-	_text(Vector2(28, y - 14), "$ %d" % roundi(_money_shown), 25, UiKit.GOOD if ib else Color(UiKit.GOOD, 0.72))
-	if ib:
-		_text(Vector2(136, y - 15), "[B] 购买" if game.practice else "[B] 购买  %d" % ceili(game.buy_left), 17, UiKit.DIM)
+	var bk := "[%s] " % Settings.key("buy")
+	if game.dm:
+		_text(Vector2(28, y - 15), bk + "换枪", 17, UiKit.DIM)
+		if c.spawn_protect > 0.0:
+			_text(Vector2(s.x * 0.5, s.y * 0.70), "重生保护  %.1f" % c.spawn_protect, 21, UiKit.GOOD, 1)
+	else:
+		_text(Vector2(28, y - 14), "$ %d" % roundi(_money_shown), 25, UiKit.GOOD if ib else Color(UiKit.GOOD, 0.72))
+		if ib:
+			_text(Vector2(136, y - 15), bk + "购买" if game.practice else bk + "购买  %d" % ceili(game.buy_left), 17, UiKit.DIM)
 	var x := 388.0
 	if c.kit:
 		_panel(Rect2(x, y + 9, 74, 32), UiKit.BG, 5)
@@ -286,11 +306,11 @@ func _weapons(c: Character, s: Vector2) -> void:
 	var rows: Array = []
 	for i in 3:
 		if c.weapons[i]:
-			rows.append([str(i + 1), c.weapons[i].id, c.cur == c.weapons[i].id])
+			rows.append([Settings.key("slot%d" % (i + 1)), c.weapons[i].id, c.cur == c.weapons[i].id])
 	var yy := y - 18.0
 	if c.has_bomb:
 		yy -= 40
-		_slot_row(s, yy, "5", "bomb", c.cur == "bomb")
+		_slot_row(s, yy, Settings.key("slot5"), "bomb", c.cur == "bomb")
 	if not c.nades.is_empty():
 		yy -= 40
 		var x := s.x - 34.0
@@ -299,7 +319,7 @@ func _weapons(c: Character, s: Vector2) -> void:
 				x -= 30
 				WeaponModel.draw_icon(self, n, Rect2(x, yy + 2, 24, 30), Color(0, 0, 0, 0.5))
 				WeaponModel.draw_icon(self, n, Rect2(x, yy, 24, 30), UiKit.ACC if c.cur == n else Color(UiKit.TEXT, 0.62))
-		_text(Vector2(x - 12, yy + 22), "4", 15, UiKit.DIM, 2)
+		_text(Vector2(x - 12, yy + 22), Settings.key("slot4"), 15, UiKit.DIM, 2)
 	for i in range(rows.size() - 1, -1, -1):
 		yy -= 44
 		_slot_row(s, yy, rows[i][0], rows[i][1], rows[i][2])
@@ -308,7 +328,7 @@ func _weapons(c: Character, s: Vector2) -> void:
 		_text(Vector2(s.x - 272, y + 34), Weapons.d(c.cur).name, 20, UiKit.TEXT, 2)
 	var near := game.nearest_item(c)
 	if not near.is_empty() and not game.can_defuse(c):
-		_text(Vector2(s.x * 0.5, s.y * 0.66), "[E] 捡起 %s" % near.inst.data().name, 20, UiKit.TEXT, 1)
+		_text(Vector2(s.x * 0.5, s.y * 0.66), "[%s] 捡起 %s" % [Settings.key("use"), near.inst.data().name], 20, UiKit.TEXT, 1)
 
 func _slot_row(s: Vector2, y: float, key: String, id: String, on: bool) -> void:
 	var len: float = WeaponModel.GUNS[id].len
@@ -330,10 +350,10 @@ func _progress(c: Character, s: Vector2) -> void:
 		k = c.defuse_t / c.defuse_need()
 		label = "正在拆除炸药包  %.1f" % (c.defuse_need() - c.defuse_t)
 	elif c.team == 1 and game.can_defuse(c):
-		_text(Vector2(s.x * 0.5, s.y * 0.66), "按住 [E] 拆除炸药包", 21, UiKit.TEXT, 1)
+		_text(Vector2(s.x * 0.5, s.y * 0.66), "按住 [%s] 拆除炸药包" % Settings.key("use"), 21, UiKit.TEXT, 1)
 		return
 	elif c.cur == "bomb" and game.state == Game.State.LIVE:
-		_text(Vector2(s.x * 0.5, s.y * 0.66), "按住 [左键] 安放" if game.can_plant(c) else "必须在 A 或 B 包点内安放", 21, UiKit.TEXT, 1)
+		_text(Vector2(s.x * 0.5, s.y * 0.66), "按住 [%s] 安放" % Settings.key("fire") if game.can_plant(c) else "必须在 A 或 B 包点内安放", 21, UiKit.TEXT, 1)
 		return
 	else:
 		return
@@ -361,7 +381,7 @@ func _practice(s: Vector2) -> void:
 		var x := r.position.x + 58 + i * 115
 		_text(Vector2(x - 6, 46), vals[i][0], 16, UiKit.DIM, 2)
 		_text(Vector2(x + 2, 48), vals[i][1], 25, UiKit.TEXT)
-	_text(Vector2(s.x * 0.5, 88), "[F1] 靶子动作   [F2] 靶子护甲   [F3] 清零统计   [B] 换枪", 16, UiKit.DIM, 1)
+	_text(Vector2(s.x * 0.5, 88), "[%s] 靶子动作   [%s] 靶子护甲   [%s] 清零统计   [%s] 换枪" % [Settings.key("cmd1"), Settings.key("cmd2"), Settings.key("cmd3"), Settings.key("buy")], 16, UiKit.DIM, 1)
 	var cam := pc.cam
 	for q: Dictionary in nums:
 		if cam.is_position_behind(q.pos):
@@ -370,6 +390,11 @@ func _practice(s: Vector2) -> void:
 		_text(p, str(q.n), 34 if q.head else 26, Color(Color(1.0, 0.35, 0.22) if q.head else Color(1.0, 0.92, 0.75), clampf(q.t * 2.0, 0.0, 1.0)), 1)
 
 func _spectate(c: Character, s: Vector2) -> void:
+	if game.dm:
+		if game.state == Game.State.LIVE:
+			_text(Vector2(s.x * 0.5, s.y - 84), "你已阵亡", 28, UiKit.BAD, 1)
+			_text(Vector2(s.x * 0.5, s.y - 54), "%.1f 秒后重生" % maxf(0.0, Game.DM_RESPAWN - c.death_t), 19, UiKit.TEXT, 1)
+		return
 	var sp := pc.spec
 	if sp and pc._dead_t >= 2.2 and is_instance_valid(sp) and sp.alive:
 		var r := Rect2(s.x * 0.5 - 190, s.y - 104, 380, 72)
@@ -377,7 +402,7 @@ func _spectate(c: Character, s: Vector2) -> void:
 		draw_rect(Rect2(r.position, Vector2(4, 72)), _team_col(sp.team))
 		_text(r.position + Vector2(20, 31), "观战  " + sp.display_name, 23, _team_col(sp.team))
 		_text(r.position + Vector2(20, 58), "生命 %d   护甲 %d   %s" % [sp.hp, sp.armor, Weapons.d(sp.cur).name], 18, UiKit.DIM)
-		_text(Vector2(s.x * 0.5, s.y - 12), "鼠标左 / 右键切换      [E] 接管这名队友", 16, UiKit.TEXT, 1)
+		_text(Vector2(s.x * 0.5, s.y - 12), "%s / %s 切换      [%s] 接管这名队友" % [Settings.key("fire"), Settings.key("fire2"), Settings.key("use")], 16, UiKit.TEXT, 1)
 	elif game.state == Game.State.LIVE:
 		_text(Vector2(s.x * 0.5, s.y - 60), "你已阵亡", 26, UiKit.BAD, 1)
 
@@ -548,13 +573,61 @@ func _messages(c: Character, s: Vector2) -> void:
 			_text(Vector2(s.x * 0.5, y + 48), ban.title, 36, col, 1)
 			_text(Vector2(s.x * 0.5, y + 80), ban.sub, 19, UiKit.TEXT, 1)
 
+## 死亡竞赛顶栏：名次 | 剩余时间 | 领先者
+func _dm_bar(s: Vector2) -> void:
+	var x := s.x * 0.5
+	var t := ceili(game.time_left)
+	var rank := game.ranking()
+	var me := pc.c
+	_panel(Rect2(x - 62, 14, 124, 50), UiKit.BG, 6)
+	_text(Vector2(x, 50), "%d:%02d" % [t / 60, t % 60], 31, UiKit.BAD if t <= 10 else UiKit.TEXT, 1)
+	_panel(Rect2(x - 262, 14, 192, 50), Color(_team_col(me.team), 0.28).blend(Color(0, 0, 0, 0.45)), 6)
+	_text(Vector2(x - 248, 47), "第 %d 名" % (rank.find(me) + 1), 20, UiKit.TEXT)
+	_text(Vector2(x - 86, 51), str(me.kills), 33, _team_col(me.team), 2)
+	var top := rank[1] if rank[0] == me and rank.size() > 1 else rank[0]
+	_panel(Rect2(x + 70, 14, 192, 50), Color(_team_col(top.team), 0.28).blend(Color(0, 0, 0, 0.45)), 6)
+	_text(Vector2(x + 86, 51), str(top.kills), 33, _team_col(top.team))
+	_text(Vector2(x + 248, 47), top.display_name, 20, UiKit.TEXT, 2)
+	_text(Vector2(x - 166, 84), "你的击杀", 15, UiKit.DIM, 1)
+	_text(Vector2(x + 166, 84), "第二名" if top != rank[0] else "领先者", 15, UiKit.DIM, 1)
+
+## 结算时让出左侧菜单的位置
+func _board_x(s: Vector2, w: float) -> float:
+	var x := s.x * 0.5 - w * 0.5
+	return maxf(x, 478.0) if game.state == Game.State.OVER else x
+
+func _dm_board(s: Vector2) -> void:
+	var w := 900.0
+	var rh := 44.0
+	var list := game.ranking()
+	var th := 50.0 + list.size() * rh
+	var o := Vector2(_board_x(s, w), s.y * 0.5 - th * 0.5 + 10)
+	draw_rect(Rect2(o - Vector2(24, 24), Vector2(w + 48, th + 48)), Color(0.04, 0.04, 0.04, 0.93))
+	_text(Vector2(o.x + 8, o.y + 30), "死亡竞赛", 25, UiKit.ACC)
+	var cols := [["击杀", 440], ["死亡", 530], ["助攻", 620], ["伤害", 720], ["命中率", 825]]
+	for c: Array in cols:
+		_text(Vector2(o.x + c[1], o.y + 30), c[0], 16, UiKit.DIM, 1)
+	for i in list.size():
+		var c := list[i]
+		var y := o.y + 50 + i * rh
+		draw_rect(Rect2(o.x, y, w, rh - 3), Color(1, 1, 1, 0.13 if c == pc.c else (0.035 if i % 2 == 0 else 0.0)))
+		draw_rect(Rect2(o.x, y, 4, rh - 3), _team_col(c.team))
+		_text(Vector2(o.x + 36, y + 29), str(i + 1), 21, UiKit.ACC if i < 3 else UiKit.DIM, 1)
+		_text(Vector2(o.x + 72, y + 29), c.display_name, 21, UiKit.TEXT if c == pc.c else _team_col(c.team))
+		if c.alive and c.weapons[0]:
+			WeaponModel.draw_icon(self, c.weapons[0].id, Rect2(o.x + 270, y + 9, 90, 24), Color(UiKit.TEXT, 0.6))
+		var vals := [str(c.kills), str(c.deaths), str(c.assists), str(c.rec.dmg), "%.0f%%" % c.rec.accuracy()]
+		for k in 5:
+			_text(Vector2(o.x + cols[k][1], y + 30), vals[k], 22 if k == 0 else 20, UiKit.TEXT, 1)
+
 func _scoreboard(s: Vector2) -> void:
 	var w := 900.0
 	var rows := maxi(game.team_chars(0, false).size(), game.team_chars(1, false).size())
 	var rh := 36.0
 	var th := 58.0 + rows * rh
 	var tot := th * 2 + 40
-	var o := Vector2(s.x * 0.5 - w * 0.5, s.y * 0.5 - tot * 0.5 + 20)
+	var o := Vector2(_board_x(s, w), s.y * 0.5 - tot * 0.5 + 20)
+	var rn := maxi(game.history.size() + int(game.state == Game.State.LIVE), 1)
 	draw_rect(Rect2(o - Vector2(24, 24), Vector2(w + 48, tot + 48)), Color(0.04, 0.04, 0.04, 0.93))
 	var my := pc.c.team
 	for n in 2:
@@ -565,7 +638,7 @@ func _scoreboard(s: Vector2) -> void:
 		draw_rect(Rect2(o.x, y, 5, 46), col)
 		_text(Vector2(o.x + 20, y + 33), Game.TEAM_NAMES[t], 25, col)
 		_text(Vector2(o.x + 200, y + 34), str(game.side_score(t)), 31, UiKit.TEXT)
-		var cols := [["金钱", 460], ["击杀", 560], ["助攻", 640], ["死亡", 720], ["MVP", 800]]
+		var cols := [["金钱", 440], ["击杀", 530], ["助攻", 605], ["死亡", 680], ["回合伤害", 768], ["MVP", 850]]
 		for c: Array in cols:
 			_text(Vector2(o.x + c[1], y + 31), c[0], 16, UiKit.DIM, 1)
 		var list := game.team_chars(t, false)
@@ -585,8 +658,9 @@ func _scoreboard(s: Vector2) -> void:
 				_text(Vector2(o.x + 170, ry + 24), "炸药包", 15, UiKit.ACC)
 			if c.alive and t == my and c.weapons[0]:
 				WeaponModel.draw_icon(self, c.weapons[0].id, Rect2(o.x + 280, ry + 6, 84, 22), Color(tc, 0.7))
-			_text(Vector2(o.x + 460, ry + 25), "$%d" % c.money if t == my else "—", 19, Color(UiKit.GOOD, tc.a), 1)
-			_text(Vector2(o.x + 560, ry + 25), str(c.kills), 20, tc, 1)
-			_text(Vector2(o.x + 640, ry + 25), str(c.assists), 20, tc, 1)
-			_text(Vector2(o.x + 720, ry + 25), str(c.deaths), 20, tc, 1)
-			_text(Vector2(o.x + 800, ry + 25), str(c.mvps), 20, UiKit.ACC if c.mvps > 0 else Color(tc, 0.4), 1)
+			_text(Vector2(o.x + 440, ry + 25), "$%d" % c.money if t == my else "—", 19, Color(UiKit.GOOD, tc.a), 1)
+			_text(Vector2(o.x + 530, ry + 25), str(c.kills), 20, tc, 1)
+			_text(Vector2(o.x + 605, ry + 25), str(c.assists), 20, tc, 1)
+			_text(Vector2(o.x + 680, ry + 25), str(c.deaths), 20, tc, 1)
+			_text(Vector2(o.x + 768, ry + 25), "%.0f" % (c.rec.dmg / float(rn)), 20, tc, 1)
+			_text(Vector2(o.x + 850, ry + 25), str(c.mvps), 20, UiKit.ACC if c.mvps > 0 else Color(tc, 0.4), 1)

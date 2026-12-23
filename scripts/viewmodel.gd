@@ -5,7 +5,7 @@ extends Node3D
 # 每把武器的持枪位置（相机空间）
 const HOLD := {
 	"k47": Vector3(0.128, -0.172, -0.395), "r4": Vector3(0.124, -0.182, -0.385), "v10": Vector3(0.095, -0.125, -0.470),
-	"n96": Vector3(0.140, -0.200, -0.420), "s12": Vector3(0.135, -0.165, -0.420), "g9": Vector3(0.080, -0.098, -0.500), "u45": Vector3(0.080, -0.102, -0.490),
+	"n96": Vector3(0.140, -0.200, -0.420), "s12": Vector3(0.142, -0.192, -0.405), "g9": Vector3(0.080, -0.098, -0.500), "u45": Vector3(0.080, -0.102, -0.490),
 	"hawk": Vector3(0.084, -0.106, -0.500), "knife": Vector3(0.165, -0.135, -0.400), "he": Vector3(0.140, -0.130, -0.380),
 	"flash": Vector3(0.140, -0.130, -0.380), "smoke": Vector3(0.140, -0.130, -0.380), "bomb": Vector3(0.0, -0.205, -0.440),
 }
@@ -245,16 +245,19 @@ func update(c: Character, dt: float) -> void:
 		left = left.lerp(w.mag_at + Vector3(-0.04, -0.13 * (1.0 - push), 0.05 * (1.0 - push)), sk)
 	shell.visible = shells and _reload >= 0.0 and _shell_k > 0.6 and _reload < 0.62
 	shell.position = left + Vector3(0.006, 0.026, -0.052)
-	# 打完一枪前后拉动护木
+	# 打完一枪：后拉护木抛壳，停一下，再前推上膛
+	var pk := 0.0
 	if _pump >= 0.0:
 		_pump += dt / 0.55
 		if _pump >= 1.0 or not shells or _reload >= 0.0:
 			_pump = -1.0
 		else:
-			var pk := sin(clampf((_pump - 0.30) / 0.62, 0.0, 1.0) * PI)
-			left.z += 0.075 * pk
-			rot += Vector3(0.05, 0.0, 0.10) * pk
-			pos += Vector3(0.0, -0.012, 0.012) * pk
+			pk = _ease((_pump - 0.24) / 0.20) * (1.0 - _ease((_pump - 0.58) / 0.22))
+			left.z += float(w.rack) * pk
+			# 后拉时枪身略抬、略外翻，前推时压回来
+			rot += Vector3(0.050, 0.050, 0.16) * pk
+			pos += Vector3(0.004, 0.010, 0.020) * pk
+			pos.z -= 0.012 * sin(clampf((_pump - 0.62) / 0.26, 0.0, 1.0) * PI)
 	if shells and _reload >= 0.0:
 		_reload += dt / _reload_len
 		if _reload >= 1.0 or c.reload_t <= 0.0:
@@ -270,11 +273,14 @@ func update(c: Character, dt: float) -> void:
 			rot += Vector3(0.20, 0.16, -0.42 if not pistol else -0.30) * tilt
 			pos += Vector3(-0.015, 0.035, 0.02) * tilt
 			var mag_pos: Vector3 = w.get("mag_at", left)
-			var out := _ease((r - 0.16) / 0.14)
-			var back := _ease((r - 0.46) / 0.18)
+			# 旧弹匣甩下去，新弹匣从左下方送上来，只有交接一瞬间离开画面
+			var out := _ease((r - 0.15) / 0.17)
+			var back := _ease((r - 0.35) / 0.25)
 			var dn := out * (1.0 - back)
-			mag_off = Vector3(-0.03, -0.30, 0.06) * dn
-			mag_vis = dn < 0.97
+			mag_off = Vector3(-0.055 * (dn if r < 0.36 else sin(dn * PI * 0.5)), -0.25, 0.04) * dn
+			mag_vis = dn < 0.985
+			var lift := 0.075 if w.has("two_hand") else (0.045 if pistol else 0.030)
+			pos += Vector3(0.012, lift, 0.0) * _ease((r - 0.12) / 0.14) * (1.0 - _ease((r - 0.62) / 0.16))
 			var reach := _ease((r - 0.06) / 0.10) * (1.0 - _ease((r - 0.70) / 0.14))
 			left = left.lerp(mag_pos + mag_off, reach)
 			lf = lf.lerp(Vector3(0.35, 0.45, -0.8), reach)
@@ -338,8 +344,11 @@ func update(c: Character, dt: float) -> void:
 	# 可动部件
 	_slide = maxf(0.0, _slide - dt * 11.0) if _reload < 0.0 or _reload > 0.92 else _slide * 0.8
 	if gun.slide:
+		if shells:
+			gun.rack(pk)
 		var locked: bool = pistol and c.inst() != null and c.inst().ammo == 0 and (_reload < 0.0 or _reload < 0.8)
-		gun.rack(1.0 if locked else (_slide if pistol or _reload >= 0.0 or _bolt >= 0.0 else 0.0), turn)
+		if not shells:
+			gun.rack(1.0 if locked else (_slide if pistol or _reload >= 0.0 or _bolt >= 0.0 else 0.0), turn)
 	if gun.mag:
 		gun.mag.position = mag_off
 		gun.mag.visible = mag_vis

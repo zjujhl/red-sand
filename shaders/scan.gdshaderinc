@@ -2,6 +2,7 @@
 // 贴图约定：*_a 反照率，*_n 法线（GL），*_o = AO / 粗糙度 / 高度。
 // COLOR.rgb = 底色（按扫描图均值归一后相乘）；COLOR.a 含义随 KIND。
 // KIND: 0 灰泥(a=旧化, 0=石料)  1 沙地/石板(a=铺石)  2 木  3 漆木  4 金属(a=锈)  5 布  6 树皮
+//       20 远景建筑（COLOR.a = 部件材质编号/15，UV = 遮蔽与随机数，CUSTOM0 = 整栋色调）
 //       10 红砖(a=风化)  11 湿柏油(a=混凝土板)  12 混凝土(a=污渍)  13 瓦楞/卷帘(a=锈)  14 玻璃(a>.5 亮灯)  15 警示漆
 uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D open_tex : repeat_disable, filter_linear; // R: 0=墙内 1=开阔；G: 1=有顶
@@ -11,14 +12,14 @@ uniform sampler2D a_nrm : hint_normal, repeat_enable, filter_linear_mipmap_aniso
 uniform sampler2D a_orh : hint_default_white, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform vec3 a_mean = vec3(0.5);
 uniform float a_size = 2.0;
-#if KIND == 0 || KIND == 1 || KIND == 4 || KIND == 11 || KIND == 13
+#if KIND == 0 || KIND == 1 || KIND == 4 || KIND == 11 || KIND == 13 || KIND == 20
 uniform sampler2D b_alb : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D b_nrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D b_orh : hint_default_white, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform vec3 b_mean = vec3(0.5);
 uniform float b_size = 2.0;
 #endif
-#if KIND == 0 || KIND == 1
+#if KIND == 0 || KIND == 1 || KIND == 20
 uniform sampler2D c_alb : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D c_nrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D c_orh : hint_default_white, repeat_enable, filter_linear_mipmap_anisotropic;
@@ -35,8 +36,21 @@ uniform bool bump = true;
 
 varying vec3 wpos;
 varying vec3 wnrm;
+#if KIND == 20
+varying flat vec4 whole;
+uniform vec3 haze_col = vec3(0.5, 0.56, 0.62);
+uniform vec3 haze_k = vec3(0.0045, 30.0, 0.85);   // 浓度、起始距离、上限
+uniform float peel = 0.0;                         // 灰泥剥落露砖的程度
+uniform float lit_k = 0.0;                        // 亮灯窗比例
+uniform vec3 far_sky = vec3(0.50, 0.60, 0.74);      // 场地外没有烘焙光照，用半球光近似
+uniform vec3 far_bounce = vec3(0.62, 0.47, 0.33);
+uniform vec2 far_rust = vec2(0.0);                // 波纹板锈蚀
+#endif
 
 void vertex() {
+#if KIND == 20
+	whole = CUSTOM0;
+#endif
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 }
@@ -409,6 +423,86 @@ void fragment() {
 	col = mix(col, vec3(0.035), mix(dark, 0.5, clamp(px / 0.36 - 0.4, 0.0, 1.0)));
 	col = mix(col * (0.75 + 0.4 * n3), vec3(0.17, 0.14, 0.12) * (0.7 + 0.6 * n3), wear * 0.85);
 	nm = xy(texture(a_nrm, q)) * 0.8;
+#elif KIND == 20
+	int id = int(COLOR.a * 15.0 + 0.5);
+	float baked = UV.x;
+	float rnd = UV.y;
+	float glow = 0.0;
+	tint = COLOR.rgb;
+	float streak = side ? smoothstep(0.50, 0.76, n(vec2(uv.x * 0.31, uv.y * 0.028)) * 0.62 + n(vec2(uv.x * 1.3, uv.y * 0.05)) * 0.38) : 0.0;
+	if (id == 0 || id == 1 || id == 9) {
+		bool first = id == 0;
+		vec2 q = vec2(uv.x, -uv.y) / (first ? a_size : b_size);
+		vec3 s = first ? texture(a_alb, q).rgb / a_mean : texture(b_alb, q).rgb / b_mean;
+		vec3 o = first ? texture(a_orh, q).rgb : texture(b_orh, q).rgb;
+		nm = xy(first ? texture(a_nrm, q) : texture(b_nrm, q)) * 1.2;
+		ao = o.r;
+		r = mix(0.72, 0.98, o.g);
+		col = tint * (id == 9 ? vec3(1.0) : whole.rgb) * tint_k * mix(vec3(lum(s)), s, 0.6);
+		col *= (0.80 + 0.40 * n1) * (0.90 + 0.20 * n2);
+		col *= 1.0 - 0.34 * streak * whole.a;
+		if (first && peel > 0.0 && side) {
+			vec2 qb = vec2(uv.x, -uv.y) / b_size;
+			float edge = n1 * 0.50 + n2 * 0.42 + n3 * 0.08 - 0.030 + (whole.a - 0.5) * 0.07 + (n(uv * 3.7) - 0.5) * 0.05;
+			float w = max(0.004, px * 0.04);
+			float m = smoothstep(0.612 - w, 0.612 + w, edge) * peel;
+			vec3 bc = texture(b_alb, qb).rgb;
+			bc = mix(vec3(lum(bc)) * vec3(1.25, 1.0, 0.78), bc, 0.62) * (0.70 + 0.45 * n2);
+			col = mix(col, vec3(0.44, 0.36, 0.28) * (0.75 + 0.5 * n3), smoothstep(0.590, 0.606, edge) * 0.55 * peel);
+			col = mix(col, bc, m);
+			nm = mix(nm, xy(texture(b_nrm, qb)), m);
+		}
+		if (!first && far_rust.x > 0.0) {
+			vec2 cr = corrode(uv, side, n1, n2, n3, far_rust.x * whole.a, o.b);
+			col = mix(col, vec3(0.17, 0.075, 0.035) * (0.7 + 0.6 * n3), max(cr.x, cr.y * 0.8));
+			r = 0.7;
+		}
+	} else if (id == 2) {
+		vec2 q = vec2(uv.x, -uv.y) / c_size;
+		vec3 s = texture(c_alb, q).rgb / c_mean;
+		vec3 o = texture(c_orh, q).rgb;
+		nm = xy(texture(c_nrm, q));
+		ao = o.r;
+		r = mix(0.75, 0.98, o.g);
+		col = tint * mix(vec3(lum(s)), s, 0.5) * (0.80 + 0.40 * n2) * (1.0 - 0.32 * streak);
+	} else if (id == 4) {
+		// 漆面：竖向雨痕、细碎的掉漆与锈点（边缘清晰），浅色漆只留少量锈
+		float near = smoothstep(70.0, 20.0, distance(wpos, CAMERA_POSITION_WORLD));
+		float f1 = n(uv * 1.9 + 0.61);
+		float f2 = n(uv * 5.3 + 0.17);
+		float chip = n3 * 0.30 + f1 * 0.38 + f2 * 0.32 + (n1 - 0.5) * 0.35 + streak * 0.03;
+		float rust = smoothstep(0.640, mix(0.72, 0.660, near), chip);
+		float run = streak * smoothstep(0.50, 0.68, n1) * 0.34;
+		rust = max(rust * 0.85, run) * mix(1.0, 0.45, smoothstep(0.22, 0.42, lum(tint)));
+		col = tint * (0.90 + 0.20 * n2) * (1.0 - 0.22 * streak) * mix(1.0, 0.90 + 0.20 * f2, near);
+		col = mix(col, vec3(0.17, 0.075, 0.032) * (0.7 + 0.7 * f2), rust * step(0.08, lum(tint) + 0.03));
+		metallic = 0.25 * (1.0 - rust);
+		r = 0.6;
+	} else if (id == 5) {
+		// 窗：一部分拉着帘子，一部分亮灯，其余反天光
+		float cur = step(rnd, 0.30);
+		col = mix(tint * (0.6 + 0.8 * fract(rnd * 17.0)), mix(vec3(0.34, 0.31, 0.26), vec3(0.20, 0.24, 0.25), step(0.5, fract(rnd * 31.0))), cur * 0.75);
+		metallic = 0.25 * (1.0 - cur);
+		r = mix(0.10, 0.5, cur);
+		spec = 0.6;
+		glow = step(1.0 - lit_k, rnd);
+	} else if (id == 6) {
+		col = tint * (0.78 + 0.44 * n3) * (0.86 + 0.28 * step(0.5, fract(uv.y * 1.6)));
+		r = 0.38;
+		spec = 0.5;
+	} else if (id == 7) {
+		col = vec3(0.1);
+		EMISSION = tint * 2.6;
+	} else if (id == 8) {
+		col = tint * (0.70 + 0.35 * n1 + 0.25 * n(uv * 0.011 + 0.4)) * (0.92 + 0.16 * n3);
+		r = 0.97;
+	} else {
+		col = tint * (0.80 + 0.40 * n2);
+		r = 0.8;
+	}
+	ao *= baked;
+	col *= mix(0.62, 1.0, baked);
+	if (glow > 0.0) EMISSION = mix(vec3(0.62, 0.36, 0.16), vec3(0.80, 0.56, 0.30), fract(rnd * 53.0)) * (0.35 + 0.5 * fract(rnd * 97.0)) * (0.6 + 0.6 * n3);
 #endif
 
 	if (bump) {
@@ -423,6 +517,16 @@ void fragment() {
 	IRRADIANCE = gi(wpos, normalize(wnrm), wn, so);
 	AO = ao;
 	AO_LIGHT_AFFECT = 0.25;
+#if KIND == 20
+	IRRADIANCE = vec4(mix(mix(far_bounce, far_sky, 0.5 + 0.5 * wn.y), IRRADIANCE.rgb, IRRADIANCE.a), 1.0);
+	AO_LIGHT_AFFECT = 0.45;
+	// 大气透视：只作用于远景，场地内的雾不变
+	float air = haze_k.z * (1.0 - exp(-haze_k.x * max(length(VERTEX) - haze_k.y, 0.0)));
+	col *= 1.0 - air;
+	EMISSION = EMISSION * (1.0 - air) + haze_col * air;
+	spec *= 1.0 - air;
+	metallic *= 1.0 - air;
+#endif
 	ALBEDO = clamp(col, vec3(0.0), vec3(0.9));
 	ROUGHNESS = clamp(r, 0.03, 1.0);
 	METALLIC = metallic * so;

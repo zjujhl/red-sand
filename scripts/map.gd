@@ -163,6 +163,7 @@ var _surf_mats: Array[ShaderMaterial] = []
 var _noise_tex: ImageTexture
 var _open_tex: ImageTexture
 var _gi_tex: Array[Texture3D] = []
+var _far_mat: ShaderMaterial
 var map_id := "town"
 var gi_gain := 1.12
 var gi_floor := 0.0
@@ -411,7 +412,7 @@ const SCANS := {
 	rust = [2.2, Vector3(0.1290, 0.0436, 0.0152)],
 	shed = [2.2, Vector3(0.1933, 0.1880, 0.1813)],
 	shutter = [2.0, Vector3(0.2175, 0.2312, 0.2421)],
-	burlap = [0.3, Vector3(0.2793, 0.1982, 0.1068)],
+	burlap = [0.36, Vector3(0.2793, 0.1982, 0.1068)],
 	bark = [1.3, Vector3(0.3475, 0.2938, 0.2362)],
 	linen = [0.42, Vector3(0.2866, 0.4098, 0.6154)],
 	mudbrick = [2.6, Vector3(0.5627, 0.3781, 0.2174)],
@@ -427,6 +428,7 @@ func _setup_materials() -> void:
 	_scan("metal", 4, ["metal", "rust"], 0.55, 0.35)
 	_scan("cloth", 5, ["linen"], 0.95)
 	_scan("bark", 6, ["bark"], 0.9)
+	_far_mat = _scan("far", 20, ["plaster", "brick_old", "mudbrick"], 0.9, 0.0, {tint_k = 0.76, peel = 0.8, haze_col = Vector3(0.40, 0.45, 0.50), haze_k = Vector3(0.0042, 30.0, 0.80)})
 	_emitter("glow", Color(1.0, 0.74, 0.42), 3.0)
 	_leaf_material(Color(0.25, 0.32, 0.08))
 
@@ -530,7 +532,7 @@ func _leaf_material(back: Color) -> void:
 # ── 扫描道具 ──
 
 ## 贴图平均亮度（改色时归一）；键为材质名
-const PROP_LUM := {drum = 0.098, drum_red = 0.066, car = 0.043, carton = 0.274, burlap = 0.209, barrier = 0.148, plaster = 0.5}
+const PROP_LUM := {drum = 0.098, drum_red = 0.066, car = 0.043, carton = 0.274, barrier = 0.148, plaster = 0.5}
 const PROP_GLOW := {lamp_hang2 = 2.6, lamp_wall2 = 2.2, lamp_flood2 = 3.0, lamp_flood3 = 1.6}
 
 var _model_bins := {}
@@ -578,6 +580,16 @@ func _model_mesh(id: String) -> Mesh:
 func _model_mat(id: String) -> Material:
 	if _model_mats.has(id):
 		return _model_mats[id]
+	if id == "sandbag":
+		var sb := ShaderMaterial.new()
+		sb.shader = load("res://shaders/sandbag.gdshader")
+		for t: Array in [["nrm_tex", "models/sandbag_n"], ["mask_tex", "models/sandbag_o"], ["weave_a", "mat/burlap_a"], ["weave_n", "mat/burlap_n"], ["weave_o", "mat/burlap_o"]]:
+			sb.set_shader_parameter(t[0], load("res://assets/maps/%s.jpg" % t[1]))
+		sb.set_shader_parameter("weave_mean", SCANS.burlap[1])
+		sb.set_shader_parameter("noise_tex", _noise_tex)
+		_gi_params(sb)
+		_model_mats[id] = sb
+		return sb
 	var ground: bool = SCANS.has(id)
 	var dir := "res://assets/maps/%s/%s" % ["mat" if ground else "models", id]
 	var m := ShaderMaterial.new()
@@ -1182,19 +1194,35 @@ func _barrel(x: float, z: float, col := Color(0.075, 0.17, 0.185), tipped := fal
 		_model("drum", foot, Color(col.r * 0.72, col.g * 0.72, col.b * 0.72, 0.86))
 
 
+## 沙袋掩体：单数层横放、双数层错半袋，两端用竖放的扎口袋补齐。碰撞盒 = n×0.56、层高 0.235、厚 0.46。
 func _sandbags(x: float, z: float, yaw: float, n := 4, rows := 4) -> void:
 	var o := _c(x, z)
 	var bs := Basis(Vector3.UP, yaw)
 	var w := 0.56
 	var hh := 0.235
 	_prop_col("sand", o + Vector3(0, rows * hh * 0.5, 0), Vector3(n * w, rows * hh, 0.46), yaw)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(x * 91.0 + z * 57.0)
+	var tone := func() -> Color:
+		var c: Color = [Color(0.35, 0.29, 0.205), Color(0.39, 0.335, 0.25), Color(0.31, 0.27, 0.20), Color(0.335, 0.31, 0.235), Color(0.37, 0.295, 0.20)][rng.randi() % 5] * rng.randf_range(0.88, 1.12)
+		c.a = rng.randf()
+		return c
+	var tilt := func(k: float) -> Basis:
+		return Basis.from_euler(Vector3(rng.randf_range(-0.035, 0.035), rng.randf_range(-0.045, 0.045), rng.randf_range(-0.03, 0.03)) * k)
 	for r in rows:
-		var shift := 0.25 if r % 2 else -0.0
-		for i in n:
-			var px := (i - (n - 1) * 0.5 + (shift if i < n - 1 or r % 2 == 0 else 0.0)) * w
-			var tone := 0.86 + 0.05 * ((i * 3 + r * 5) % 4)
-			var flip := PI if (i * 5 + r * 3) % 2 else 0.0
-			_model("bag%d" % ((i * 2 + r) % 3), _at(o, bs, Vector3(px, (r + 0.5) * hh, 0.02 * ((i + r) % 3 - 1)), Vector3.ONE, flip + 0.07 * ((i * 7 + r) % 3 - 1)), Color(0.30 * tone, 0.245 * tone, 0.17 * tone, 0.9))
+		var y := (r + 0.5) * hh
+		var odd := r % 2 == 1
+		for i in n - (1 if odd else 0):
+			var px := (i - (n - 1) * 0.5 + (0.5 if odd else 0.0)) * w
+			var b: Basis = bs * (tilt.call(1.0) as Basis) * Basis(Vector3.UP, PI * (rng.randi() % 2))
+			var sc := Vector3(rng.randf_range(0.97, 1.0), rng.randf_range(0.97, 1.03), rng.randf_range(0.95, 1.0))
+			_model("sandbag%d" % ((i * 3 + r * 2 + rng.randi() % 2) % 4), Transform3D(b.scaled_local(sc), o + bs * Vector3(px, y, rng.randf_range(-0.012, 0.012))), tone.call())
+		if odd:
+			for sx: float in [-1.0, 1.0]:
+				# 扎口朝外（正面或背面交替）
+				var face := PI * 0.5 if (r / 2 + int(sx > 0.0) + int(x)) % 2 == 0 else -PI * 0.5
+				var b: Basis = bs * (tilt.call(0.8) as Basis) * Basis(Vector3.UP, face)
+				_model("sandbag%d" % (4 + rng.randi() % 2), Transform3D(b.scaled_local(Vector3(1.0, 1.0, 0.94)), o + bs * Vector3(sx * (n * w * 0.5 - 0.14), y, 0)), tone.call())
 
 
 func _container(x: float, z: float, yaw: float, col: Color) -> void:
@@ -1615,45 +1643,213 @@ func _sail(c: Array, col: Color) -> void:
 	_batch.add("cloth", MeshKit._commit(verts, norms), Transform3D.IDENTITY, col)
 
 
-## 地图外：沙地、错落的远景建筑、塔楼与棕榈。
+# ── 远景 ──
+
+const SKY_SECTORS := 8
+
+var _sky_bins := {}
+var _sky_arrays := {}
+var _sky_nodes: Array[MeshInstance3D] = []
+
+
+## 摆放一件远景构件（assets/maps/models/sky_<id>.glb，由 tools/art/build_skyline.py 生成）。
+## tint.rgb 为整栋墙面底色，tint.a 为污损程度。按方位分扇区合并，flush 后每扇区一次绘制。
+func _sky(id: String, p: Vector3, yaw: float, tint := Color(1, 1, 1, 0.5), scale := Vector3.ONE) -> void:
+	if not _sky_arrays.has(id):
+		var inst := (load("res://assets/maps/models/sky_%s.glb" % id) as PackedScene).instantiate()
+		var src: MeshInstance3D = inst.find_children("*", "MeshInstance3D", true, false)[0]
+		_sky_arrays[id] = src.mesh.surface_get_arrays(0)
+		inst.free()
+	_sky_mesh(_sky_arrays[id], Transform3D(Basis(Vector3.UP, yaw).scaled_local(scale), p), tint)
+
+
+func _sky_mesh(src: Array, xf: Transform3D, tint: Color) -> void:
+	var c := size_m() * 0.5
+	var k := posmod(roundi(atan2(xf.origin.z - c.y, xf.origin.x - c.x) / TAU * SKY_SECTORS), SKY_SECTORS)
+	if not _sky_bins.has(k):
+		_sky_bins[k] = {v = PackedVector3Array(), n = PackedVector3Array(), c = PackedColorArray(), uv = PackedVector2Array(), t = PackedColorArray(), i = PackedInt32Array()}
+	var b: Dictionary = _sky_bins[k]
+	var base: int = b.v.size()
+	b.v.append_array(xf * (src[Mesh.ARRAY_VERTEX] as PackedVector3Array))
+	b.n.append_array(Transform3D(xf.basis.orthonormalized(), Vector3.ZERO) * (src[Mesh.ARRAY_NORMAL] as PackedVector3Array))
+	b.c.append_array(src[Mesh.ARRAY_COLOR])
+	b.uv.append_array(src[Mesh.ARRAY_TEX_UV])
+	var t := PackedColorArray()
+	t.resize(b.v.size() - base)
+	t.fill(tint)
+	b.t.append_array(t)
+	var idx: PackedInt32Array = (src[Mesh.ARRAY_INDEX] as PackedInt32Array).duplicate()
+	for i in idx.size():
+		idx[i] += base
+	b.i.append_array(idx)
+
+
+func _flush_sky(material: Material) -> void:
+	for k: int in _sky_bins:
+		var b: Dictionary = _sky_bins[k]
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = b.v
+		arr[Mesh.ARRAY_NORMAL] = b.n
+		arr[Mesh.ARRAY_COLOR] = b.c
+		arr[Mesh.ARRAY_TEX_UV] = b.uv
+		# 用浮点：兼容渲染器读 8 位自定义属性时只有红色分量
+		arr[Mesh.ARRAY_CUSTOM0] = (b.t as PackedColorArray).to_byte_array().to_float32_array()
+		arr[Mesh.ARRAY_INDEX] = b.i
+		var m := ArrayMesh.new()
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+		m.surface_set_material(0, material)
+		var mi := MeshInstance3D.new()
+		mi.name = "Skyline_%d" % k
+		mi.mesh = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+		_sky_nodes.append(mi)
+	_sky_bins.clear()
+	_sky_arrays.clear()
+
+
+## 场地外一点到场地边界的距离
+func _out_dist(x: float, z: float) -> float:
+	var s := size_m()
+	return Vector2(maxf(maxf(-x, x - s.x), 0.0), maxf(maxf(-z, z - s.y), 0.0)).length()
+
+
+## 远景地形：以场地为中心的放射网格；height(x, z) 给高度，paint(x, z, 坡度) 给底色。
+func _terrain(radii: Array, sides: int, height: Callable, paint: Callable) -> void:
+	var c := size_m() * 0.5
+	var pts: Array[PackedVector3Array] = []
+	for r: float in radii:
+		var ring := PackedVector3Array()
+		for i in sides + 1:
+			var a := TAU * (i % sides) / sides
+			var x := c.x + cos(a) * r
+			var z := c.y + sin(a) * r
+			ring.append(Vector3(x, height.call(x, z), z))
+		pts.append(ring)
+	var per := sides / SKY_SECTORS
+	for s in SKY_SECTORS:
+		var v := PackedVector3Array()
+		var n := PackedVector3Array()
+		var col := PackedColorArray()
+		var uv := PackedVector2Array()
+		var idx := PackedInt32Array()
+		for j in radii.size():
+			for i in per + 1:
+				var g := posmod(s * per - per / 2 + i, sides)
+				var p := pts[j][g]
+				var e := 3.0
+				var nn := Vector3(height.call(p.x - e, p.z) - height.call(p.x + e, p.z), e * 2.0, height.call(p.x, p.z - e) - height.call(p.x, p.z + e)).normalized()
+				v.append(p)
+				n.append(nn)
+				var pc: Color = paint.call(p.x, p.z, nn.y)
+				pc.a = 8.0 / 15.0
+				col.append(pc)
+				uv.append(Vector2(1.0, 0.5))
+				if j > 0 and i > 0:
+					var o := j * (per + 1) + i
+					for q: int in [o - per - 2, o, o - per - 1, o - per - 2, o - 1, o]:
+						idx.append(q)
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = v
+		arr[Mesh.ARRAY_NORMAL] = n
+		arr[Mesh.ARRAY_COLOR] = col
+		arr[Mesh.ARRAY_TEX_UV] = uv
+		arr[Mesh.ARRAY_INDEX] = idx
+		# 以扇区方向定归属，顶点本身已是世界坐标
+		var a := TAU * s / SKY_SECTORS
+		var o := Vector3(c.x + cos(a), 0, c.y + sin(a))
+		_sky_mesh(arr, Transform3D(Basis.IDENTITY, o), Color.WHITE)
+		var bin: Dictionary = _sky_bins[s]
+		for i in range(bin.v.size() - v.size(), bin.v.size()):
+			bin.v[i] -= o
+
+
+## 地图外的城区：贴边一圈楼房、逐渐升高的坡地老城、南面山顶要塞、东南清真寺，再远是台地。
 func _build_outside() -> void:
-	_batch.lod = MeshKit.Batch.FAR
-	var g := MeshKit.convex([PackedVector3Array([Vector3(-260, 0, -260), Vector3(340, 0, -260), Vector3(340, 0, 340), Vector3(-260, 0, 340)])], Vector3(0, -5, 0))
-	_batch.add("ground", g, Transform3D(Basis.IDENTITY, Vector3(0, -0.06, 0)), Color(SAND, 0.0))
-	for i in 90:
-		var a := TAU * i / 90.0 + _rng.randf() * 0.05
-		var d := _rng.randf_range(60, 125)
-		var p := Vector3(gw + cos(a) * d, 0, gh + sin(a) * d * 1.05)
-		if p.x > -6 and p.x < gw * CELL + 6 and p.z > -6 and p.z < gh * CELL + 6:
+	var S := size_m()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 90210
+	var ns := FastNoiseLite.new()
+	ns.seed = 5
+	ns.frequency = 0.012
+	ns.fractal_octaves = 4
+	var crown := Vector2(16, 214)            # 要塞所在山头
+	var ground := func(x: float, z: float) -> float:
+		var d := _out_dist(x, z)
+		var h := smoothstep(14.0, 120.0, d) * (7.0 + 9.0 * ns.get_noise_2d(x, z))
+		h += 36.0 * smoothstep(118.0, 26.0, Vector2(x, z).distance_to(crown))
+		# 地平线上的平顶台地
+		var mesa := ns.get_noise_2d(x * 0.55 + 300.0, z * 0.55)
+		h += smoothstep(170.0, 235.0, d) * (10.0 + 46.0 * smoothstep(-0.05, 0.10, mesa) + 16.0 * smoothstep(0.16, 0.24, mesa) + 6.0 * ns.get_noise_2d(x * 3.0, z * 3.0))
+		# 起伏从第二圈顶点（场地外约 22 米）之外才开始，否则三角形插值会盖住场内地面
+		return h * smoothstep(22.0, 60.0, d) - 0.06
+	_terrain([20.0, 62.0, 78.0, 92.0, 106.0, 120.0, 136.0, 152.0, 168.0, 184.0, 200.0, 214.0, 226.0, 236.0, 246.0, 256.0, 266.0, 278.0, 292.0, 310.0, 335.0], 144, ground,
+		func(x: float, z: float, up: float) -> Color:
+			var far := smoothstep(150.0, 230.0, _out_dist(x, z))
+			var c := Color(0.42, 0.31, 0.20).lerp(Color(0.46, 0.33, 0.22), far)
+			return c.lerp(Color(0.38, 0.23, 0.145), smoothstep(0.86, 0.55, up)))
+	var taken: Array[Vector3] = []           # xz + 半径
+	var put := func(id: String, x: float, z: float, yaw: float, r: float, sink := 0.0, sc := Vector3.ONE) -> void:
+		var t: Color = PLASTERS[rng.randi() % PLASTERS.size()].lerp(Color(0.80, 0.72, 0.60), rng.randf() * 0.4) * rng.randf_range(0.92, 1.10)
+		t.a = rng.randf_range(0.25, 1.0)
+		var low := INF
+		for k in 4:
+			low = minf(low, ground.call(x + (r if k & 1 else -r) * 0.6, z + (r if k & 2 else -r) * 0.6))
+		_sky(id, Vector3(x, low - sink, z), yaw, t, sc)
+		taken.append(Vector3(x, r, z))
+	# 地标
+	put.call("town_minaret", 98.0, 20.0, -PI / 2, 4.0)
+	put.call("town_minaret", -16.0, 60.0, PI / 2, 4.0, 3.5)
+	put.call("town_mosque", 112.0, 62.0, -PI / 2, 17.0, -1.0)
+	put.call("town_kasbah", crown.x, crown.y, PI, 34.0, 1.0)
+	put.call("town_mast", -46.0, -22.0, 0.3, 4.0)
+	put.call("town_dome", 14.0, -19.0, 0.0, 8.0, -1.5)
+	put.call("town_dome", 66.0, 109.0, PI, 8.0, 0.0)
+	put.call("town_g", 47.0, 101.0, PI, 7.0, 0.0)
+	put.call("town_g", -10.5, 24.0, PI / 2, 7.0, 0.0)
+	# 第一、二圈：沿四边排开，正面朝场地；高度、进深、间隙都有变化
+	var hi := ["town_a", "town_b", "town_c", "town_d", "town_e", "town_f"]
+	var wid := {town_a = 12.0, town_b = 9.5, town_c = 14.0, town_d = 11.0, town_e = 13.0, town_f = 8.0, town_lo0 = 11.0, town_lo1 = 9.0, town_lo2 = 13.0, town_lo3 = 8.0}
+	var lo := ["town_lo0", "town_lo1", "town_lo2", "town_lo3"]
+	for ring in 2:
+		var last := ""
+		for side in 4:
+			var L := (S.x if side % 2 == 0 else S.y) + (8.0 if ring == 0 else 44.0)
+			var u := -L * 0.5 + rng.randf() * 4.0
+			while u < L * 0.5:
+				var pool: Array = hi if ring == 0 or rng.randf() < 0.4 else lo
+				var id: String = pool[rng.randi() % pool.size()]
+				if id == last:
+					continue
+				last = id
+				var w: float = wid[id]
+				var gap := 6.2 + rng.randf() * 2.4 if ring == 0 else 21.0 + rng.randf() * 9.0
+				var at := u + w * 0.5
+				u += w + (rng.randf_range(0.3, 1.2) if rng.randf() < 0.62 else rng.randf_range(2.5, 6.5))
+				var p: Vector2 = [Vector2(S.x * 0.5 + at, -gap), Vector2(S.x + gap, S.y * 0.5 + at), Vector2(S.x * 0.5 - at, S.y + gap), Vector2(-gap, S.y * 0.5 - at)][side]
+				if taken.any(func(q: Vector3) -> bool: return Vector2(q.x, q.z).distance_to(p) < q.y + w * 0.42):
+					continue
+				var yaw: float = [0.0, -PI / 2, PI, PI / 2][side] + rng.randf_range(-0.035, 0.035)
+				put.call(id, p.x, p.y, yaw, w * 0.55, rng.randf_range(0.0, 3.4) if ring == 0 else rng.randf_range(-2.5, 1.5))
+	# 坡地老城：越往外越疏
+	for i in 330:
+		var a := rng.randf() * TAU
+		var d := 78.0 + 78.0 * sqrt(rng.randf())
+		var p := Vector2(S.x * 0.5 + cos(a) * d, S.y * 0.5 + sin(a) * d * 1.06)
+		if i < 120:      # 要塞脚下更密
+			p = crown + Vector2.from_angle(a) * rng.randf_range(36.0, 84.0)
+		if _out_dist(p.x, p.y) < 32.0 or taken.any(func(q: Vector3) -> bool: return Vector2(q.x, q.z).distance_to(p) < q.y + 6.0):
 			continue
-		var s := Vector3(_rng.randf_range(7, 14), _rng.randf_range(5, 13), _rng.randf_range(7, 14))
-		var tint: Color = PLASTERS[_rng.randi() % PLASTERS.size()]
-		tint.a = 0.3
-		var bs := Basis(Vector3.UP, _rng.randf_range(-0.25, 0.25))
-		_batch.box("plaster", p + Vector3(0, s.y * 0.5, 0), s, tint, 0.0, bs)
-		_batch.box("plaster", p + Vector3(0, s.y, 0), s * Vector3(1, 0, 1) + Vector3(0.5, 0.35, 0.5), Color(tint.lerp(STONE, 0.5), 0), 0.0, bs)
-		for f in 4:
-			var rb := bs * Basis(Vector3.UP, f * PI / 2)
-			var half := s.z * 0.5 if f % 2 == 0 else s.x * 0.5
-			var wid := s.x if f % 2 == 0 else s.z
-			for fl in int(s.y / 3.0):
-				for k in int(wid / 2.6):
-					if _rng.randf() < 0.75:
-						_part("paint", p, rb, Vector3((k + 0.5) * 2.6 - int(wid / 2.6) * 1.3, 1.9 + fl * 3.0, half), Vector3(0.9, 1.3, 0.12), Color(0.12, 0.12, 0.13))
-		if i % 6 == 0:
-			_batch.add("plaster", MeshKit.cylinder(1.3, 1.5, 3.0, 12), Transform3D(Basis.IDENTITY, p + Vector3(0, s.y + 1.5, 0)), Color(STONE, 0))
-			_dome(p + Vector3(0, s.y + 3.0, 0), 1.7, Color(0.26, 0.48, 0.48))
-	# 两座地标塔
-	for t: Array in [[Vector3(98, 0, 20), 27.0], [Vector3(-16, 0, 60), 22.0]]:
-		var p: Vector3 = t[0]
-		var hh: float = t[1]
-		_batch.box("plaster", p + Vector3(0, hh * 0.5, 0), Vector3(5, hh, 5), Color(0.82, 0.68, 0.50, 0.7))
-		for k in 3:
-			_batch.box("plaster", p + Vector3(0, hh * (0.4 + 0.3 * k), 0), Vector3(5.6, 0.5, 5.6), Color(STONE, 0), 0.05)
-		for f in 4:
-			_part("paint", p, Basis(Vector3.UP, f * PI / 2), Vector3(0, hh * 0.86, 2.5), Vector3(1.6, 2.6, 0.1), Color(0.09, 0.08, 0.08))
-		_batch.add("plaster", MeshKit.cylinder(2.0, 2.2, 2.2, 14), Transform3D(Basis.IDENTITY, p + Vector3(0, hh + 1.2, 0)), Color(STONE, 0))
-		_dome(p + Vector3(0, hh + 2.3, 0), 2.4, Color(0.24, 0.46, 0.48))
+		if taken.size() > 108:
+			break
+		var face := atan2(S.x * 0.5 - p.x, S.y * 0.5 - p.y)
+		put.call(lo[rng.randi() % 4], p.x, p.y, snappedf(face, PI / 2) + rng.randf_range(-0.3, 0.3), 5.6, rng.randf_range(0.5, 3.2), Vector3.ONE * rng.randf_range(0.9, 1.12))
+	for p: Array in [[-7, 41], [88, 34], [30, 96], [87, 80], [60, -8], [-8, 82], [104, 38], [92, 96], [-20, 8], [20, 118], [58, 124], [44, -30]]:
+		put.call("town_palm%d" % (rng.randi() % 2), p[0], p[1], rng.randf() * TAU, 0.5, 0.0, Vector3.ONE * rng.randf_range(1.1, 1.5))
+	_flush_sky(_far_mat)
+	_batch.lod = MeshKit.Batch.FAR
 	# 屋顶杂物：女儿墙小屋、水箱、天线
 	for b: Dictionary in _blocks:
 		if b.roofed or b.w < 3 or b.h < 3 or _rng.randf() < 0.4:
@@ -1735,19 +1931,6 @@ func _roof_clutter() -> void:
 					_batch.add("metal", MeshKit.cylinder(0.09, 0.09, 0.9, 10), Transform3D(bs, o + Vector3(0, 0.45, 0)), pipe)
 					_batch.add("metal", MeshKit.cylinder(0.02, 0.17, 0.12, 10), Transform3D(bs, o + Vector3(0, 0.98, 0)), pipe)
 					_model("tyre", _at(o, bs, Vector3(0.6, 0.08, 0.2)))
-
-
-func _dome(p: Vector3, r: float, col: Color) -> void:
-	var prev_r := r
-	var n := 6
-	for i in n:
-		var a := (i + 1.0) / n * PI / 2
-		var nr := r * cos(a) if i < n - 1 else 0.0
-		var y0 := r * 1.15 * sin(a - PI / 2 / n)
-		var y1 := r * 1.15 * sin(a)
-		_batch.add("paint", MeshKit.cylinder(nr, prev_r, y1 - y0, 16), Transform3D(Basis.IDENTITY, p + Vector3(0, (y0 + y1) * 0.5, 0)), col * (0.92 + 0.1 * (i % 2)))
-		prev_r = nr
-	_batch.add("metal", MeshKit.cylinder(0.0, 0.08, 1.2, 6), Transform3D(Basis.IDENTITY, p + Vector3(0, r * 1.15 + 0.5, 0)), Color(0.75, 0.55, 0.22))
 
 
 func _build_signs() -> void:

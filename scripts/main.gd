@@ -30,6 +30,11 @@ func _ready() -> void:
 	ui.add_child(menu)
 	menu.start_requested.connect(func() -> void: _begin(start_match))
 	menu.practice_requested.connect(func() -> void: _begin(start_practice))
+	menu.dm_requested.connect(func() -> void: _begin(start_dm))
+	menu.rematch_requested.connect(func() -> void: _begin(start_dm if game and game.dm else start_match))
+	menu.page_changed.connect(func(b: bool) -> void:
+		if hud:
+			hud.board = b)
 	_loading = _make_loading()
 	ui.add_child(_loading)
 	amb.volume_db = -14.0
@@ -113,9 +118,13 @@ func _end_game() -> void:
 	game = null
 
 func start_practice() -> void:
-	start_match(true)
+	start_match("practice")
 
-func start_match(practice := false) -> void:
+func start_dm() -> void:
+	start_match("dm")
+
+func start_match(kind := "") -> void:
+	var practice := kind == "practice"
 	if Settings.map_id != map_id:
 		_load_map(Settings.map_id)
 	_end_game()
@@ -134,7 +143,7 @@ func start_match(practice := false) -> void:
 		Dummy.armored = Settings.practice_armor
 		game.start_practice(side, Settings.practice_count)
 	else:
-		game.start_match(side, Settings.bots_per_team, Settings.difficulty)
+		game.start_match(side, Settings.bots_per_team, Settings.difficulty, true, Settings.dm_minutes if kind == "dm" else 0.0)
 	add_child(pc)
 	pc.setup(game.player, game)
 	pc.on_spawn()
@@ -149,13 +158,22 @@ func start_match(practice := false) -> void:
 	buy.setup(game, pc)
 	ui.move_child(menu, -1)
 	game.match_over.connect(_on_over)
+	if game.dm:
+		game.notice.emit("死亡竞赛：击杀最多的人获胜，按 [%s] 随时换枪" % Settings.key("buy"))
+	elif game.player.has_bomb:
+		game.notice.emit("你携带着炸药包，前往 A 或 B 包点安放")
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _on_over(winner_group: int) -> void:
 	buy.close()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var mine := game.group(pc.c)
-	menu.show_over(winner_group == mine, "%d : %d" % [game.score[mine], game.score[1 - mine]])
+	if game.dm:
+		var n := game.ranking().find(pc.c) + 1
+		menu.show_over("第 %d 名" % n, n <= 3, "击杀 %d    死亡 %d" % [pc.c.kills, pc.c.deaths], game)
+		return
+	var win := winner_group == mine
+	menu.show_over("胜利" if win else "失败", win, "%d : %d" % [game.score[mine], game.score[1 - mine]], game)
 
 func _resume() -> void:
 	menu.hide_menu()

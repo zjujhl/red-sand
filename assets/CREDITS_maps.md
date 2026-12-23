@@ -53,7 +53,11 @@
 | barrier | concrete_road_barrier | Amal Kumar | https://polyhaven.com/a/concrete_road_barrier | CC0 |
 | tote | industrial_pastic_container | Galo Benivegna | https://polyhaven.com/a/industrial_pastic_container | CC0 |
 
-沙袋（bag0–bag2）为本项目自制网格，贴图用上表的 hessian_230。
+沙袋（sandbag0–sandbag5、sandbag_n、sandbag_o）为本项目自制：Blender 布料解算得到褶皱，再烘焙法线、遮蔽与缝线遮罩，脚本见 `tools/art/build_sandbags.py`；麻布细节用上表的 hessian_230。bag0–bag2 是 0.2.0 的旧版沙袋网格（同为自制），已不再使用。
+
+## 远景建筑（assets/maps/models/sky_*.glb）
+
+小镇（sky_town_*）与港口（sky_port_*）场地外的民居、清真寺、宣礼塔、古堡、厂房、筒仓、岸吊、货轮、楼群等全部为本项目程序生成，脚本见 `tools/art/build_skyline.py`，不含第三方模型；表面沿用上表的 plaster、brick_old、mudbrick、brick、shed、concrete 贴图。
 
 ## 天空（assets/maps/sky）
 

@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://b4f5fftqev804"
-path="res://.godot/imported/bag2.glb-9df77a13b8f803ac29d72f6912fc49a7.scn"
+uid="uid://b0vpdpb7tdyia"
+path="res://.godot/imported/sky_port_mill2.glb-2f8013394812142bb0437fe485f4cd40.scn"
 
 [deps]
 
-source_file="res://assets/maps/models/bag2.glb"
-dest_files=["res://.godot/imported/bag2.glb-9df77a13b8f803ac29d72f6912fc49a7.scn"]
+source_file="res://assets/maps/models/sky_port_mill2.glb"
+dest_files=["res://.godot/imported/sky_port_mill2.glb-2f8013394812142bb0437fe485f4cd40.scn"]
 
 [params]
 
@@ -21,12 +21,12 @@ nodes/root_scale=1.0
 nodes/import_as_skeleton_bones=false
 nodes/use_name_suffixes=true
 nodes/use_node_type_suffixes=true
-meshes/ensure_tangents=true
-meshes/generate_lods=true
-meshes/create_shadow_meshes=true
-meshes/light_baking=1
+meshes/ensure_tangents=false
+meshes/generate_lods=false
+meshes/create_shadow_meshes=false
+meshes/light_baking=0
 meshes/lightmap_texel_size=0.2
-meshes/force_disable_compression=false
+meshes/force_disable_compression=true
 skins/use_named_skins=true
 animation/import=true
 animation/fps=30

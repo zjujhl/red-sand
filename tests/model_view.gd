@@ -20,9 +20,38 @@ func _ready() -> void:
 			m.position += Vector3((i % 3 - 1) * 2.0, 0, (i / 3) * 2.0)
 		cam.fov = 45; cam.position = Vector3(0, 3.2, -4.6); cam.look_at(Vector3(0, 0, 0.8))
 		await _shot(a[0], "dead"); get_tree().quit(); return
+	if a[1] == "grip":                      # 右手握把左右两侧近景；s12 附护木前后两个位置
+		for id in a.slice(2):
+			var c := Doll.new(); c.cur = id; c.on_ground = true; c.weapons = [Weapons.Inst.new(id), Weapons.Inst.new(id), null]
+			var vm := ViewModel.new(); add_child(vm); vm.build_arms(0); vm.set_weapon(id); vm._t_draw = 1.0
+			vm.update(c, 0.0001)
+			l.rotation = Vector3(-0.6, -1.2, 0); cam.fov = 58; cam.environment = null
+			var o := vm.root.position
+			for k in 3:
+				if k == 2 and id == "s12":
+					vm._pump = 0.5; vm.update(c, 0.0001)
+				cam.position = o + [Vector3(-0.42, 0.12, -0.02), Vector3(0.42, 0.12, 0.02), Vector3(-0.42, 0.10, -0.30)][k]
+				cam.look_at(o + ([Vector3(0, 0, -0.05), Vector3(0, 0, -0.05), Vector3(0, 0.0, -0.33)][k]))
+				await _shot(a[0], "grip_%s_%d" % [id, k])
+			vm.free(); c.free()
+		get_tree().quit(); return
 	for id in a.slice(2):
 		var c := Doll.new(); c.cur = id; c.on_ground = true
-		if a[1] == "fp":
+		if a[1] == "anim":              # 换弹（s12 为拉护木）分解动作：8 张小图
+			cam.fov = 74; cam.position = Vector3(0, 1.63, 0); cam.rotation = Vector3.ZERO
+			var vm := ViewModel.new(); cam.add_child(vm); vm.build_arms(1 if id in ["r4", "u45", "n96", "s12"] else 0); vm.set_weapon(id); vm._t_draw = 1.0
+			l.rotation = Vector3(-0.8, 0.6, 0); c.reload_t = 1.0
+			c.weapons = [Weapons.Inst.new(id), Weapons.Inst.new(id), null]
+			var sheet := Image.create(1280 * 2, 360 * 4 * 1, false, Image.FORMAT_RGB8)
+			for k in 8:
+				var f := (k + 0.5) / 8.0
+				vm._reload_len = 1.0; vm._reload = -1.0 if id == "s12" else f; vm._pump = f if id == "s12" else -1.0
+				vm.update(c, 0.0001)
+				for q in 2: await RenderingServer.frame_post_draw
+				var im := get_viewport().get_texture().get_image(); im.convert(Image.FORMAT_RGB8); im.resize(1280, 720)
+				im.resize(640, 360); sheet.blit_rect(im, Rect2i(0, 0, 640, 360), Vector2i(k % 4 * 640, k / 4 * 360))
+			sheet.crop(2560, 720); sheet.save_png("%s/anim_%s.png" % [a[0], id]); vm.free()
+		elif a[1] == "fp":
 			cam.fov = 74; cam.position = Vector3(0, 1.63, 0); cam.rotation = Vector3.ZERO
 			var vm := ViewModel.new(); cam.add_child(vm); vm.build_arms(1 if id in ["r4", "u45", "n96", "s12"] else 0); vm.set_weapon(id); vm._t_draw = 1.0
 			l.rotation = Vector3(-0.8, 0.6, 0)

@@ -7,6 +7,7 @@ J=json.load(open(f"{D}/{mid}.json"))
 V=np.fromfile(f"{D}/{mid}_v.bin",np.float32).reshape(-1,3); N=np.fromfile(f"{D}/{mid}_n.bin",np.float32).reshape(-1,3); C=np.fromfile(f"{D}/{mid}_c.bin",np.float32).reshape(-1,3)
 C=np.clip(C,0.02,0.8)
 bvh=BVHTree.FromPolygons([tuple(v) for v in V.tolist()],[(i,i+1,i+2) for i in range(0,len(V),3)],all_triangles=True)
+near=BVHTree.FromPolygons([tuple(v) for v in V[:J["near"]*3].tolist()],[(i,i+1,i+2) for i in range(0,J["near"]*3,3)],all_triangles=True)      # 会投实时阴影的部分
 sx,sy,sz=J["size"]; nx,ny,nz=int(sx),int(round(sy/0.8)),int(sz)
 P=np.stack(np.meshgrid((np.arange(nx)+.5),(np.arange(ny)+.5)*.8,(np.arange(nz)+.5),indexing="ij"),-1).reshape(-1,3)
 idx=np.arange(len(P))[part::NP]; R=96
@@ -30,7 +31,7 @@ for a,pi in enumerate(idx):
         f=hit[a,r]
         if f<0: continue
         n=N[f]; q=hp[a,r]+n*0.02; cs=n@sun
-        if cs>0 and rc(Vector(q),sv)[0] is None: sv_[a,r]=True
+        if cs>0 and near.ray_cast(Vector(q),sv)[0] is None: sv_[a,r]=True
         for L in lamps:
             w=np.array(L[:3])-q; dd=np.sqrt(w@w)
             if dd<L[6] and n@w>0 and rc(Vector(q),Vector(w/dd),dd-.3)[0] is None:

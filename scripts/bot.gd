@@ -95,6 +95,7 @@ func on_spawn() -> void:
 	_nade_cd = rng.randf_range(4.0, 12.0)
 	safe_pos = c.global_position
 	arrived = false
+	_roam = Vector3.INF
 
 # ---------- 外部事件 ----------
 
@@ -133,6 +134,8 @@ func think(dt: float) -> void:
 	_cmd.fire2 = false
 	_cmd.reload = false
 	_cmd.use = false
+	if game.dm and game.state == Game.State.OVER:
+		return
 	if game.is_frozen():
 		_buy_t -= dt
 		if _buy_t <= 0.0 and not _bought:
@@ -212,7 +215,7 @@ func _perceive(step: float) -> void:
 			_strafe_t = 0.0
 			_spray_crouch = rng.randf() < 0.35
 		else:
-			_chase = rng.randf() < (0.5 if c.team == 0 else 0.18) and c.hp > 45
+			_chase = rng.randf() < (0.7 if game.dm else (0.5 if c.team == 0 else 0.18)) and c.hp > (25 if game.dm else 45)
 		target = best
 	if target:
 		last_seen = target.global_position
@@ -507,6 +510,9 @@ func _objective(dt: float) -> void:
 		elif since < 2.6:
 			_look_soft(last_seen + Vector3.UP * 1.45, dt, 9.0)
 			return
+	if game.dm:
+		_obj_dm(dt)
+		return
 	if game.state == Game.State.POST:
 		_look_ahead(dt)
 		return
@@ -547,6 +553,29 @@ func _obey(dt: float) -> bool:
 		var y := pl.yaw + (c.bot_index - 2) * 0.7             # 停下后各看一个方向
 		_look_soft(c.eye() + Vector3(-sin(y), 0, -cos(y)) * 8.0, dt, 4.0)
 	return true
+
+var _roam := Vector3.INF
+var _roam_t := 0.0
+
+## 死亡竞赛：在地图上游走，优先往最近的交火处靠
+func _obj_dm(dt: float) -> void:
+	_roam_t -= dt
+	if _roam == Vector3.INF or _roam_t <= 0.0:
+		_roam_t = rng.randf_range(9.0, 15.0)
+		var heard := game.clock - noise_t < 4.0 and noise_pos != Vector3.INF
+		var best := INF
+		for i in 6:
+			var p: Vector3 = game.dm_points[rng.randi() % game.dm_points.size()]
+			var d := p.distance_to(c.global_position)
+			var s := rng.randf() * 20.0 + (12.0 if d < 12.0 else 0.0)
+			if heard:
+				s += p.distance_to(noise_pos) * 0.6
+			if s < best:
+				best = s
+				_roam = p
+	if _travel(_roam, dt, 1.4):
+		_roam = Vector3.INF
+	_cmd.walk = false
 
 func _obj_t(st: String, dt: float) -> void:
 	if st == "planted":
