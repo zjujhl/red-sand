@@ -42,7 +42,10 @@ func _ready() -> void:
 		var kv := a.split("=")
 		if kv.size() > 1:
 			A[kv[0]] = kv[1]
-	PlayerControl.force_captured = DisplayServer.get_name() == "headless"
+	PlayerControl.force_captured = DisplayServer.get_name() == "headless" or Web.on
+	if Web.on:                      # 没有真人点击，锁不住鼠标；没有显卡时画面太慢，只测规则与网络
+		JavaScriptBridge.eval("RS.lock=()=>{}")
+		get_viewport().disable_3d = true
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	Settings.team = 0
 	Settings.quality = 0
@@ -93,13 +96,16 @@ func open() -> void:
 	var rtc: JavaScriptObject = JavaScriptBridge.get_interface("RS_RTC") if Web.on else null
 	if Web.on:                       # 网页：每人一张邀请码，由测试脚本在两个页面之间传递
 		for i in need - 1:
-			rtc.invite()
-			ok(await until(func() -> bool: return str(rtc.code) != ""), "邀请码")
-			print("INVITE ", rtc.code)
-			ok(await until(func() -> bool: return _mail() != "", 60), "收到回应码")
-			ok(str(rtc.accept(_mail(true))) == "", "回应码有效")
-			ok(await until(func() -> bool: return Net.lobby.players.size() == i + 2, 30), "第 %d 人加入" % (i + 1))
+			await _invite(rtc, i + 2)
 	ok(await until(func() -> bool: return Net.lobby.players.size() == need, 30), "%d 人加入" % (need - 1))
+
+func _invite(rtc: JavaScriptObject, n: int) -> void:
+	rtc.invite()
+	ok(await until(func() -> bool: return str(rtc.code) != ""), "邀请码")
+	print("INVITE ", rtc.code)
+	ok(await until(func() -> bool: return _mail() != "", 60), "收到回应码")
+	ok(str(rtc.accept(_mail(true))) == "", "回应码有效")
+	ok(await until(func() -> bool: return Net.lobby.players.size() == n, 30), "房间里有 %d 人" % n)
 
 ## 测试脚本放在 window.MAIL 里的码
 func _mail(take := false) -> String:
@@ -227,6 +233,7 @@ func _host_rules() -> void:
 	Net.say("nade")
 	t2.nades.append("smoke")
 	ok(await until(func() -> bool: return g.smokes.size() == 1, 12), "加入者投出烟雾弹")
+	g.smokes.clear()                    # 出生点前面有墙，烟会弹回身后；免得燃烧瓶落进烟里被压灭
 	Net.say("molly")
 	t2.nades.append("molly")
 	ok(await until(func() -> bool: return g.fires.size() == 1, 12), "加入者投出燃烧瓶")
@@ -262,6 +269,8 @@ func _host_rules() -> void:
 	Net.say("quit")
 	ok(await until(func() -> bool: return Net.lobby.players.size() == 2, 20), "一人离开")
 	ok(g.chars.size() == 3 and g.chars.filter(func(c: Character) -> bool: return c.is_player).size() == 2, "机器人接替")
+	if Web.on:
+		await _invite(JavaScriptBridge.get_interface("RS_RTC"), 3)
 	ok(await until(func() -> bool: return Net.lobby.players.size() == 3 and g.chars.filter(func(c: Character) -> bool: return c.is_player).size() == 3, 40), "中途重新加入")
 	await wait(2.0)
 	Net.say("check")

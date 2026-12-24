@@ -13,6 +13,23 @@ var local: Array[Transform3D] = []
 var pose: Array[Transform3D] = []
 var hf: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]     # 掌骨方向
 var hn: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]     # 掌心朝向
+var hq: Array[Basis] = [Basis.IDENTITY, Basis.IDENTITY]   # 手掌坐标系的逆
+# 每帧要用的骨骼序号与绑定姿势常量，提前算好
+var limbs: Array[Limb] = [null, null, null, null]         # 右臂 左臂 右腿 左腿
+var clavicle := PackedInt32Array([-1, -1])
+var digits: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]   # 四指各三节，再加拇指三节
+
+class Limb:
+	var a: int
+	var b: int
+	var c: int
+	var l1: float
+	var l2: float
+	var fa: Basis           # 上段：参考系的逆 × 绑定朝向
+	var fb: Basis           # 下段：参考系的逆
+	var rb: Basis           # 下段绑定朝向
+	var rc: Basis           # 末端绑定朝向
+	var dir: Vector3        # 下段方向
 
 func setup(s: Skeleton3D) -> void:
 	sk = s
@@ -32,15 +49,37 @@ func setup(s: Skeleton3D) -> void:
 			n = -n
 		hf[k] = f
 		hn[k] = n
+		hq[k] = _frame(f, n).transposed()
+		clavicle[k] = ix.get("clavicle_" + SIDE[k], -1)
+		for g: String in FINGERS + ["thumb"]:
+			for j in 3:
+				digits[k].append(ix["%s_0%d_%s" % [g, j + 1, SIDE[k]]])
+		limbs[k] = _limb("upperarm_", "lowerarm_", "hand_", SIDE[k], Vector3(0, 0, 1))
+		if ix.has("thigh_r"):
+			limbs[2 + k] = _limb("thigh_", "calf_", "foot_", SIDE[k], Vector3(0, 0, -1))
+
+func _limb(a: String, b: String, c: String, s: String, pole0: Vector3) -> Limb:
+	var l := Limb.new()
+	l.a = ix[a + s]
+	l.b = ix[b + s]
+	l.c = ix[c + s]
+	var d := rest[l.b].origin - rest[l.a].origin
+	l.dir = rest[l.c].origin - rest[l.b].origin
+	l.l1 = d.length()
+	l.l2 = l.dir.length()
+	l.fa = _frame(d, pole0).transposed() * rest[l.a].basis
+	l.fb = _frame(l.dir, pole0).transposed()
+	l.rb = rest[l.b].basis
+	l.rc = rest[l.c].basis
+	return l
 
 func at(b: String) -> Vector3:
 	return rest[ix[b]].origin
 
-func length(a: String, b: String) -> float:
-	return at(a).distance_to(at(b))
-
 func put(b: String, x: Transform3D) -> void:
-	var i: int = ix[b]
+	set_pose(ix[b], x)
+
+func set_pose(i: int, x: Transform3D) -> void:
 	pose[i] = x
 	sk.set_bone_pose(i, pose[par[i]].inverse() * x if par[i] >= 0 else x)
 
@@ -54,7 +93,7 @@ func bend(b: String, r := Basis.IDENTITY) -> void:
 ## 只改朝向（骨架空间旋转 r 作用在绑定姿势上），位置跟随父骨骼
 func face(b: String, r: Basis) -> void:
 	var i: int = ix[b]
-	put(b, Transform3D(r * rest[i].basis, (pose[par[i]] * local[i]).origin))
+	set_pose(i, Transform3D(r * rest[i].basis, (pose[par[i]] * local[i]).origin))
 
 static func _frame(d: Vector3, p: Vector3) -> Basis:
 	d = d.normalized()
@@ -68,10 +107,11 @@ static func _frame(d: Vector3, p: Vector3) -> Basis:
 static func turn(d0: Vector3, p0: Vector3, d1: Vector3, p1: Vector3) -> Basis:
 	return _frame(d1, p1) * _frame(d0, p0).transposed()
 
-## 两段 IK。返回实际到达的末端位置
-func limb(a: String, b: String, c: String, root: Vector3, target: Vector3, pole0: Vector3, pole: Vector3, follow := Basis.IDENTITY, amount := 0.0) -> Vector3:
-	var l1 := length(a, b)
-	var l2 := length(b, c)
+## 两段 IK（q 为 limbs 序号）。返回实际到达的末端位置
+func limb(q: int, root: Vector3, target: Vector3, pole: Vector3, follow := Basis.IDENTITY, amount := 0.0) -> Vector3:
+	var m := limbs[q]
+	var l1 := m.l1
+	var l2 := m.l2
 	var to := target - root
 	var d := clampf(to.length(), absf(l1 - l2) + 0.02, l1 + l2 - 0.002)
 	var n := to.normalized()
@@ -80,32 +120,30 @@ func limb(a: String, b: String, c: String, root: Vector3, target: Vector3, pole0
 	var side := (pole - n * pole.dot(n)).normalized()
 	var mid := root + n * x + side * h
 	var end := root + n * d
-	put(a, Transform3D(turn(at(b) - at(a), pole0, mid - root, side) * rest[ix[a]].basis, root))
-	var rb := turn(at(c) - at(b), pole0, end - mid, side)
+	set_pose(m.a, Transform3D(_frame(mid - root, side) * m.fa, root))
+	var rb := _frame(end - mid, side) * m.fb
 	if amount > 0.0:                        # 前臂跟着手腕扭转，袖子不会拧成麻花
-		var fd := (follow * (at(c) - at(b))).normalized()
-		var rh := Basis(Quaternion(fd, (end - mid).normalized())) * follow
+		var rh := Basis(Quaternion((follow * m.dir).normalized(), (end - mid).normalized())) * follow
 		rb = Basis(rb.get_rotation_quaternion().slerp(rh.get_rotation_quaternion(), amount))
-	put(b, Transform3D(rb * rest[ix[b]].basis, mid))
+	set_pose(m.b, Transform3D(rb * m.rb, mid))
 	return end
 
 ## 手掌旋转：掌骨指向 f，掌心朝向 n
 func hand_turn(k: int, f: Vector3, n: Vector3) -> Basis:
-	return turn(hf[k], hn[k], f, n)
+	return _frame(f, n) * hq[k]
 
 ## 手腕应放的位置：让掌心中央落在 p
 func wrist(k: int, p: Vector3, r: Basis, depth := 0.030, along := 0.078) -> Vector3:
 	return p - r * hf[k] * along - r * hn[k] * depth
 
 func arm(k: int, shoulder: Vector3, wrist_pos: Vector3, r: Basis, pole: Vector3, twist := 0.7) -> void:
-	var s: String = SIDE[k]
-	var reach := length("upperarm_" + s, "lowerarm_" + s) + length("lowerarm_" + s, "hand_" + s) - 0.004
+	var m := limbs[k]
+	var reach := m.l1 + m.l2 - 0.004
 	var to := wrist_pos - shoulder
 	if to.length() > reach:                 # 够不到时肩膀前送
 		shoulder = wrist_pos - to.normalized() * reach
-	var p0 := Vector3(0, 0, 1)
-	limb("upperarm_" + s, "lowerarm_" + s, "hand_" + s, shoulder, wrist_pos, p0, pole, r, twist)
-	put("hand_" + s, Transform3D(r * rest[ix["hand_" + s]].basis, wrist_pos))
+	limb(k, shoulder, wrist_pos, pole, r, twist)
+	set_pose(m.c, Transform3D(r * m.rc, wrist_pos))
 
 ## 手指握持。curl: 食指/中指/无名指/小指 各 3 节弯曲角（度），可带第 4 项张开角；thumb: [内收, 外展, 弯曲1, 弯曲2]
 func fingers(k: int, curl: Array, thumb: Array) -> void:
@@ -113,7 +151,7 @@ func fingers(k: int, curl: Array, thumb: Array) -> void:
 	var ax := hf[k].cross(hn[k]).normalized()
 	for f in 4:
 		for j in 3:
-			var i: int = ix["%s_0%d_%s" % [FINGERS[f], j + 1, s]]
+			var i := digits[k][f * 3 + j]
 			var r := Basis(ax, deg_to_rad(float(curl[f][j])))
 			if j == 0 and curl[f].size() > 3:
 				r = Basis(hn[k], deg_to_rad(float(curl[f][3]))) * r
@@ -122,7 +160,7 @@ func fingers(k: int, curl: Array, thumb: Array) -> void:
 	var tax := td.cross(hn[k]).normalized()
 	var rs := [Basis(hf[k], deg_to_rad(float(thumb[0])) * (1.0 if k == 0 else -1.0)) * Basis(hn[k], deg_to_rad(float(thumb[1])) * (1.0 if k == 0 else -1.0)), Basis(tax, deg_to_rad(float(thumb[2]))), Basis(tax, deg_to_rad(float(thumb[3])))]
 	for j in 3:
-		var i: int = ix["thumb_0%d_%s" % [j + 1, s]]
+		var i := digits[k][12 + j]
 		sk.set_bone_pose_rotation(i, (rest[par[i]].basis.inverse() * rs[j] * rest[i].basis).get_rotation_quaternion())
 
 ## 两种手指姿势 [curl, thumb] 之间插值

@@ -7,6 +7,7 @@ var which := "hold"
 var cams := OS.get_environment("CAMS")
 var only: PackedStringArray = []
 var aa := -1
+var hold := 4
 var qual := int(OS.get_environment("QUAL")) if OS.has_environment("QUAL") else 1
 
 func _ready() -> void:
@@ -19,6 +20,7 @@ func _ready() -> void:
 		if kv[0] == "only": only = kv[1].split(",")
 		if kv[0] == "qual": qual = int(kv[1])
 		if kv[0] == "aa": aa = int(kv[1])
+		if kv[0] == "wait": hold = int(kv[1])
 		if kv[0] == "dbg": get_tree().root.debug_draw = int(kv[1]) as Viewport.DebugDraw       # 12 只看环境光遮蔽
 	seed(5)
 	Settings.team = 0
@@ -276,7 +278,7 @@ func set_spots() -> void:
 		cam.position = l[i][0]
 		cam.look_at(l[i][1])
 		cam.make_current()
-		await frames(4)
+		await frames(hold)              # 体积雾要累积几十帧才稳定
 		await snap("%s%d" % [Settings.map_id, i])
 
 ## C9 的光学瞄具与购买菜单

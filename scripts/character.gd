@@ -332,7 +332,30 @@ func _physics_process(dt: float) -> void:
 		else:
 			step(dt)
 	if alive:
-		model.animate(self, dt)
+		_animate(dt)
+
+var _anim_dt := 0.0
+var _anim_n := 0
+
+## 人物动作只影响观感（命中判定另算）。网页版里看不见或很远的人隔几步才摆一次姿势，省下脚本时间
+func _animate(dt: float) -> void:
+	if Web.on:
+		_anim_dt += dt
+		_anim_n += 1
+		var cam := get_viewport().get_camera_3d()
+		var every := 1
+		if cam:
+			var d := cam.global_position.distance_to(global_position)
+			if d > 3.0 and not cam.is_position_in_frustum(global_position + Vector3.UP):
+				every = 6
+			elif d > 40.0:
+				every = 2
+		if (_anim_n + get_index()) % every:
+			model.rotation.y = yaw
+			return
+		dt = _anim_dt
+		_anim_dt = 0.0
+	model.animate(self, dt)
 
 ## 执行一个 cmd。联机预测与房主运算走的是同一段代码
 func step(dt: float) -> void:

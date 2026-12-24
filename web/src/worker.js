@@ -1,10 +1,10 @@
 // 后台线程：把 WebP 解成像素，再压成显卡格式并生成各级缩小图
-let bc = null;
+let ready = null;
 onmessage = async (e) => {
 	const { id, wasm, data, w, h, m, k, p } = e.data;
+	if (wasm) { ready = WebAssembly.instantiate(wasm, {}); ready.catch(() => 0); return; }
 	try {
-		if (!bc) bc = (await WebAssembly.instantiate(wasm, {})).instance.exports;
-		if (id === undefined) return;
+		const bc = (await ready).instance.exports;       // 任务可能比模块先到
 		const img = await createImageBitmap(new Blob([data], { type: 'image/webp' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
 		const ih = p ? h * p : h;
 		if (img.width !== w || img.height !== ih) throw new Error('贴图尺寸不对');

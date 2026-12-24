@@ -53,6 +53,18 @@ func fetch(id: String, say: Callable) -> String:
 func lost_mouse() -> bool:
 	return on and bool(js.takeLost())
 
+func _process(_dt: float) -> void:
+	if not on:
+		set_process(false)
+		return
+	var box := get_viewport().gui_get_focus_owner() as LineEdit
+	if box:
+		var t := str(js.takePaste()).strip_edges()
+		if t != "":
+			if box.has_selection():
+				box.delete_text(box.get_selection_from_column(), box.get_selection_to_column())
+			box.insert_text_at_caret(t)
+
 func copy(text: String) -> void:
 	if on:
 		js.copy(text)

@@ -186,13 +186,16 @@ const RS = window.RS = {
 			if (performance.now() < end) setTimeout(go, 200); else { this.want = false; this.lost = true; this.why = String(e && e.message || e || ''); }
 		};
 		const go = () => {
-			if (id !== this._try || !this.want || document.pointerLockElement === cv) return;
+			if (id !== this._try || !this.want) return;
+			if (document.pointerLockElement === cv) { full(); return; }
 			let r;
 			try { r = cv.requestPointerLock({ unadjustedMovement: !this.plain }); } catch (e) { again(e); return; }
-			if (r && r.then) r.catch((e) => { if (e.name === 'NotSupportedError') this.plain = true; again(e); });
+			if (r && r.then) r.then(full, (e) => { if (e.name === 'NotSupportedError' && !this.plain) { this.plain = true; go(); } else again(e); });
 			else setTimeout(again, 300);
 		};
-		if (this.full) this.enterFull().then(go); else go();
+		// 进全屏会用掉这次点击，之后就锁不住鼠标了，所以先锁鼠标再全屏
+		const full = () => { if (this.full && this.want) this.enterFull(); };
+		go();
 	},
 	unlock() { this.want = false; this._try++; if (document.pointerLockElement) document.exitPointerLock(); },
 	async enterFull() {
@@ -209,9 +212,10 @@ const RS = window.RS = {
 	invited() { const m = location.hash.match(/j=([\w-]+)/); if (!m) return ''; history.replaceState(null, '', location.pathname + location.search); return m[1]; },
 	hasInvite() { return /j=[\w-]{60,}/.test(location.hash); },
 	takeLost() { const l = this.lost; this.lost = false; return l; },
+	takePaste() { const t = this.pasted || ''; this.pasted = ''; return t; },
 	setPlaying(on) { this.playing = on; },
 	copy(t) { const f = () => { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); }; if (navigator.clipboard) navigator.clipboard.writeText(t).catch(f); else f(); },
-	hide() { const l = $('load'); if (l) { l.classList.add('gone'); setTimeout(() => l.remove(), 700); } },
+	hide() { store.set('rs_ran', '1'); const l = $('load'); if (l) { l.classList.add('gone'); setTimeout(() => l.remove(), 700); } },
 	die(msg) {
 		if (!$('load')) document.body.appendChild(this.cover);
 		$('load').classList.remove('gone'); $('load').classList.add('err');
@@ -240,7 +244,7 @@ async function boot() {
 	const tick = setInterval(() => {
 		if (!$('load') || cover.classList.contains('err')) { clearInterval(tick); return; }
 		bar.style.transform = 'scaleX(' + (0.7 * p[0] / p[1] + 0.27 * (p[3] && p[0] >= p[1] ? p[2] / p[3] : 0)) + ')';
-		msg.textContent = p[0] >= p[1] && p[2] >= p[3] && p[3] ? '启动引擎' : RS.text(p);
+		msg.textContent = p[0] >= p[1] && p[2] >= p[3] && p[3] ? (store.get('rs_ran') ? '启动引擎' : '准备画面，第一次会久一点，请稍等') : RS.text(p);
 	}, 100);
 	RS_AUDIO.create();
 	const real = window.fetch.bind(window);
@@ -260,6 +264,9 @@ async function boot() {
 }
 RS.exit = () => { if (document.exitPointerLock) document.exitPointerLock(); location.reload(); };
 document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && RS.want) { RS.want = false; RS.lost = true; } });
+// 引擎自己的粘贴要等剪贴板异步返回，第一次总是贴出旧内容：按键不交给引擎，改用浏览器的粘贴事件
+window.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV' && !document.pointerLockElement) e.stopImmediatePropagation(); }, true);
+window.addEventListener('paste', (e) => { if (!RS.engine) return; RS.pasted = e.clipboardData.getData('text'); e.preventDefault(); e.stopImmediatePropagation(); }, true);
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('beforeunload', (e) => { if (RS.playing) { e.preventDefault(); e.returnValue = ''; } });
 boot().catch((e) => { console.error(e); RS.die(e.message || String(e)); });

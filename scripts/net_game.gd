@@ -326,7 +326,7 @@ func puppet_tick(c: Character, dt: float) -> void:
 	c.yaw = lerp_angle(a[6], b[6], k)
 	c.pitch = lerpf(a[7], b[7], k)
 	c.set_crouch(lerpf(a[8], b[8], k))
-	c.model.animate(c, dt)
+	c._animate(dt)
 
 func _puppet_gear(c: Character, u: Array, force: bool) -> void:
 	var id: String = Weapons.IDS[u[9]] if u[9] < Weapons.IDS.size() else "knife"

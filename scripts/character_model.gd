@@ -89,14 +89,12 @@ func _torso(pelvis: Vector3, rp: Basis, rc: Basis) -> void:
 	rig.face("clavicle_l", rc)
 
 func _shoulder(k: int) -> Vector3:
-	var b: String = "clavicle_" + HumanRig.SIDE[k]
-	return (rig.pose[rig.ix[b]] * rig.local[rig.ix["upperarm_" + HumanRig.SIDE[k]]]).origin
+	return rig.pose[rig.clavicle[k]] * rig.local[rig.limbs[k].a].origin
 
 func _leg(k: int, ankle: Vector3, foot: Basis, knee: Vector3) -> void:
-	var s: String = HumanRig.SIDE[k]
-	var root := (rig.pose[rig.ix["pelvis"]] * rig.local[rig.ix["thigh_" + s]]).origin
-	var end := rig.limb("thigh_" + s, "calf_" + s, "foot_" + s, root, ankle, Vector3(0, 0, -1), knee)
-	rig.put("foot_" + s, Transform3D(foot * rig.rest[rig.ix["foot_" + s]].basis, end))
+	var m := rig.limbs[2 + k]
+	var end := rig.limb(2 + k, rig.pose[rig.par[m.a]] * rig.local[m.a].origin, ankle, knee)
+	rig.set_pose(m.c, Transform3D(foot * m.rc, end))
 
 func animate(c: Character, dt: float) -> void:
 	rotation = Vector3(0, c.yaw, 0)

@@ -2,7 +2,16 @@
 
 一款 5v5 爆破模式的第一人称射击游戏，可以单机打机器人，也可以和朋友在局域网里联机（最多 10 人）。用 Godot 4.6.1 制作，玩法致敬经典战术射击，地图、音效和名称为原创；人物、武器和场景材质基于公开授权素材制作，来源见 [CREDITS.md](CREDITS.md)。
 
-## 下载与安装
+## 网页版
+
+**直接玩：<https://zjujhl.github.io/red-sand/>**（电脑上的 Chrome 或 Edge）。
+
+- 内容和 Windows 版相同，画面与声音按 Windows 版逐处调齐。第一次打开要下载约 100 MB，以后从浏览器缓存读取；其他地图选到时才下载。
+- **单文件版**：在[发布页](https://github.com/zjujhl/red-sand/releases)下载 `RedSand-版本号.html`（约 200 MB），双击用浏览器打开。单机不需要联网。
+- 联机用邀请码：一人“联机对战 → 创建房间”，把邀请码发给朋友；朋友粘贴后把回应码发回来，房主填入即连上。两台电脑直接相连，不经过服务器；邀请码里有双方的网络地址，只发给认识的人。少数网络（如部分公司网、手机热点）之间连不上。网页版和 Windows 版不能一起玩。
+- 帧率低时在“设置 → 画面”里先降渲染分辨率，再降画质；并确认浏览器开着“图形加速”。
+
+## Windows 版：下载与安装
 
 在[发布页](https://github.com/zjujhl/red-sand/releases)下载，二选一（需要 64 位 Windows 10/11）：
 
@@ -29,7 +38,7 @@
 - 训练场：弹药和资金无限，靶子可静止或移动，命中显示伤害数字。
 - 机器人有简单、普通、困难三档，会选点、集结、扔投掷物、听声、回防、拆包和存钱。
 
-## 局域网联机
+## 局域网联机（Windows 版）
 
 1. 一人点“局域网联机 → 创建房间”，选地图、模式和机器人。第一次会弹出 Windows 防火墙提示，请允许。
 2. 同一网络的其他人打开“局域网联机”，点列表里的房间加入；搜不到时手动输入房主页面上显示的 IP。
@@ -48,7 +57,7 @@
 | W A S D | 移动 | R | 换弹 |
 | 空格 | 跳跃 | E | 拆包 / 捡枪 |
 | Shift | 静步 | B | 购买菜单 |
-| Ctrl 或 C | 蹲下 | G | 丢弃 |
+| Ctrl 或 C（网页版为 C） | 蹲下 | G | 丢弃 |
 | 鼠标左键 | 开火 / 投掷 / 安放 | 1–5、滚轮 | 切换武器 |
 | 鼠标右键 | 开镜 / 重击 / 轻抛 | Q | 上一把武器 |
 | Tab | 计分板 | Esc | 暂停 |
@@ -66,10 +75,16 @@
 godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 ```
 
+生成网页版（需要 python3 的 numpy 与 Pillow）：
+
+```bash
+sh tools/web/make.sh
+```
+
 ## 发布新版本
 
 1. 改 `project.godot` 里的 `config/version`，并在 `CHANGELOG.md` 写上同名的一节。
-2. 推送到 `main`。GitHub Actions（`.github/workflows/release.yml`）会测试、导出、打包并自动发布；版本已经发布过就不会重复发布。
+2. 推送到 `main`。GitHub Actions（`.github/workflows/release.yml`）会测试、导出、打包，自动发布 Release 并更新网页；版本已经发布过就不会重复发布。
 
 本地打包用 `tools/release/pack.sh`。
 
@@ -93,6 +108,10 @@ godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 | `scripts/net_game.gd` | 加入者：本地预测与纠正、其他角色插值、播放事件 |
 | `scripts/hud.gd`、`buy_menu.gd`、`menu.gd` | 界面 |
 | `scripts/sfx.gd` | 音效播放：双耳方位、遮挡、混响 |
+| `scripts/web.gd`、`rtc_peer.gd` | 网页版：按地图下载素材、锁鼠标；邀请码联机的连接 |
+| `web/src/` | 网页版的网页部分：加载页、声音、邀请码、素材解压 |
+| `web/engine/`、`tools/web/engine/` | 网页版引擎，以及它的补丁和编译脚本 |
+| `tools/web/` | 网页版打包：分地图、转贴图格式、生成网址版与单文件版 |
 | `tools/gen_sfx.py` | 音效生成 |
 | `tools/art/build_arms.py`、`solve_grips.py` | 第一人称手臂的生成、每把枪的握姿求解 |
 | `tools/installer/` | 联网安装程序（Go）。`tools/installer/build.sh` 生成 `build/RedSand-Setup.exe` |

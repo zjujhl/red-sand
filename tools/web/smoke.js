@@ -1,0 +1,30 @@
+// 网页版自检：node smoke.js 网址 版本号 截图.png。自动开一局，画面与声音脚本都不能报错。
+const { chromium } = require(process.env.PLAYWRIGHT || 'playwright-core');
+(async () => {
+	const [url, version, shot] = process.argv.slice(2);
+	const exe = process.env.CHROME || '/usr/bin/google-chrome';
+	const b = await chromium.launch({ executablePath: exe, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--no-sandbox'] });
+	const p = await b.newPage({ viewport: { width: 640, height: 360 } });
+	const bad = [];
+	let ok = false, pic;
+	p.on('pageerror', (e) => bad.push('页面错误 ' + e.message));
+	p.on('crash', () => bad.push('页面崩溃'));
+	p.on('console', (m) => {
+		const t = m.text();
+		if (/ReadPixels/.test(t)) return;
+		console.log(t.slice(0, 500));
+		if (/SCRIPT ERROR|SHADER ERROR|Shader (compilation|linking) failed/i.test(t)) bad.push(t);
+		if (/^SMOKE GAME/.test(t)) pic = p.screenshot({ path: shot, timeout: 120000 }).catch((e) => console.log('截图失败 ' + e.message));
+		if (/^SMOKE OK/.test(t)) ok = true;
+	});
+	const t0 = Date.now();
+	await p.goto(url + (url.includes('?') ? '&' : '?') + 'args=--smoke=user://');
+	const title = await p.title();
+	while (!ok && !bad.length && Date.now() - t0 < 480000) await new Promise((r) => setTimeout(r, 200));
+	await pic;
+	const text = await p.content().catch(() => version);
+	if (!text.includes(version)) bad.push('页面里没有版本号 ' + version);
+	await b.close();
+	if (!ok || bad.length) { console.error('没有通过：' + url + '\n' + bad.join('\n').slice(0, 4000)); process.exit(1); }
+	console.log(`通过：${title}，${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
+})();

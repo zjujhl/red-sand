@@ -1,25 +1,29 @@
 diff -urN a/drivers/gles3/effects/post_effects.cpp b/drivers/gles3/effects/post_effects.cpp
 --- a/drivers/gles3/effects/post_effects.cpp
 +++ b/drivers/gles3/effects/post_effects.cpp
-@@ -48,6 +48,9 @@
+@@ -48,6 +48,12 @@
  	post.shader_version = post.shader.version_create();
  	post.shader.version_bind_shader(post.shader_version, PostShaderGLES3::MODE_DEFAULT);
  
 +	ssao.shader.initialize();
 +	ssao.shader_version = ssao.shader.version_create();
 +
++	volumetric_fog.shader.initialize();
++	volumetric_fog.shader_version = volumetric_fog.shader.version_create();
++
  	{ // Screen Triangle.
  		glGenBuffers(1, &screen_triangle);
  		glBindBuffer(GL_ARRAY_BUFFER, screen_triangle);
-@@ -79,6 +82,7 @@
+@@ -79,6 +85,8 @@
  	glDeleteBuffers(1, &screen_triangle);
  	glDeleteVertexArrays(1, &screen_triangle_array);
  	post.shader.version_free(post.shader_version);
 +	ssao.shader.version_free(ssao.shader_version);
++	volumetric_fog.shader.version_free(volumetric_fog.shader_version);
  }
  
  void PostEffects::_draw_screen_triangle() {
-@@ -87,9 +91,37 @@
+@@ -87,9 +95,94 @@
  	glBindVertexArray(0);
  }
  
@@ -51,14 +55,71 @@ diff -urN a/drivers/gles3/effects/post_effects.cpp b/drivers/gles3/effects/post_
 +	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 +}
 +
++void PostEffects::process_fog(GLuint p_ao, Size2i p_size, const GLuint *p_fbos, const GLuint *p_colors, const FogSettings &p_settings) {
++	glDisable(GL_DEPTH_TEST);
++	glDepthMask(GL_FALSE);
++	glDisable(GL_BLEND);
++	glViewport(0, 0, p_size.x, p_size.y);
++
++	const VolumetricFogShaderGLES3::ShaderVariant march = VolumetricFogShaderGLES3::MODE_MARCH;
++	const RID version = volumetric_fog.shader_version;
++	VolumetricFogShaderGLES3 &shader = volumetric_fog.shader;
++	if (shader.version_bind_shader(version, march)) {
++		const FogSettings &s = p_settings;
++		glBindFramebuffer(GL_FRAMEBUFFER, p_fbos[1]);
++		glActiveTexture(GL_TEXTURE2);
++		glBindTexture(GL_TEXTURE_CUBE_MAP, s.radiance);
++		glActiveTexture(GL_TEXTURE1);
++		glBindTexture(GL_TEXTURE_2D, s.shadow_atlas);
++		glActiveTexture(GL_TEXTURE0);
++		glBindTexture(GL_TEXTURE_2D, p_ao);
++		glUniform4fv(shader.version_get_uniform(VolumetricFogShaderGLES3::VIEW_PARAMS, version, march), 1, s.view_params);
++		glUniform4fv(shader.version_get_uniform(VolumetricFogShaderGLES3::FOG_PARAMS, version, march), 1, s.fog_params);
++		glUniform4fv(shader.version_get_uniform(VolumetricFogShaderGLES3::SPLIT_OFFSETS, version, march), 1, s.split_offsets);
++		glUniform3f(shader.version_get_uniform(VolumetricFogShaderGLES3::FOG_ALBEDO, version, march), s.albedo.r, s.albedo.g, s.albedo.b);
++		glUniform3f(shader.version_get_uniform(VolumetricFogShaderGLES3::AMBIENT_COLOR, version, march), s.ambient.r, s.ambient.g, s.ambient.b);
++		glUniform3f(shader.version_get_uniform(VolumetricFogShaderGLES3::SUN_COLOR, version, march), s.sun_color.r, s.sun_color.g, s.sun_color.b);
++		glUniform3f(shader.version_get_uniform(VolumetricFogShaderGLES3::SUN_DIRECTION, version, march), s.sun_direction.x, s.sun_direction.y, s.sun_direction.z);
++		const Basis &b = s.sky_xform;
++		const float sky[9] = { float(b[0][0]), float(b[1][0]), float(b[2][0]), float(b[0][1]), float(b[1][1]), float(b[2][1]), float(b[0][2]), float(b[1][2]), float(b[2][2]) };
++		glUniformMatrix3fv(shader.version_get_uniform(VolumetricFogShaderGLES3::SKY_XFORM, version, march), 1, GL_FALSE, sky);
++		const VolumetricFogShaderGLES3::Uniforms matrices[4] = { VolumetricFogShaderGLES3::SHADOW_MATRIX1, VolumetricFogShaderGLES3::SHADOW_MATRIX2, VolumetricFogShaderGLES3::SHADOW_MATRIX3, VolumetricFogShaderGLES3::SHADOW_MATRIX4 };
++		for (int i = 0; i < 4; i++) {
++			if (s.shadow_matrices[i]) {
++				glUniformMatrix4fv(shader.version_get_uniform(matrices[i], version, march), 1, GL_FALSE, s.shadow_matrices[i]);
++			}
++		}
++		glUniform4fv(shader.version_get_uniform(VolumetricFogShaderGLES3::OMNI_POSITION, version, march), FogSettings::MAX_OMNI, s.omni_position);
++		glUniform4fv(shader.version_get_uniform(VolumetricFogShaderGLES3::OMNI_COLOR, version, march), FogSettings::MAX_OMNI, s.omni_color);
++		_draw_screen_triangle();
++		glActiveTexture(GL_TEXTURE2);
++		glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
++	}
++	if (shader.version_bind_shader(version, VolumetricFogShaderGLES3::MODE_BLUR)) {
++		glBindFramebuffer(GL_FRAMEBUFFER, p_fbos[0]);
++		glActiveTexture(GL_TEXTURE1);
++		glBindTexture(GL_TEXTURE_2D, p_colors[1]);
++		_draw_screen_triangle();
++	}
++
++	glActiveTexture(GL_TEXTURE1);
++	glBindTexture(GL_TEXTURE_2D, 0);
++	glActiveTexture(GL_TEXTURE0);
++	glBindTexture(GL_TEXTURE_2D, 0);
++	glEnable(GL_DEPTH_TEST);
++	glDepthMask(GL_TRUE);
++	glUseProgram(0);
++	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
++}
++
  void PostEffects::post_copy(
  		GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
 -		GLuint p_source_depth, bool p_ssao_enabled, int p_ssao_quality_level, float p_ssao_strength, float p_ssao_radius,
-+		GLuint p_source_depth, GLuint p_ao, float p_z_near, float p_z_far,
++		GLuint p_source_depth, GLuint p_ao, GLuint p_fog, float p_z_near, float p_z_far,
  		Size2i p_source_size, float p_luminance_multiplier, const Glow::GLOWLEVEL *p_glow_buffers, float p_glow_intensity,
  		float p_srgb_white, uint32_t p_view, bool p_use_multiview, uint64_t p_spec_constants) {
  	glDisable(GL_DEPTH_TEST);
-@@ -107,18 +139,12 @@
+@@ -107,19 +200,16 @@
  	if (p_glow_buffers != nullptr) {
  		flags |= PostShaderGLES3::USE_GLOW;
  	}
@@ -73,22 +134,29 @@ diff -urN a/drivers/gles3/effects/post_effects.cpp b/drivers/gles3/effects/post_
 -			flags |= PostShaderGLES3::USE_SSAO_MEGA;
 -		} else {
 -			flags |= PostShaderGLES3::USE_SSAO_MED;
--		}
 +	if (p_ao != 0) {
 +		flags |= PostShaderGLES3::USE_SSAO;
-+	}
++		if (p_fog != 0) {
++			flags |= PostShaderGLES3::USE_VOLUMETRIC_FOG;
+ 		}
+ 	}
 +	if (p_source_size != p_dest_size) {
 +		flags |= PostShaderGLES3::USE_UPSCALE;
 +		flags &= ~PostShaderGLES3::USE_FXAA;
- 	}
++	}
  	if (p_luminance_multiplier != 1.0) {
  		flags |= PostShaderGLES3::USE_LUMINANCE_MULTIPLIER;
-@@ -135,25 +161,22 @@
+ 	}
+@@ -135,25 +225,26 @@
  	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
  	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
  
 -	if (p_ssao_enabled) {
 +	if (p_ao != 0) {
++		if (p_fog != 0) {
++			glActiveTexture(GL_TEXTURE5);
++			glBindTexture(GL_TEXTURE_2D, p_fog);
++		}
 +		glActiveTexture(GL_TEXTURE4);
 +		glBindTexture(GL_TEXTURE_2D, p_source_depth);
 +		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -118,12 +186,16 @@ diff -urN a/drivers/gles3/effects/post_effects.cpp b/drivers/gles3/effects/post_
  		post.shader.version_set_uniform(PostShaderGLES3::GLOW_INTENSITY, p_glow_intensity, post.shader_version, mode, flags);
  		post.shader.version_set_uniform(PostShaderGLES3::SRGB_WHITE, p_srgb_white, post.shader_version, mode, flags);
  	}
-@@ -168,9 +191,11 @@
+@@ -168,9 +259,15 @@
  		glActiveTexture(GL_TEXTURE1);
  		glBindTexture(GL_TEXTURE_2D, 0);
  	}
 -	if (p_ssao_enabled) {
 +	if (p_ao != 0) {
++		if (p_fog != 0) {
++			glActiveTexture(GL_TEXTURE5);
++			glBindTexture(GL_TEXTURE_2D, 0);
++		}
 +		glActiveTexture(GL_TEXTURE4);
 +		glBindTexture(GL_TEXTURE_2D, 0);
  		glActiveTexture(GL_TEXTURE3);
@@ -135,15 +207,16 @@ diff -urN a/drivers/gles3/effects/post_effects.cpp b/drivers/gles3/effects/post_
 diff -urN a/drivers/gles3/effects/post_effects.h b/drivers/gles3/effects/post_effects.h
 --- a/drivers/gles3/effects/post_effects.h
 +++ b/drivers/gles3/effects/post_effects.h
-@@ -33,6 +33,7 @@
+@@ -33,6 +33,8 @@
  #ifdef GLES3_ENABLED
  
  #include "drivers/gles3/shaders/effects/post.glsl.gen.h"
 +#include "drivers/gles3/shaders/effects/ssao.glsl.gen.h"
++#include "drivers/gles3/shaders/effects/volumetric_fog.glsl.gen.h"
  #include "glow.h"
  
  namespace GLES3 {
-@@ -44,6 +45,11 @@
+@@ -44,6 +46,16 @@
  		RID shader_version;
  	} post;
  
@@ -152,10 +225,15 @@ diff -urN a/drivers/gles3/effects/post_effects.h b/drivers/gles3/effects/post_ef
 +		RID shader_version;
 +	} ssao;
 +
++	struct VolumetricFog {
++		VolumetricFogShaderGLES3 shader;
++		RID shader_version;
++	} volumetric_fog;
++
  	static PostEffects *singleton;
  
  	// Use for full-screen effects. Slightly more efficient than screen_quad as this eliminates pixel overdraw along the diagonal.
-@@ -58,8 +64,23 @@
+@@ -58,8 +70,42 @@
  	PostEffects();
  	~PostEffects();
  
@@ -174,9 +252,28 @@ diff -urN a/drivers/gles3/effects/post_effects.h b/drivers/gles3/effects/post_ef
 +	bool debug_ao = false;
 +	void process_ssao(GLuint p_depth, Size2i p_full_size, Size2i p_size, const GLuint *p_fbos, const GLuint *p_colors, const SSAOSettings &p_settings);
 +
++	struct FogSettings {
++		static const int MAX_OMNI = 8;
++		float view_params[4] = {};
++		float fog_params[4] = {};
++		Color albedo;
++		Color ambient;
++		Basis sky_xform;
++		Vector3 sun_direction;
++		Color sun_color;
++		float split_offsets[4] = {};
++		const float *shadow_matrices[4] = {};
++		float omni_position[MAX_OMNI * 4] = {};
++		float omni_color[MAX_OMNI * 4] = {};
++		GLuint shadow_atlas = 0;
++		GLuint radiance = 0;
++	};
++	// Writes in-scattered light and transmittance to p_fbos[0] / p_colors[0].
++	void process_fog(GLuint p_ao, Size2i p_size, const GLuint *p_fbos, const GLuint *p_colors, const FogSettings &p_settings);
++
  	void post_copy(GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
 -			GLuint p_source_depth, bool p_ssao_enabled, int p_ssao_quality_level, float p_ssao_strength, float p_ssao_radius,
-+			GLuint p_source_depth, GLuint p_ao, float p_z_near, float p_z_far,
++			GLuint p_source_depth, GLuint p_ao, GLuint p_fog, float p_z_near, float p_z_far,
  			Size2i p_source_size, float p_luminance_multiplier, const Glow::GLOWLEVEL *p_glow_buffers, float p_glow_intensity,
  			float p_srgb_white, uint32_t p_view = 0, bool p_use_multiview = false, uint64_t p_spec_constants = 0);
  };
@@ -219,7 +316,15 @@ diff -urN a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_
  				sky_light_data.color[0] = srgb_col.r;
  				sky_light_data.color[1] = srgb_col.g;
  				sky_light_data.color[2] = srgb_col.b;
-@@ -2256,8 +2256,9 @@
+@@ -1852,6 +1852,7 @@
+ 		light_data.position[0] = pos.x;
+ 		light_data.position[1] = pos.y;
+ 		light_data.position[2] = pos.z;
++		light_data.pad[0] = light_storage->light_get_param(base, RS::LIGHT_PARAM_VOLUMETRIC_FOG_ENERGY);
+ 
+ 		light_data.bake_mode = light_storage->light_get_bake_mode(base);
+ 
+@@ -2256,8 +2257,9 @@
  	GLES3::Config *config = GLES3::Config::get_singleton();
  	RENDER_TIMESTAMP("Setup 3D Scene");
  
@@ -230,7 +335,7 @@ diff -urN a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_
  
  	Ref<RenderSceneBuffersGLES3> rb = p_render_buffers;
  	ERR_FAIL_COND(rb.is_null());
-@@ -2332,12 +2333,7 @@
+@@ -2332,12 +2334,7 @@
  		// this should be the same for all cameras..
  		render_data.lod_distance_multiplier = p_camera_data->main_projection.get_lod_multiplier();
  
@@ -244,7 +349,7 @@ diff -urN a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_
  
  		if (get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_DISABLE_LOD) {
  			render_data.screen_mesh_lod_threshold = 0.0;
-@@ -2635,7 +2631,7 @@
+@@ -2635,7 +2632,7 @@
  		glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
  		scene_state.enable_gl_blend(true);
  	} else {
@@ -253,7 +358,7 @@ diff -urN a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_
  		scene_state.enable_gl_blend(false);
  	}
  	scene_state.current_blend_mode = GLES3::SceneShaderData::BLEND_MODE_MIX;
-@@ -2861,22 +2857,11 @@
+@@ -2861,22 +2858,11 @@
  
  	if (glow_enabled) {
  		// Only glow requires srgb_white to be calculated.
@@ -277,7 +382,7 @@ diff -urN a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_
  
  	uint64_t bcs_spec_constants = 0;
  	if (p_render_data->environment.is_valid()) {
-@@ -2906,6 +2891,10 @@
+@@ -2906,6 +2892,10 @@
  		}
  	}
  
@@ -288,11 +393,12 @@ diff -urN a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_
  	if (view_count == 1) {
  		// Resolve if needed.
  		if (fbo_msaa_3d != 0 && msaa3d_needs_resolve) {
-@@ -2944,9 +2933,27 @@
+@@ -2944,9 +2934,36 @@
  				glow->process_glow(color, internal_size, glow_buffers);
  			}
  
 +			GLuint ao = 0;
++			GLuint fog = 0;
 +			if (ssao_enabled) {
 +				rb->check_ao_buffers();
 +				const Projection &cam = p_render_data->cam_projection;
@@ -308,25 +414,101 @@ diff -urN a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_
 +				settings.horizon = environment_get_ssao_horizon(p_render_data->environment);
 +				post_effects->process_ssao(depth_buffer, internal_size, rb->get_ao_buffers().size, rb->get_ao_buffers().fbo, rb->get_ao_buffers().color, settings);
 +				ao = rb->get_ao_buffers().color[0];
++				if (environment_get_volumetric_fog_enabled(p_render_data->environment)) {
++					rb->check_fog_buffers();
++					GLES3::PostEffects::FogSettings fog_settings;
++					if (_setup_volumetric_fog(p_render_data, fog_settings)) {
++						post_effects->process_fog(ao, rb->get_fog_buffers().size, rb->get_fog_buffers().fbo, rb->get_fog_buffers().color, fog_settings);
++						fog = rb->get_fog_buffers().color[0];
++					}
++				}
 +			}
 +
  			// Copy color buffer
  			post_effects->post_copy(fbo_rt, target_size, color,
 -					depth_buffer, ssao_enabled, ssao_quality, ssao_strength, ssao_radius,
-+					depth_buffer, ao, p_render_data->z_near, p_render_data->z_far,
++					depth_buffer, ao, fog, p_render_data->z_near, p_render_data->z_far,
  					internal_size, p_render_data->luminance_multiplier, glow_buffers, glow_intensity,
  					srgb_white, 0, false, bcs_spec_constants);
  
-@@ -3020,7 +3027,7 @@
+@@ -3020,7 +3037,7 @@
  				glBindFramebuffer(GL_FRAMEBUFFER, fbos[2]);
  				glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, write_color, 0, v);
  				post_effects->post_copy(fbos[2], target_size, source_color,
 -						read_depth, ssao_enabled, ssao_quality, ssao_strength, ssao_radius,
-+						read_depth, 0, p_render_data->z_near, p_render_data->z_far,
++						read_depth, 0, 0, p_render_data->z_near, p_render_data->z_far,
  						internal_size, p_render_data->luminance_multiplier, glow_buffers, glow_intensity,
  						srgb_white, v, true, bcs_spec_constants);
  			}
-@@ -3255,13 +3262,13 @@
+@@ -3047,6 +3064,67 @@
+ 	glBindTexture(GL_TEXTURE_2D, 0);
+ }
+ 
++bool RasterizerSceneGLES3::_setup_volumetric_fog(const RenderDataGLES3 *p_render_data, GLES3::PostEffects::FogSettings &r_settings) {
++	RID env = p_render_data->environment;
++	Sky *sky = sky_owner.get_or_null(environment_get_sky(env));
++	if (!sky || sky->radiance == 0) {
++		return false;
++	}
++	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
++
++	// Includes the vertical flip of the render target.
++	r_settings.view_params[0] = 1.0 / scene_state.data.projection_matrix[0];
++	r_settings.view_params[1] = 1.0 / scene_state.data.projection_matrix[5];
++	r_settings.view_params[2] = environment_get_volumetric_fog_length(env);
++	r_settings.view_params[3] = environment_get_volumetric_fog_density(env);
++	r_settings.fog_params[0] = environment_get_volumetric_fog_anisotropy(env);
++	r_settings.fog_params[1] = environment_get_volumetric_fog_ambient_inject(env) * environment_get_ambient_light_energy(env);
++	r_settings.fog_params[2] = environment_get_ambient_sky_contribution(env);
++	r_settings.albedo = environment_get_volumetric_fog_scattering(env).srgb_to_linear();
++	r_settings.ambient = environment_get_ambient_light(env).srgb_to_linear();
++	const float *x = scene_state.data.radiance_inverse_xform;
++	r_settings.sky_xform = Basis(x[0], x[4], x[8], x[1], x[5], x[9], x[2], x[6], x[10]);
++	r_settings.radiance = sky->radiance;
++
++	// The first light with a shadow, else the first light. Lights with shadows are stored from the end.
++	if (p_render_data->directional_light_count > 0) {
++		const bool shadowed = p_render_data->directional_shadow_count > 0;
++		const int index = shadowed ? MAX_DIRECTIONAL_LIGHTS - 1 : 0;
++		const DirectionalLightData &light = scene_state.directional_lights[index];
++		r_settings.sun_direction = Vector3(light.direction[0], light.direction[1], light.direction[2]);
++		r_settings.sun_color = Color(light.color[0], light.color[1], light.color[2]) * light.energy;
++		if (shadowed) {
++			const DirectionalShadowData &shadow = scene_state.directional_shadows[index];
++			for (int i = 0; i < 4; i++) {
++				r_settings.split_offsets[i] = shadow.shadow_split_offsets[i];
++				r_settings.shadow_matrices[i] = shadow.shadow_matrices[i];
++			}
++		}
++	}
++	r_settings.shadow_atlas = light_storage->directional_shadow_get_texture();
++
++	// Sorted by distance, so these are the nearest ones.
++	int count = 0;
++	for (uint32_t i = 0; i < p_render_data->omni_light_count && count < GLES3::PostEffects::FogSettings::MAX_OMNI; i++) {
++		const LightData &light = scene_state.omni_lights[i];
++		const float energy = light.pad[0];
++		if (energy < 0.001) {
++			continue;
++		}
++		float *position = &r_settings.omni_position[count * 4];
++		float *color = &r_settings.omni_color[count * 4];
++		for (int j = 0; j < 3; j++) {
++			position[j] = light.position[j];
++			color[j] = light.color[j] * energy;
++		}
++		position[3] = light.inv_radius;
++		color[3] = light.attenuation;
++		count++;
++	}
++	r_settings.fog_params[3] = count;
++	return true;
++}
++
+ template <PassMode p_pass_mode>
+ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass) {
+ 	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
+@@ -3255,13 +3333,13 @@
  							if (p_render_data->transparent_bg) {
  								glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
  							} else {
@@ -342,7 +524,7 @@ diff -urN a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_
  
  						} break;
  						case GLES3::SceneShaderData::BLEND_MODE_SUB: {
-@@ -3280,7 +3287,7 @@
+@@ -3280,7 +3358,7 @@
  						} break;
  						case GLES3::SceneShaderData::BLEND_MODE_PREMULT_ALPHA: {
  							glBlendEquation(GL_FUNC_ADD);
@@ -351,7 +533,7 @@ diff -urN a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_
  
  						} break;
  						case GLES3::SceneShaderData::BLEND_MODE_ALPHA_TO_COVERAGE: {
-@@ -3506,7 +3513,7 @@
+@@ -3506,7 +3584,7 @@
  							spec_constants |= SceneShaderGLES3::LIGHT_USE_PSSM_BLEND;
  						}
  
@@ -360,6 +542,25 @@ diff -urN a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_
  							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_13;
  						} else if (scene_state.directional_shadow_quality >= RS::SHADOW_QUALITY_SOFT_LOW) {
  							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_5;
+diff -urN a/drivers/gles3/rasterizer_scene_gles3.h b/drivers/gles3/rasterizer_scene_gles3.h
+--- a/drivers/gles3/rasterizer_scene_gles3.h
++++ b/drivers/gles3/rasterizer_scene_gles3.h
+@@ -37,6 +37,7 @@
+ #include "core/templates/paged_allocator.h"
+ #include "core/templates/rid_owner.h"
+ #include "core/templates/self_list.h"
++#include "drivers/gles3/effects/post_effects.h"
+ #include "drivers/gles3/shaders/effects/cubemap_filter.glsl.gen.h"
+ #include "drivers/gles3/shaders/sky.glsl.gen.h"
+ #include "scene/resources/mesh.h"
+@@ -725,6 +726,7 @@
+ 
+ 	void _update_scene_ubo(GLuint &p_ubo_buffer, GLuint p_index, uint32_t p_size, const void *p_source_data, String p_name = "");
+ 
++	bool _setup_volumetric_fog(const RenderDataGLES3 *p_render_data, GLES3::PostEffects::FogSettings &r_settings);
+ 	void _setup_lights(const RenderDataGLES3 *p_render_data, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_omni_light_count, uint32_t &r_spot_light_count, uint32_t &r_directional_shadow_count);
+ 	void _setup_environment(const RenderDataGLES3 *p_render_data, bool p_no_fog, const Size2i &p_screen_size, bool p_flip_y, const Color &p_default_bg_color, bool p_pancake_shadows, float p_shadow_bias = 0.0);
+ 	void _fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append = false);
 diff -urN a/drivers/gles3/shaders/effects/cubemap_filter.glsl b/drivers/gles3/shaders/effects/cubemap_filter.glsl
 --- a/drivers/gles3/shaders/effects/cubemap_filter.glsl
 +++ b/drivers/gles3/shaders/effects/cubemap_filter.glsl
@@ -381,7 +582,7 @@ diff -urN a/drivers/gles3/shaders/effects/cubemap_filter.glsl b/drivers/gles3/sh
 diff -urN a/drivers/gles3/shaders/effects/post.glsl b/drivers/gles3/shaders/effects/post.glsl
 --- a/drivers/gles3/shaders/effects/post.glsl
 +++ b/drivers/gles3/shaders/effects/post.glsl
-@@ -10,11 +10,9 @@
+@@ -10,11 +10,10 @@
  USE_BCS = false
  USE_COLOR_CORRECTION = false
  USE_1D_LUT = false
@@ -391,12 +592,13 @@ diff -urN a/drivers/gles3/shaders/effects/post.glsl b/drivers/gles3/shaders/effe
 -USE_SSAO_HIGH = false
 -USE_SSAO_MEGA = false
 +USE_SSAO = false
++USE_VOLUMETRIC_FOG = false
 +USE_FXAA = false
 +USE_UPSCALE = false
  
  #[vertex]
  layout(location = 0) in vec2 vertex_attrib;
-@@ -45,10 +43,10 @@
+@@ -45,10 +44,10 @@
  
  uniform float view;
  uniform float luminance_multiplier;
@@ -408,7 +610,7 @@ diff -urN a/drivers/gles3/shaders/effects/post.glsl b/drivers/gles3/shaders/effe
  uniform float glow_intensity;
  uniform float srgb_white;
  
-@@ -91,109 +89,330 @@
+@@ -91,109 +90,343 @@
  #endif // USE_1D_LUT
  #endif // USE_COLOR_CORRECTION
  
@@ -422,7 +624,16 @@ diff -urN a/drivers/gles3/shaders/effects/post.glsl b/drivers/gles3/shaders/effe
 -uniform sampler2DArray depth_buffer_array; // texunit:3
 -#else
 -uniform sampler2D depth_buffer; // texunit:3
--#endif
++#ifdef USE_SSAO
++uniform highp sampler2D source_ao; // texunit:3
++uniform highp sampler2D source_depth; // texunit:4
++uniform highp vec2 z_range;
++// Typical material AO below which screen space occlusion starts to count, debug view.
++uniform vec2 ao_params;
++
++#ifdef USE_VOLUMETRIC_FOG
++uniform highp sampler2D source_fog; // texunit:5
+ #endif
 -#if defined(USE_SSAO_ABYSS)
 -// Use the tiny 2-sample version.
 -#include "../s4ao_micro_inc.glsl"
@@ -432,16 +643,10 @@ diff -urN a/drivers/gles3/shaders/effects/post.glsl b/drivers/gles3/shaders/effe
 -#else
 -// Use the more generic NxN grid version.
 -#include "../s4ao_inc.glsl"
--#endif
-+#ifdef USE_SSAO
-+uniform highp sampler2D source_ao; // texunit:3
-+uniform highp sampler2D source_depth; // texunit:4
-+uniform highp vec2 z_range;
-+// Typical material AO below which screen space occlusion starts to count, debug view.
-+uniform vec2 ao_params;
 +
-+// Joint bilateral upsample of the half resolution occlusion.
-+float get_ao(vec2 uv) {
++// Joint bilateral upsample of the half resolution occlusion and fog.
++float get_ao(vec2 uv, out vec4 fog) {
++	fog = vec4(0.0);
 +	highp float d = textureLod(source_depth, uv, 0.0).r;
 +	highp float z = z_range.x * z_range.y / (z_range.x + d * (z_range.y - z_range.x));
 +	ivec2 m = textureSize(source_ao, 0) - 1;
@@ -457,7 +662,11 @@ diff -urN a/drivers/gles3/shaders/effects/post.glsl b/drivers/gles3/shaders/effe
 +		float q = g.x * g.y * max(0.01, 1.0 - abs((t.g + t.b / 255.0) * 128.0 - z) / (0.05 + z * 0.02)) + 1e-4;
 +		sum += t.r * q;
 +		w += q;
++#ifdef USE_VOLUMETRIC_FOG
++		fog += texelFetch(source_fog, clamp(i + o, ivec2(0), m), 0) * q;
+ #endif
 +	}
++	fog /= w;
 +	return sum / w;
 +}
  #endif
@@ -767,12 +976,16 @@ diff -urN a/drivers/gles3/shaders/effects/post.glsl b/drivers/gles3/shaders/effe
 -	color.rgb = srgb_to_linear(color.rgb);
 +	// Everything up to the tone mapper is linear, as in Forward+.
 +#ifdef USE_SSAO
-+	float ssao = get_ao(uv_interp);
-+	color.rgb *= max(1.0 - max(ao_params.x - ssao, 0.0) * color.a, 0.0);
++	vec4 fog;
++	float ssao = get_ao(uv_interp, fog);
++	color.rgb *= max(1.0 - max(ao_params.x - ssao, 0.0) * max(color.a, 0.0), 0.0);
 +	if (ao_params.y > 0.5) {
 +		frag_color = vec4(vec3(ssao), 1.0);
 +		return;
 +	}
++#ifdef USE_VOLUMETRIC_FOG
++	color.rgb = mix(color.rgb, color.rgb * fog.a + fog.rgb, clamp(color.a + 1.0, 0.0, 1.0));
++#endif
 +#endif
  
 -#if defined(USE_SOME_SSAO)
@@ -954,6 +1167,152 @@ diff -urN a/drivers/gles3/shaders/effects/ssao.glsl b/drivers/gles3/shaders/effe
 +	frag_color = vec4(sum / w, s.gb, 1.0);
 +}
 +#endif
+diff -urN a/drivers/gles3/shaders/effects/volumetric_fog.glsl b/drivers/gles3/shaders/effects/volumetric_fog.glsl
+--- a/drivers/gles3/shaders/effects/volumetric_fog.glsl
++++ b/drivers/gles3/shaders/effects/volumetric_fog.glsl
+@@ -0,0 +1,142 @@
++/* clang-format off */
++#[modes]
++mode_march = #define MODE_MARCH
++mode_blur = #define MODE_BLUR
++
++#[specializations]
++
++#[vertex]
++layout(location = 0) in vec2 vertex_attrib;
++
++/* clang-format on */
++
++out highp vec2 ndc;
++
++void main() {
++	ndc = vertex_attrib;
++	gl_Position = vec4(vertex_attrib, 1.0, 1.0);
++}
++
++/* clang-format off */
++#[fragment]
++/* clang-format on */
++
++// Volumetric fog with the lighting model of the Forward+ renderer, ray marched per pixel at half resolution
++// instead of being accumulated in a froxel grid.
++#define FOG_OMNI_LIGHTS 8
++
++in highp vec2 ndc;
++
++layout(location = 0) out vec4 frag_color;
++
++// Occlusion buffer: holds the depth of this half resolution pixel in g and b.
++uniform highp sampler2D source_ao; // texunit:0
++
++highp float ao_depth(vec3 t) {
++	return (t.g + t.b / 255.0) * 128.0;
++}
++
++#ifdef MODE_MARCH
++uniform highp sampler2DShadow directional_shadow_atlas; // texunit:1
++uniform samplerCube radiance_map; // texunit:2
++
++// x, y: view space size at depth 1 (signed), z: fog length, w: density
++uniform highp vec4 view_params;
++// Anisotropy, ambient inject, sky contribution, number of omni lights
++uniform vec4 fog_params;
++uniform vec3 fog_albedo;
++uniform vec3 ambient_color;
++uniform mat3 sky_xform;
++uniform vec3 sun_direction;
++uniform vec3 sun_color;
++uniform highp vec4 split_offsets;
++uniform highp mat4 shadow_matrix1;
++uniform highp mat4 shadow_matrix2;
++uniform highp mat4 shadow_matrix3;
++uniform highp mat4 shadow_matrix4;
++// Position and inverse radius; color and attenuation.
++uniform highp vec4 omni_position[FOG_OMNI_LIGHTS];
++uniform vec4 omni_color[FOG_OMNI_LIGHTS];
++
++float henyey_greenstein(float cos_theta, float g) {
++	return 0.0795774715459 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cos_theta, 1.5);
++}
++
++float sun_visibility(highp vec3 p) {
++	highp float z = -p.z;
++	if (z >= split_offsets.w) {
++		return 1.0;
++	}
++	highp vec4 v = vec4(p, 1.0);
++	highp vec4 c = z < split_offsets.x ? shadow_matrix1 * v : (z < split_offsets.y ? shadow_matrix2 * v : (z < split_offsets.z ? shadow_matrix3 * v : shadow_matrix4 * v));
++	return textureLod(directional_shadow_atlas, c.xyz / c.w, 0.0);
++}
++
++const int STEPS = 16;
++
++void main() {
++	highp float depth = ao_depth(texelFetch(source_ao, ivec2(gl_FragCoord.xy), 0).rgb);
++	highp vec3 ray = vec3(ndc * view_params.xy, -1.0);
++	highp float end = min(depth, view_params.z);
++	vec3 dir = normalize(ray);
++	float g = fog_params.x;
++
++	// Everything that does not change along the ray.
++	vec3 sky = mix(textureLod(radiance_map, sky_xform * vec3(0.0, 1.0, 0.0), 2.0).rgb, textureLod(radiance_map, sky_xform * dir * sign(g), 2.0).rgb, abs(g));
++	vec3 ambient = mix(ambient_color, sky, fog_params.z) * fog_params.y;
++	vec3 sun = sun_color * henyey_greenstein(dot(dir, sun_direction), g);
++
++	ivec2 h = ivec2(gl_FragCoord.xy) & 3;
++	float jitter = (float((h.x * 5 + h.y * 11 + ((h.x ^ h.y) & 1) * 3) & 15) + 0.5) / 16.0;
++	vec3 sum = vec3(0.0);
++	float through = 1.0;
++	highp float from = 0.0;
++	float len = length(ray);
++	int count = int(fog_params.w);
++	for (int i = 0; i < STEPS; i++) {
++		highp float t = float(i + 1) / float(STEPS);
++		highp float to = end * t * t;
++		highp vec3 p = ray * mix(from, to, jitter);
++		vec3 light = ambient + sun * sun_visibility(p);
++		for (int k = 0; k < count; k++) {
++			highp vec3 l = omni_position[k].xyz - p;
++			highp float d = length(l);
++			highp float nd = d * omni_position[k].w;
++			if (nd < 1.0) {
++				nd *= nd;
++				nd *= nd;
++				nd = 1.0 - nd;
++				light += omni_color[k].rgb * nd * nd * pow(max(d, 0.0001), -omni_color[k].w) * henyey_greenstein(dot(l / d, dir), g);
++			}
++		}
++		float slice = exp(-view_params.w * (to - from));
++		sum += through * light * fog_albedo * (1.0 - slice);
++		through *= slice;
++		from = to;
++	}
++	frag_color = vec4(sum, through);
++}
++#endif
++
++#ifdef MODE_BLUR
++uniform highp sampler2D source_fog; // texunit:1
++
++// 4x4 box matched to the jitter pattern, stopping at depth edges.
++void main() {
++	ivec2 c = ivec2(gl_FragCoord.xy);
++	ivec2 m = textureSize(source_ao, 0) - 1;
++	highp float z = ao_depth(texelFetch(source_ao, c, 0).rgb);
++	highp float tol = 0.3 + z * 0.06;
++	vec4 sum = vec4(0.0);
++	float w = 0.0;
++	for (int y = -2; y < 2; y++) {
++		for (int x = -2; x < 2; x++) {
++			ivec2 p = clamp(c + ivec2(x, y), ivec2(0), m);
++			float k = max(0.02, 1.0 - abs(ao_depth(texelFetch(source_ao, p, 0).rgb) - z) / tol);
++			sum += texelFetch(source_fog, p, 0) * k;
++			w += k;
++		}
++	}
++	frag_color = sum / w;
++}
++#endif
 diff -urN a/drivers/gles3/shaders/scene.glsl b/drivers/gles3/shaders/scene.glsl
 --- a/drivers/gles3/shaders/scene.glsl
 +++ b/drivers/gles3/shaders/scene.glsl
@@ -1109,7 +1468,7 @@ diff -urN a/drivers/gles3/shaders/scene.glsl b/drivers/gles3/shaders/scene.glsl
  	ao = mix(1.0, ao, ao_light_affect);
  #ifndef AMBIENT_LIGHT_DISABLED
  	{
-@@ -2534,6 +2593,16 @@
+@@ -2534,6 +2593,19 @@
  
  	frag_color = vec4(diffuse_light + specular_light, alpha);
  	frag_color.rgb += emission + ambient_light;
@@ -1121,12 +1480,15 @@ diff -urN a/drivers/gles3/shaders/scene.glsl b/drivers/gles3/shaders/scene.glsl
 +		float direct_scale = max(ao, 0.05); // Already mixed with ao_light_affect.
 +		float own_ao = max(material_ao, 0.05);
 +		frag_color.a = clamp((dot(ambient_light, luma) / own_ao + ao_light_affect * dot(frag_color.rgb - ambient_light - emission, luma) / direct_scale) / max(dot(frag_color.rgb, luma), 1e-5), 0.0, 4.0);
++#ifdef CUSTOM_FOG_USED
++		frag_color.a = -1.0; // Writing FOG also replaces the volumetric fog.
++#endif
 +	}
 +#endif
  #endif //!MODE_UNSHADED
  
  #ifndef FOG_DISABLED
-@@ -2546,9 +2615,8 @@
+@@ -2546,9 +2618,8 @@
  	// Tonemap before writing as we are writing to an sRGB framebuffer
  	frag_color.rgb *= exposure;
  #ifdef APPLY_TONEMAPPING
@@ -1137,7 +1499,7 @@ diff -urN a/drivers/gles3/shaders/scene.glsl b/drivers/gles3/shaders/scene.glsl
  
  #else // !BASE_PASS
  	frag_color = vec4(0.0, 0.0, 0.0, alpha);
-@@ -2590,106 +2658,63 @@
+@@ -2590,106 +2661,63 @@
  	if (lightmap_shadowmask_mode != SHADOWMASK_MODE_ONLY) {
  #endif
  
@@ -1286,7 +1648,7 @@ diff -urN a/drivers/gles3/shaders/scene.glsl b/drivers/gles3/shaders/scene.glsl
  
  #ifdef USE_LIGHTMAP
  		if (lightmap_shadowmask_mode == SHADOWMASK_MODE_REPLACE) {
-@@ -2818,9 +2843,8 @@
+@@ -2818,9 +2846,8 @@
  	// Tonemap before writing as we are writing to an sRGB framebuffer
  	additive_light_color *= exposure;
  #ifdef APPLY_TONEMAPPING
@@ -1478,7 +1840,7 @@ diff -urN a/drivers/gles3/storage/render_scene_buffers_gles3.cpp b/drivers/gles3
  		scaling_3d_mode = RS::VIEWPORT_SCALING_3D_MODE_BILINEAR;
  	}
  
-@@ -562,6 +560,42 @@
+@@ -562,6 +560,73 @@
  	apply_color_adjustments_in_post = p_apply_in_post;
  }
  
@@ -1505,6 +1867,29 @@ diff -urN a/drivers/gles3/storage/render_scene_buffers_gles3.cpp b/drivers/gles3
 +	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 +}
 +
++void RenderSceneBuffersGLES3::check_fog_buffers() {
++	if (fog.color[0] != 0) {
++		return;
++	}
++	fog.size = Size2i((internal_size.x + 1) >> 1, (internal_size.y + 1) >> 1);
++	glGenTextures(2, fog.color);
++	glGenFramebuffers(2, fog.fbo);
++	glActiveTexture(GL_TEXTURE0);
++	for (int i = 0; i < 2; i++) {
++		glBindTexture(GL_TEXTURE_2D, fog.color[i]);
++		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, fog.size.x, fog.size.y, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		GLES3::Utilities::get_singleton()->texture_allocated_data(fog.color[i], fog.size.x * fog.size.y * 8, "Volumetric fog buffer");
++		glBindFramebuffer(GL_FRAMEBUFFER, fog.fbo[i]);
++		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fog.color[i], 0);
++	}
++	glBindTexture(GL_TEXTURE_2D, 0);
++	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
++}
++
 +void RenderSceneBuffersGLES3::_clear_ao_buffers() {
 +	for (int i = 0; i < 2; i++) {
 +		if (ao.fbo[i] != 0) {
@@ -1515,13 +1900,21 @@ diff -urN a/drivers/gles3/storage/render_scene_buffers_gles3.cpp b/drivers/gles3
 +			GLES3::Utilities::get_singleton()->texture_free_data(ao.color[i]);
 +			ao.color[i] = 0;
 +		}
++		if (fog.fbo[i] != 0) {
++			glDeleteFramebuffers(1, &fog.fbo[i]);
++			fog.fbo[i] = 0;
++		}
++		if (fog.color[i] != 0) {
++			GLES3::Utilities::get_singleton()->texture_free_data(fog.color[i]);
++			fog.color[i] = 0;
++		}
 +	}
 +}
 +
  void RenderSceneBuffersGLES3::check_glow_buffers() {
  	if (glow.levels[0].color != 0) {
  		// already have these setup..
-@@ -629,6 +663,7 @@
+@@ -629,6 +694,7 @@
  	_clear_intermediate_buffers();
  	_clear_back_buffers();
  	_clear_glow_buffers();
@@ -1532,7 +1925,7 @@ diff -urN a/drivers/gles3/storage/render_scene_buffers_gles3.cpp b/drivers/gles3
 diff -urN a/drivers/gles3/storage/render_scene_buffers_gles3.h b/drivers/gles3/storage/render_scene_buffers_gles3.h
 --- a/drivers/gles3/storage/render_scene_buffers_gles3.h
 +++ b/drivers/gles3/storage/render_scene_buffers_gles3.h
-@@ -86,12 +86,21 @@
+@@ -86,12 +86,22 @@
  		GLES3::Glow::GLOWLEVEL levels[4];
  	} glow;
  
@@ -1542,6 +1935,7 @@ diff -urN a/drivers/gles3/storage/render_scene_buffers_gles3.h b/drivers/gles3/s
 +		GLuint fbo[2] = { 0, 0 };
 +		Size2i size;
 +	} ao;
++	AO fog; // Volumetric fog, same size.
 +	bool use_fxaa = false;
 +
  private:
@@ -1554,12 +1948,14 @@ diff -urN a/drivers/gles3/storage/render_scene_buffers_gles3.h b/drivers/gles3/s
  
  	void _rt_attach_textures(GLuint p_color, GLuint p_depth, GLsizei p_samples, uint32_t p_view_count, bool p_depth_has_stencil);
  	GLuint _rt_get_cached_fbo(GLuint p_color, GLuint p_depth, GLsizei p_samples, uint32_t p_view_count);
-@@ -112,6 +121,9 @@
+@@ -112,6 +122,11 @@
  
  	void check_backbuffer(bool p_need_color, bool p_need_depth); // Check if we need to initialize our backbuffer.
  	void check_glow_buffers(); // Check if we need to initialize our glow buffers.
 +	void check_ao_buffers();
 +	const AO &get_ao_buffers() const { return ao; }
++	void check_fog_buffers();
++	const AO &get_fog_buffers() const { return fog; }
 +	bool get_use_fxaa() const { return use_fxaa; }
  
  	GLuint get_render_fbo();
@@ -1614,6 +2010,15 @@ diff -urN a/platform/web/js/libs/library_godot_os.js b/platform/web/js/libs/libr
  		},
  	},
  };
+@@ -456,7 +456,7 @@
+ 		if ('serviceWorker' in navigator) {
+ 			try {
+ 				const cb = GodotRuntime.get_func(p_update_cb);
+-				navigator.serviceWorker.getRegistration().then(GodotPWA.updateState.bind(null, cb));
++				navigator.serviceWorker.getRegistration().then(GodotPWA.updateState.bind(null, cb)).catch(() => {}); // file:// 下不支持
+ 			} catch (e) {
+ 				GodotRuntime.error('Failed to assign PWA callback', e);
+ 			}
 diff -urN a/servers/rendering/shader_compiler.cpp b/servers/rendering/shader_compiler.cpp
 --- a/servers/rendering/shader_compiler.cpp
 +++ b/servers/rendering/shader_compiler.cpp

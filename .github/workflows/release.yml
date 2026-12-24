@@ -1,4 +1,4 @@
-# 推送到 main 后：如果 project.godot 里的版本还没有发布过，就测试、导出 Windows 版并发布 Release。
+# 推送到 main 后：如果 project.godot 里的版本还没有发布过，就测试、导出 Windows 版与网页版，发布 Release 并更新网页。
 # 版本已发布过时只跑一次很快的检查；改了打包配置或手动运行时会完整打包，但不发布。
 name: 打包发布
 
@@ -39,7 +39,7 @@ jobs:
           publish=false; build=false
           if [ -z "$(git tag -l "v$v")" ]; then publish=true; build=true; sh tools/release/notes.sh "$v" > /dev/null; fi
           if [ "$EVENT" = workflow_dispatch ]; then build=true; fi
-          if git cat-file -e "$BEFORE" 2>/dev/null && ! git diff --quiet "$BEFORE" HEAD -- .github tools/release tools/installer export_presets.cfg; then build=true; fi
+          if git cat-file -e "$BEFORE" 2>/dev/null && ! git diff --quiet "$BEFORE" HEAD -- .github tools/release tools/installer tools/web web export_presets.cfg; then build=true; fi
           { echo "version=$v"; echo "publish=$publish"; echo "build=$build"; } | tee -a "$GITHUB_OUTPUT"
 
   build:
@@ -69,7 +69,7 @@ jobs:
           rm -f ./*.zip ./*.tpz
           echo "$HOME/bin" >> "$GITHUB_PATH"
           sudo apt-get update -q
-          sudo apt-get install -qy binutils-mingw-w64-x86-64
+          sudo apt-get install -qy binutils-mingw-w64-x86-64 python3-numpy python3-pil
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: .godot/imported
@@ -90,12 +90,14 @@ jobs:
           godot --headless --path . res://tests/audio.tscn
           godot --headless --fixed-fps 64 --path . res://tests/play.tscn
       - name: 导出与打包
-        run: tools/release/pack.sh
+        run: |
+          tools/release/pack.sh
+          sh tools/web/make.sh
       - name: 发布说明
         run: |
           sh tools/release/notes.sh "${{ needs.check.outputs.version }}" > build/notes.md
           cat build/notes.md >> "$GITHUB_STEP_SUMMARY"
-          (cd build && sha256sum RedSand-*.zip RedSand-Setup.exe) | tee -a "$GITHUB_STEP_SUMMARY"
+          (cd build && sha256sum RedSand-*.zip RedSand-*.html RedSand-Setup.exe) | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: RedSand
@@ -103,10 +105,15 @@ jobs:
             build/RedSand-*.zip
             build/RedSand-*.json.gz
             build/RedSand-Setup.exe
+            build/RedSand-*.html
             build/notes.md
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: build/web
+          retention-days: 3
 
   windows:
     # 在真正的 Windows 上解压、启动，并让两个进程经局域网搜索进入同一局
@@ -148,8 +155,43 @@ jobs:
             if (-not (Select-String -Path "$out\$r.txt" -Pattern "NET SMOKE OK $r" -Quiet)) { throw "$r 自检没有通过" }
           }
 
+  web:
+    # 在 Chrome 里打开网址版与单文件版，各自自动打一局
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: RedSand
+          path: build
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: github-pages
+          path: pages
+      - name: 浏览器自检
+        env:
+          V: ${{ needs.check.outputs.version }}
+        run: |
+          mkdir -p site/red-sand shots
+          tar -xf pages/artifact.tar -C site/red-sand
+          npm install --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.63.0
+          python3 -m http.server 8000 -d site > /dev/null 2>&1 &
+          sleep 1
+          for m in town port frost; do node tools/web/smoke.js "http://localhost:8000/red-sand/?map=$m" "$V" "shots/$m.png"; done
+          node tools/web/smoke.js "file://$PWD/build/RedSand-$V.html" "$V" shots/file.png
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: web-shots
+          path: shots
+          retention-days: 3
+
   publish:
-    needs: [check, build, windows]
+    needs: [check, build, windows, web]
     if: needs.check.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -169,4 +211,18 @@ jobs:
           cd build
           gh release create "v$V" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "赤砂行动 $V" --notes-file notes.md \
-            "RedSand-$V-windows.zip" RedSand-Setup.exe RedSand-Setup.zip "RedSand-$V-index.json.gz"
+            "RedSand-$V-windows.zip" "RedSand-$V.html" RedSand-Setup.exe RedSand-Setup.zip "RedSand-$V-index.json.gz"
+
+  pages:
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

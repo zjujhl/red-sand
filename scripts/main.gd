@@ -61,11 +61,64 @@ func _ready() -> void:
 
 ## 网页版：画出第一帧之后再撤掉网页上的载入画面
 func _web_ready() -> void:
-	for i in 3:
+	for i in 2:
 		await RenderingServer.frame_post_draw
+	await _warm()
 	Web.js.hide()
 	if bool(Web.js.hasInvite()):          # 从邀请链接打开
 		menu.show_lan()
+
+## 网页版：浏览器第一次画某种材质时要现编译，会卡一下。趁画面还被遮着，
+## 把整张地图、人物、武器、枪火、烟雾和火焰都先画一遍，对局里就不会卡
+func _warm() -> void:
+	var box := Node3D.new()
+	add_child(box)
+	var cam := Camera3D.new()
+	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	cam.far = 900.0
+	cam.fov = 100.0
+	box.add_child(cam)
+	var fx := Effects.new()
+	box.add_child(fx)
+	var vm := ViewModel.new()
+	cam.add_child(vm)
+	vm.setup_light(map.sun)
+	map.show_all()
+	for i in 6:
+		cam.position = map.site_center(i % 2) + Vector3.UP * (2.0 if i < 4 else 14.0)
+		cam.rotation = Vector3(-0.15 if i < 4 else -0.9, i * PI / 2, 0)
+		cam.make_current()
+		var at := cam.position + cam.basis * Vector3(0, -1.6, -4.0)
+		if i < 2:
+			for k in 3:
+				var m := CharacterModel.new()
+				box.add_child(m)
+				m.build(i, k)
+				m.set_weapon("k47" if i == 0 else "r4")
+				m.position = at + cam.basis.x * (k - 1.0)
+		if i < 4:
+			vm.build_arms(i % 2)
+			vm.set_weapon(["k47", "molly", "s12", "n96"][i])
+			vm.shell.visible = true
+		if i == 0:
+			for w: String in WeaponModel.GUNS:
+				for fp in 2:
+					var g := WeaponModel.create(w, fp == 1)
+					box.add_child(g)
+					g.position = at + Vector3.UP
+			fx.explosion(at, false)
+			fx.smoke_cloud(at, 9.0)
+			fx.fire(1, PackedVector3Array([at, at + Vector3.RIGHT]), 9.0)
+			fx._fires[1].snd = 99.0         # 不出声
+			fx.impact(at + Vector3.UP, cam.basis.z, "sand", -cam.basis.z)
+			fx.shell(at + Vector3.UP, Vector3.ZERO)
+			fx.tracer(at, at + cam.basis.x * 9.0)
+		fx.light(cam.position, Color.WHITE, 0.5, 90.0, 9.0)
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+	box.queue_free()
+	map.apply_quality(Settings.quality)
+	menu_cam.make_current()
 
 func _load_map(id: String) -> void:
 	if id == map_id:
@@ -121,9 +174,13 @@ func _make_loading() -> Control:
 ## 需要换地图时先显示载入画面，再开始
 func _begin(what: Callable) -> void:
 	if Settings.map_id != map_id:
+		if Web.on:
+			Web.js.lock()           # 趁点击还算数先锁住鼠标，载入久了浏览器会拒绝
 		_end_game()
 		var id := Settings.map_id
 		if not await _load_with_cover(id):
+			if Web.on:
+				Web.js.unlock()
 			return
 		_loading.visible = false
 	what.call()
@@ -154,6 +211,8 @@ func _load_with_cover(id: String) -> bool:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_load_map(id)
+	if Web.on:
+		await _warm()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	return true
@@ -190,6 +249,8 @@ func start_dm() -> void:
 
 func start_match(kind := "") -> void:
 	var practice := kind == "practice"
+	if Web.on:
+		Web.js.lock()               # 趁点击还算数先锁住鼠标，载入久了浏览器会拒绝
 	if Settings.map_id != map_id:
 		_load_map(Settings.map_id)
 	_end_game()
@@ -449,7 +510,9 @@ func _smoke() -> void:
 		return
 	await get_tree().create_timer(1.5).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/smoke_menu.png")
+	Settings.map_id = map_id                # 网页版可能只下载了这一张
 	start_match()
+	print("SMOKE GAME")
 	await get_tree().create_timer(4.0).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/smoke_game.png")
 	print("SMOKE OK state=%d chars=%d" % [game.state, game.chars.size()])

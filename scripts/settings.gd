@@ -58,6 +58,8 @@ func _ready() -> void:
 		save()
 	apply_binds()
 	apply()
+	if Web.on:
+		_autosave()
 
 ## 设置文件损坏或被改过时，把越界的值拉回来
 func _check() -> void:
@@ -78,6 +80,20 @@ func _check() -> void:
 	if not GameMap.LIST.any(func(m: Dictionary) -> bool: return m.id == map_id):
 		map_id = "town"
 	player_name = player_name.substr(0, 12)
+
+## 网页没有“退出游戏”，随时会被直接关掉：每秒看一眼，变了就存
+func _autosave() -> void:
+	var t := Timer.new()
+	t.process_mode = Node.PROCESS_MODE_ALWAYS
+	t.autostart = true
+	add_child(t)
+	var state := func() -> int: return hash([_KEYS.map(func(k: String) -> Variant: return get(k)), binds])
+	var last := [state.call()]
+	t.timeout.connect(func() -> void:
+		var now: int = state.call()
+		if now != last[0]:
+			last[0] = now
+			save())
 
 func save() -> void:
 	var cf := ConfigFile.new()

@@ -135,6 +135,8 @@ func show_pause(net := false) -> void:
 	_left.add_child(UiKit.button("操作说明", _show_help))
 	_left.add_child(UiKit.button("设置", _show_settings))
 	if net and Net.is_host():
+		if Web.on:                      # 没有自动搜房，掉线或晚来的朋友要靠新的邀请码进来
+			_left.add_child(UiKit.button("邀请朋友", _show_invite))
 		_left.add_child(UiKit.button("管理玩家", _show_players))
 		_left.add_child(UiKit.button("结束比赛，回到房间", Net.end_match))
 	_left.add_child(UiKit.button(_leave_text() if net else "返回主菜单", func() -> void: quit_to_menu.emit()))
@@ -398,6 +400,7 @@ func _show_answer() -> void:
 func _show_invite() -> void:
 	var v := _panel("邀请朋友")
 	_right.custom_minimum_size.x = 860
+	var back := show_pause.bind(true) if mode == "pause" else show_room
 	var rtc := JavaScriptBridge.get_interface("RS_RTC")
 	rtc.invite()
 	var st := _para("正在生成邀请码…", 19, UiKit.ACC)
@@ -422,12 +425,14 @@ func _show_invite() -> void:
 	e.text_submitted.connect(func(_t: String) -> void: go.call())
 	v.add_child(UiKit.button("连接", go, 22))
 	v.add_child(_para("每张邀请码只能给一个人用。再邀请别人时，回到这里重新生成。", 17))
-	v.add_child(UiKit.button("回到房间", show_room, 20))
+	v.add_child(UiKit.button("返回" if mode == "pause" else "回到房间", back, 20))
 	var t0 := 0
 	while is_instance_valid(st) and Net.is_host():
 		if Net.lobby.players.size() > n0:
-			show_room()
+			if visible:
+				back.call()
 			return
+		n0 = Net.lobby.players.size()       # 等待时有人离开，就从新的人数算起
 		if str(rtc.err) != "":
 			st.text = str(rtc.err)
 			return

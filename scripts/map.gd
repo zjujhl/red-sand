@@ -163,7 +163,7 @@ var _batch_nodes: Array[Array] = []
 var _surf_mats: Array[ShaderMaterial] = []
 var _noise_tex: ImageTexture
 var _open_tex: ImageTexture
-var _gi_tex: Array[Texture3D] = []
+var _gi_tex: ImageTexture3D
 var _far_mat: ShaderMaterial
 var map_id := "town"
 var gi_gain := 1.12
@@ -337,6 +337,12 @@ func apply_quality(q: int) -> void:
 	_set_range(MeshKit.Batch.MICRO, [16.0, 26.0, 40.0][q])
 
 
+## 暂时取消按距离隐藏小物件（apply_quality 会恢复）
+func show_all() -> void:
+	_set_range(MeshKit.Batch.DETAIL, 0.0)
+	_set_range(MeshKit.Batch.MICRO, 0.0)
+
+
 func _set_range(lod: int, dist: float) -> void:
 	for mi: GeometryInstance3D in _batch_nodes[lod]:
 		mi.visibility_range_end = dist
@@ -460,16 +466,17 @@ func _shared_textures(noise_seed: int, extra: Callable) -> void:
 			oi.set_pixel(x, z, Color(1.0 if is_floor(x, z) or extra.call(x, z) else 0.0, 1.0 if is_roofed(x, z) else 0.0, 0))
 	oi.resize(gw * 8, gh * 8, Image.INTERPOLATE_BILINEAR)
 	_open_tex = ImageTexture.create_from_image(oi)
-	for c: String in ["r", "g", "b"]:
-		var f := "res://assets/maps/gi/%s_%s.res" % [map_id, c]
-		if ResourceLoader.exists(f):
-			var img3: Image = load(f)   # 沿 z 竖排的切片
-			var slices: Array[Image] = []
-			for z in gh * 2:
-				slices.append(img3.get_region(Rect2i(0, z * GI_LAYERS, gw * 2, GI_LAYERS)))
-			var t3 := ImageTexture3D.new()
-			t3.create(Image.FORMAT_RGBAH, gw * 2, GI_LAYERS, gh * 2, false, slices)
-			_gi_tex.append(t3)
+	var f := "res://assets/maps/gi/%s_%%s.res" % map_id
+	if ResourceLoader.exists(f % "r"):
+		var src: Array[Image] = [load(f % "r"), load(f % "g"), load(f % "b")]   # 沿 z 竖排的切片
+		var slices: Array[Image] = []
+		for z in gh * 2:
+			var im := Image.create_empty(gw * 6, GI_LAYERS, false, Image.FORMAT_RGBAH)
+			for i in 3:
+				im.blit_rect(src[i], Rect2i(0, z * GI_LAYERS, gw * 2, GI_LAYERS), Vector2i(gw * 2 * i, 0))
+			slices.append(im)
+		_gi_tex = ImageTexture3D.new()
+		_gi_tex.create(Image.FORMAT_RGBAH, gw * 6, GI_LAYERS, gh * 2, false, slices)
 
 
 ## 登记一种扫描材质。scans 依次为主层、次层、第三层。
@@ -504,11 +511,9 @@ func _scan(key: String, kind: int, scans: Array, rough: float, metal := 0.0, par
 
 
 func _gi_params(m: ShaderMaterial) -> void:
-	if _gi_tex.size() < 3:
+	if not _gi_tex:
 		return
-	m.set_shader_parameter("gi_r", _gi_tex[0])
-	m.set_shader_parameter("gi_g", _gi_tex[1])
-	m.set_shader_parameter("gi_b", _gi_tex[2])
+	m.set_shader_parameter("gi_tex", _gi_tex)
 	m.set_shader_parameter("gi_size", Vector3(size_m().x, GI_HEIGHT, size_m().y))
 	m.set_shader_parameter("gi_gain", gi_gain)
 	m.set_shader_parameter("gi_floor", gi_floor)
