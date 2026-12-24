@@ -189,8 +189,9 @@ const RS = window.RS = {
 			if (id !== this._try || !this.want) return;
 			if (document.pointerLockElement === cv) { full(); return; }
 			let r;
-			try { r = cv.requestPointerLock({ unadjustedMovement: !this.plain }); } catch (e) { again(e); return; }
-			if (r && r.then) r.then(full, (e) => { if (e.name === 'NotSupportedError' && !this.plain) { this.plain = true; go(); } else again(e); });
+			const raw = !this.plain;
+			try { r = cv.requestPointerLock({ unadjustedMovement: raw }); } catch (e) { again(e); return; }
+			if (r && r.then) r.then(full, (e) => { if (e.name === 'NotSupportedError' && raw) { this.plain = true; go(); } else again(e); });
 			else setTimeout(again, 300);
 		};
 		// 进全屏会用掉这次点击，之后就锁不住鼠标了，所以先锁鼠标再全屏

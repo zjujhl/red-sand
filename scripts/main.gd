@@ -55,7 +55,7 @@ func _ready() -> void:
 	ui.add_child(_chat)
 	to_menu()
 	if Web.on:
-		_web_ready()
+		await _web_ready()
 	if _args.has("smoke"):
 		_smoke()
 
@@ -118,7 +118,7 @@ func _warm() -> void:
 		await RenderingServer.frame_post_draw
 	box.queue_free()
 	map.apply_quality(Settings.quality)
-	menu_cam.make_current()
+	(pc.cam if game and pc else menu_cam).make_current()
 
 func _load_map(id: String) -> void:
 	if id == map_id:
