@@ -6,7 +6,7 @@
 
 用法：pack.py 导出.pck 素材清单.json 输出目录 [缓存目录]
 """
-import collections, gzip, hashlib, io, json, os, re, struct, sys
+import collections, gzip, hashlib, io, json, os, re, struct, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -83,9 +83,11 @@ def webp(src, w, h, fmt, cache):
             im = Image.fromarray(np.concatenate([a[..., k] for k in range(planes)], 0)).convert('RGB')
         o = io.BytesIO()
         im.save(o, 'WEBP', quality=QUALITY[use], method=5, use_sharp_yuv=not planes)
-        with open(f + '.tmp', 'wb') as t:
+        # 内容相同的贴图会被几个线程同时处理：临时文件各写各的，最后改名
+        tmp = f'{f}.{threading.get_ident()}.tmp'
+        with open(tmp, 'wb') as t:
             t.write(o.getvalue())
-        os.replace(f + '.tmp', f)
+        os.replace(tmp, f)
     return planes, open(f, 'rb').read()
 
 
