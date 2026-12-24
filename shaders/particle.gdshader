@@ -27,6 +27,9 @@ void fragment() {
 	float dot_a = smoothstep(1.0, 0.55, r);
 	float a = mix(cloud, dot_a, cust.w);
 	float d = texture(depth_tex, SCREEN_UV).r;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	d = d * 2.0 - 1.0;
+#endif
 	vec4 v = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, d, 1.0);
 	float sceneZ = v.z / v.w;
 	a *= clamp((vz - sceneZ) / soft, 0.0, 1.0);

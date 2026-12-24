@@ -110,18 +110,19 @@ func show_main() -> void:
 	_heading("赤砂行动", "RED SAND  ·  5 对 5 爆破")
 	_left.add_child(UiKit.button("开始对局", _show_setup, 25))
 	_left.add_child(UiKit.button("死亡竞赛", _show_dm))
-	_left.add_child(UiKit.button("局域网联机", show_lan))
+	_left.add_child(UiKit.button("联机对战" if Web.on else "局域网联机", show_lan))
 	_left.add_child(UiKit.button("训练场", _show_practice))
 	_left.add_child(UiKit.button("操作说明", _show_help))
 	_left.add_child(UiKit.button("设置", _show_settings))
 	_left.add_child(UiKit.button("素材致谢", _show_credits))
-	_left.add_child(UiKit.button("退出游戏", func() -> void:
-		Settings.save()
-		get_tree().quit()))
+	if not Web.on:
+		_left.add_child(UiKit.button("退出游戏", func() -> void:
+			Settings.save()
+			get_tree().quit()))
 	var f := Control.new()
 	f.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_left.add_child(f)
-	_left.add_child(UiKit.label("版本 " + str(ProjectSettings.get_setting("application/config/version")), 15, UiKit.DIM))
+	_left.add_child(UiKit.label(("网页版 " if Web.on else "版本 ") + str(ProjectSettings.get_setting("application/config/version")), 15, UiKit.DIM))
 
 func show_pause(net := false) -> void:
 	mode = "pause"
@@ -303,6 +304,7 @@ func _map_row(v: VBoxContainer) -> void:
 	var d := UiKit.label(GameMap.LIST[cur].desc, 16, UiKit.DIM)
 	_row(v, "地图", _choice(GameMap.LIST.map(func(m: Dictionary) -> String: return m.name), cur, func(i: int) -> void:
 		Settings.map_id = ids[i]
+		Web.want(ids[i])
 		d.text = GameMap.LIST[i].desc))
 	v.add_child(d)
 
@@ -317,7 +319,135 @@ func _edit(text: String, hint: String, n: int, cb: Callable) -> LineEdit:
 	e.text_changed.connect(cb)
 	return e
 
+## 出错时在主菜单上说明原因
+func show_error(why: String) -> void:
+	var v := _panel("没能载入")
+	var l := UiKit.label(why, 19, UiKit.BAD)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 600
+	v.add_child(l)
+
+# ---------- 网页版联机：邀请码 ----------
+
+func _show_web_net(msg: String, bad: bool) -> void:
+	var v := _panel("联机对战")
+	_row(v, "你的名字", _edit(Settings.player_name, "最多 12 个字", 12, func(t: String) -> void: Settings.player_name = t))
+	v.add_child(_para("开房间的人把邀请码发给朋友，朋友把回应码发回来，两台电脑就直接连上了，不经过服务器。" , 17))
+	v.add_child(UiKit.label("我有朋友发来的邀请码", 18, UiKit.ACC))
+	var e := _edit(str(JavaScriptBridge.get_interface("RS").invited()), "在这里粘贴邀请码或邀请链接（Ctrl+V）", 4000, func(_t: String) -> void: pass)
+	v.add_child(e)
+	var go := func() -> void:
+		Settings.save()
+		var why := Net.join_room(e.text)
+		if why != "":
+			_show_web_net.call_deferred(why, true)
+		else:
+			_show_answer.call_deferred()
+	e.text_submitted.connect(func(_t: String) -> void: go.call())
+	v.add_child(UiKit.button("加入朋友的房间", go, 20))
+	if msg != "":
+		v.add_child(_para(msg, 17, UiKit.BAD if bad else UiKit.DIM))
+	_start_button(v, "创建房间", func() -> void:
+		Settings.save()
+		var why := Net.open_room()
+		if why != "":
+			_show_web_net.call_deferred(why, true)
+		else:
+			_lines.clear()
+			show_room.call_deferred())
+	v.add_child(_para("网页版只能和网页版一起玩。邀请码里有你的网络地址，请只发给认识的人。少数网络（如部分公司网、手机热点）之间无法直接连接。", 16))
+
+func _para(t: String, size: int, col := UiKit.DIM) -> Label:
+	var l := UiKit.label(t, size, col)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 600
+	return l
+
+## 加入者：显示回应码，等房主填入
+func _show_answer() -> void:
+	var v := _panel("把回应码发给房主")
+	var rtc := JavaScriptBridge.get_interface("RS_RTC")
+	var st := _para("正在生成回应码…", 19, UiKit.ACC)
+	v.add_child(st)
+	var code := _edit("", "", 4000, func(_t: String) -> void: pass)
+	code.editable = false
+	v.add_child(code)
+	var b := UiKit.button("复制回应码", func() -> void:
+		Web.copy(code.text)
+		st.text = "已复制。用微信、QQ 等发给房主，他填入后会自动进入房间。", 22)
+	b.disabled = true
+	v.add_child(b)
+	v.add_child(_para("请不要关闭或刷新这个网页，房主填入之前一直停在这里就行。", 17))
+	v.add_child(UiKit.button("取消", func() -> void:
+		Net.close()
+		show_lan.call_deferred(), 20))
+	_lines.clear()
+	while is_instance_valid(st) and Net.mode == Net.Mode.CLIENT:
+		if str(rtc.err) != "":
+			var why := str(rtc.err)
+			Net.close()
+			show_lan(why, true)
+			return
+		if code.text == "" and str(rtc.code) != "":
+			code.text = str(rtc.code)
+			b.disabled = false
+			st.text = "把下面的回应码复制给房主："
+		await get_tree().process_frame
+
+## 房主：邀请一位朋友
+func _show_invite() -> void:
+	var v := _panel("邀请朋友")
+	_right.custom_minimum_size.x = 860
+	var rtc := JavaScriptBridge.get_interface("RS_RTC")
+	rtc.invite()
+	var st := _para("正在生成邀请码…", 19, UiKit.ACC)
+	v.add_child(st)
+	var code := _edit("", "", 4000, func(_t: String) -> void: pass)
+	code.editable = false
+	v.add_child(code)
+	var b := UiKit.button("复制邀请", func() -> void:
+		Web.copy(code.text)
+		st.text = "已复制，发给朋友吧。对方会得到一段回应码，请他发回给你。", 22)
+	b.disabled = true
+	v.add_child(b)
+	v.add_child(_spacer(6))
+	v.add_child(UiKit.label("朋友发回的回应码", 18, UiKit.ACC))
+	var e := _edit("", "在这里粘贴回应码（Ctrl+V）", 4000, func(_t: String) -> void: pass)
+	v.add_child(e)
+	var n0: int = Net.lobby.players.size()
+	var go := func() -> void:
+		var why := str(rtc.accept(e.text))
+		st.text = why if why != "" else "正在连接…"
+		st.add_theme_color_override("font_color", UiKit.BAD if why != "" else UiKit.ACC)
+	e.text_submitted.connect(func(_t: String) -> void: go.call())
+	v.add_child(UiKit.button("连接", go, 22))
+	v.add_child(_para("每张邀请码只能给一个人用。再邀请别人时，回到这里重新生成。", 17))
+	v.add_child(UiKit.button("回到房间", show_room, 20))
+	var t0 := 0
+	while is_instance_valid(st) and Net.is_host():
+		if Net.lobby.players.size() > n0:
+			show_room()
+			return
+		if str(rtc.err) != "":
+			st.text = str(rtc.err)
+			return
+		if code.text == "" and str(rtc.code) != "":
+			code.text = str(rtc.link(rtc.code))
+			b.disabled = false
+			st.text = "把下面的邀请复制给朋友："
+		if st.text == "正在连接…":
+			t0 = t0 if t0 > 0 else Time.get_ticks_msec()
+			if Time.get_ticks_msec() - t0 > 25000:
+				st.text = "没能连上。两边的网络可能不允许直接连接，可以换个网络，或重新邀请一次再试。"
+				st.add_theme_color_override("font_color", UiKit.BAD)
+		else:
+			t0 = 0
+		await get_tree().process_frame
+
 func show_lan(msg := "", bad := false) -> void:
+	if Web.on:
+		_show_web_net(msg, bad)
+		return
 	var v := _panel("局域网联机")
 	_row(v, "你的名字", _edit(Settings.player_name, "最多 12 个字", 12, func(t: String) -> void: Settings.player_name = t))
 	var tip := UiKit.label(msg, 17, UiKit.BAD if bad else UiKit.DIM)
@@ -451,7 +581,10 @@ func _fill_room() -> void:
 	var own := Net.is_host()
 	_clear(_room_left)
 	_room_left.add_child(UiKit.label(lb.room, 36))
-	if own:
+	if own and Web.on:
+		var ib := UiKit.button("邀请朋友", _show_invite, 22)
+		_room_left.add_child(ib)
+	elif own:
 		var ips := Net.addresses().slice(0, 3)
 		var port := "" if Net.port == Net.PORT else ":%d" % Net.port
 		_room_left.add_child(UiKit.label("本机地址  " + (("\n" + " ".repeat(16)).join(ips.map(func(i: String) -> String: return i + port)) if not ips.is_empty() else "未连接网络"), 18, UiKit.ACC))
@@ -477,6 +610,7 @@ func _fill_room() -> void:
 	if own:
 		_row(_room_box, "地图", _choice(maps, maxi(ids.find(lb.map), 0), func(i: int) -> void:
 			Settings.map_id = ids[i]
+			Web.want(ids[i])
 			Net.set_option.call_deferred("map", ids[i])))
 		var mode_i := maxi(mins.find(lb.minutes), 0) + 1 if lb.dm else 0
 		_row(_room_box, "模式", _choice(["爆破", "死亡竞赛 5 分", "10 分", "15 分"], mode_i, func(i: int) -> void:
@@ -698,14 +832,15 @@ func _show_video() -> void:
 	_row(v, "显示", _choice(["窗口", "全屏"], int(Settings.fullscreen), func(i: int) -> void:
 		Settings.fullscreen = i == 1
 		Settings.apply()))
-	_row(v, "垂直同步", _choice(["关", "开"], int(Settings.vsync), func(i: int) -> void:
-		Settings.vsync = i == 1
-		Settings.apply()))
+	if not Web.on:                  # 浏览器总是按屏幕刷新率出画面
+		_row(v, "垂直同步", _choice(["关", "开"], int(Settings.vsync), func(i: int) -> void:
+			Settings.vsync = i == 1
+			Settings.apply()))
 	var tip := UiKit.label("帧率低时，先把渲染分辨率降到 75%，再降画质。", 17, UiKit.DIM)
 	v.add_child(tip)
 	v.add_child(_spacer(4))
 	v.add_child(UiKit.button("复制性能报告", func() -> void:
-		DisplayServer.clipboard_set(Perf.report())
+		Web.copy(Perf.report())
 		tip.text = "已复制，可以直接粘贴发给别人。里面没有名字和 IP。" if Perf.enough() else "已复制，但还没有对局数据。先玩一分钟再复制更有用。", 20))
 
 func _show_credits() -> void:

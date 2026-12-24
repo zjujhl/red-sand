@@ -90,9 +90,31 @@ func open() -> void:
 	ok(Net.open_room() == "", "创建房间")
 	main.menu.show_room()
 	var need := 2 if A.kind in ["late", "over"] else int(A.n) + 1
+	var rtc: JavaScriptObject = JavaScriptBridge.get_interface("RS_RTC") if Web.on else null
+	if Web.on:                       # 网页：每人一张邀请码，由测试脚本在两个页面之间传递
+		for i in need - 1:
+			rtc.invite()
+			ok(await until(func() -> bool: return str(rtc.code) != ""), "邀请码")
+			print("INVITE ", rtc.code)
+			ok(await until(func() -> bool: return _mail() != "", 60), "收到回应码")
+			ok(str(rtc.accept(_mail(true))) == "", "回应码有效")
+			ok(await until(func() -> bool: return Net.lobby.players.size() == i + 2, 30), "第 %d 人加入" % (i + 1))
 	ok(await until(func() -> bool: return Net.lobby.players.size() == need, 30), "%d 人加入" % (need - 1))
 
+## 测试脚本放在 window.MAIL 里的码
+func _mail(take := false) -> String:
+	return str(JavaScriptBridge.eval("(()=>{const m=window.MAIL||'';%sreturn m})()" % ("window.MAIL='';" if take else ""), true))
+
 func find() -> void:
+	var rtc: JavaScriptObject = JavaScriptBridge.get_interface("RS_RTC") if Web.on else null
+	if Web.on:
+		ok(await until(func() -> bool: return _mail() != "", 90), "收到邀请码")
+		ok(Net.join_room(_mail(true)) == "", "邀请码有效")
+		ok(await until(func() -> bool: return str(rtc.code) != ""), "回应码")
+		print("ANSWER ", rtc.code)
+		ok(await until(func() -> bool: return not Net.me().is_empty(), 60), "已进入房间")
+		ok(await until(func() -> bool: return main.menu.mode == "room", 5), "显示房间页面")
+		return
 	main.menu.show_lan()
 	var mine := func() -> Array: return Net.rooms.values().filter(func(x: Dictionary) -> bool: return x.room == "房主%s 的房间" % A.tag)
 	ok(await until(func() -> bool: return not mine.call().is_empty(), 30), "搜到房间")

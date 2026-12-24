@@ -31,7 +31,8 @@ func quiet() -> void:
 ## 播放并录一段，跳过开头
 func take(s: AudioStream, pos: Vector3, radius := 60.0, far := 0) -> PackedVector2Array:
 	await quiet()
-	Sfx._start(s, pos, radius, 0.0, 1.0, far, Sfx._ear())
+	Sfx._cache["test"] = s
+	Sfx._start("test", pos, radius, 0.0, 1.0, far, Sfx._ear())
 	await get_tree().create_timer(0.34).timeout
 	var a := cap.get_buffer(cap.get_frames_available())
 	var i0 := 0
@@ -196,8 +197,9 @@ func _ready() -> void:
 	Engine.max_fps = 60
 	await get_tree().create_timer(0.2).timeout
 	var idle: float = await cpu(1.5)
+	Sfx._cache["test"] = s
 	for i in Sfx.VOICES:
-		Sfx._start(s, Vector3(i - 12, 0, 5), 60.0, -10.0, 1.0, 0, Sfx._ear())
+		Sfx._start("test", Vector3(i - 12, 0, 5), 60.0, -10.0, 1.0, 0, Sfx._ear())
 	var busy: float = await cpu(1.5)
 	await quiet()
 	ok(busy - idle < 0.35, "%d 个声源满载多占 %.0f%% 个核心（空闲 %.2f，满载 %.2f）" % [Sfx.VOICES, (busy - idle) * 100.0, idle, busy])

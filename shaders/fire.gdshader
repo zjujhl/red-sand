@@ -40,6 +40,9 @@ void fragment() {
 	f = clamp(f, 0.0, 1.0) * cust.y;
 	f *= smoothstep(1.0, 0.82, abs(UV.x * 2.0 - 1.0));
 	float d = texture(depth_tex, SCREEN_UV).r;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	d = d * 2.0 - 1.0;
+#endif
 	vec4 v = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, d, 1.0);
 	f *= clamp((vz - v.z / v.w) / soft, 0.0, 1.0) * mix(1.0, smoothstep(0.15, 0.7, -vz), near_fade);
 	// 由外到内：暗红 -> 橙 -> 金黄

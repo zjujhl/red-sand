@@ -89,8 +89,10 @@ func save() -> void:
 
 func apply() -> void:
 	Sfx.spatial = headphones
-	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(volume, 0.0001)))
-	if DisplayServer.get_name() != "headless":
+	Sfx.volume(volume)
+	if Web.on:
+		Web.js.setFull(fullscreen)
+	elif DisplayServer.get_name() != "headless":
 		var want := DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
 		if OS.get_cmdline_user_args().has("--windowed"):
 			want = DisplayServer.WINDOW_MODE_WINDOWED
@@ -130,6 +132,8 @@ func default_binds() -> Dictionary:
 	for g: Array in ACTIONS:
 		for a: Array in g[1]:
 			d[a[0]] = [int(a[2]), int(a[3])]
+	if Web.on:                    # 网页里窗口模式下 Ctrl+W 会关掉标签页，先用 C
+		d.crouch = [KEY_C, KEY_CTRL]
 	return d
 
 func action_name(id: String) -> String:
@@ -156,7 +160,7 @@ func code_name(code: int) -> String:
 	if _KEY_NAMES.has(code):
 		return _KEY_NAMES[code]
 	var k := code
-	if DisplayServer.get_name() != "headless":      # 按用户的键盘布局显示
+	if DisplayServer.get_name() != "headless" and not OS.has_feature("web"):      # 按用户的键盘布局显示
 		var m := int(DisplayServer.keyboard_get_keycode_from_physical(code as Key))
 		k = m if m != 0 else code
 	return OS.get_keycode_string(k)

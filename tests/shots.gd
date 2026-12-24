@@ -4,6 +4,10 @@ extends Node
 var main: Node
 var out := ""
 var which := "hold"
+var cams := OS.get_environment("CAMS")
+var only: PackedStringArray = []
+var aa := -1
+var qual := int(OS.get_environment("QUAL")) if OS.has_environment("QUAL") else 1
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -11,6 +15,11 @@ func _ready() -> void:
 		if kv[0] == "out": out = kv[1]
 		if kv[0] == "set": which = kv[1]
 		if kv[0] == "map": Settings.map_id = kv[1]
+		if kv[0] == "cams": cams = kv[1]
+		if kv[0] == "only": only = kv[1].split(",")
+		if kv[0] == "qual": qual = int(kv[1])
+		if kv[0] == "aa": aa = int(kv[1])
+		if kv[0] == "dbg": get_tree().root.debug_draw = int(kv[1]) as Viewport.DebugDraw       # 12 只看环境光遮蔽
 	seed(5)
 	Settings.team = 0
 	Settings.quality = 1
@@ -26,7 +35,11 @@ func frames(n: int) -> void:
 
 func snap(n: String) -> void:
 	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [out, n])
+	var im := get_viewport().get_texture().get_image()
+	if OS.has_feature("web"):           # 浏览器里没有磁盘：交给网页，由测试脚本取走
+		JavaScriptBridge.eval("(window.SHOTS=window.SHOTS||{})['%s']='%s'" % [n, Marshalls.raw_to_base64(im.save_png_to_buffer())])
+	else:
+		im.save_png("%s/%s.png" % [out, n])
 	print("shot ", n)
 
 func begin(team := 0) -> Game:
@@ -216,7 +229,7 @@ func set_views() -> void:
 ## 实战视角：沿两条路线各看一眼，前方摆三个敌人
 ## 任意机位看地图：环境变量 CAMS="名称:x,y,z,看向x,y,z[,视角];…"，QUAL=画质
 func set_cams() -> void:
-	Settings.quality = int(OS.get_environment("QUAL")) if OS.has_environment("QUAL") else 1
+	Settings.quality = qual
 	main.menu.visible = false
 	var map: GameMap = main.find_children("*", "GameMap", true, false)[0] if main.find_children("*", "GameMap", true, false) else null
 	if map:
@@ -224,7 +237,7 @@ func set_cams() -> void:
 	var cam := Camera3D.new()
 	add_child(cam)
 	cam.far = 900.0
-	for t: String in OS.get_environment("CAMS").split(";", false):
+	for t: String in cams.split(";", false):
 		var v := t.get_slice(":", 1).split_floats(",")
 		cam.position = Vector3(v[0], v[1], v[2])
 		cam.look_at(Vector3(v[3], v[4], v[5]))
@@ -232,6 +245,39 @@ func set_cams() -> void:
 		cam.make_current()
 		await frames(4)
 		await snap(t.get_slice(":", 0))
+
+## 每张地图固定的一组机位，用来比较两种渲染方式。 only=0,3 只拍其中几个
+func set_spots() -> void:
+	Settings.quality = qual
+	main.menu.visible = false
+	var map: GameMap = main.map
+	map.apply_quality(qual)
+	if aa >= 0:
+		get_tree().root.msaa_3d = aa as Viewport.MSAA
+	var up := Vector3.UP * 1.63
+	var l: Array = []
+	for t in 2:
+		var p: Vector3 = map.spawns(t)[0] + up
+		l.append([p, p + Vector3(-sin(map.spawn_yaw(t)), -0.05, -cos(map.spawn_yaw(t)))])
+	for i in 2:
+		for k in 2:
+			var h: Dictionary = map.hold_spots(i)[k]
+			l.append([h.pos + up, h.look + Vector3.UP * 1.2])
+	for i in 2:
+		var c := map.site_center(i)
+		l.append([c + Vector3(7, 4.5, 6), c + Vector3(0, 0.6, 0)])
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.far = 900.0
+	cam.fov = 74.0
+	for i in l.size():
+		if not only.is_empty() and str(i) not in only:
+			continue
+		cam.position = l[i][0]
+		cam.look_at(l[i][1])
+		cam.make_current()
+		await frames(4)
+		await snap("%s%d" % [Settings.map_id, i])
 
 ## C9 的光学瞄具与购买菜单
 func set_optic() -> void:

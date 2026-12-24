@@ -1,0 +1,1656 @@
+diff -urN a/drivers/gles3/effects/post_effects.cpp b/drivers/gles3/effects/post_effects.cpp
+--- a/drivers/gles3/effects/post_effects.cpp
++++ b/drivers/gles3/effects/post_effects.cpp
+@@ -48,6 +48,9 @@
+ 	post.shader_version = post.shader.version_create();
+ 	post.shader.version_bind_shader(post.shader_version, PostShaderGLES3::MODE_DEFAULT);
+ 
++	ssao.shader.initialize();
++	ssao.shader_version = ssao.shader.version_create();
++
+ 	{ // Screen Triangle.
+ 		glGenBuffers(1, &screen_triangle);
+ 		glBindBuffer(GL_ARRAY_BUFFER, screen_triangle);
+@@ -79,6 +82,7 @@
+ 	glDeleteBuffers(1, &screen_triangle);
+ 	glDeleteVertexArrays(1, &screen_triangle_array);
+ 	post.shader.version_free(post.shader_version);
++	ssao.shader.version_free(ssao.shader_version);
+ }
+ 
+ void PostEffects::_draw_screen_triangle() {
+@@ -87,9 +91,37 @@
+ 	glBindVertexArray(0);
+ }
+ 
++void PostEffects::process_ssao(GLuint p_depth, Size2i p_full_size, Size2i p_size, const GLuint *p_fbos, const GLuint *p_colors, const SSAOSettings &p_settings) {
++	glDisable(GL_DEPTH_TEST);
++	glDepthMask(GL_FALSE);
++	glDisable(GL_BLEND);
++	glViewport(0, 0, p_size.x, p_size.y);
++	glActiveTexture(GL_TEXTURE0);
++
++	if (ssao.shader.version_bind_shader(ssao.shader_version, SsaoShaderGLES3::MODE_GATHER)) {
++		glBindFramebuffer(GL_FRAMEBUFFER, p_fbos[1]);
++		glBindTexture(GL_TEXTURE_2D, p_depth);
++		ssao.shader.version_set_uniform(SsaoShaderGLES3::HALF_PIXEL, 1.0 / p_full_size.x, 1.0 / p_full_size.y, ssao.shader_version, SsaoShaderGLES3::MODE_GATHER);
++		ssao.shader.version_set_uniform(SsaoShaderGLES3::PROJ, p_settings.tan_x, p_settings.tan_y, p_settings.z_near, p_settings.z_far, ssao.shader_version, SsaoShaderGLES3::MODE_GATHER);
++		ssao.shader.version_set_uniform(SsaoShaderGLES3::SETTINGS, p_settings.radius, p_settings.intensity, p_settings.power, p_settings.horizon, ssao.shader_version, SsaoShaderGLES3::MODE_GATHER);
++		_draw_screen_triangle();
++	}
++	if (ssao.shader.version_bind_shader(ssao.shader_version, SsaoShaderGLES3::MODE_BLUR)) {
++		glBindFramebuffer(GL_FRAMEBUFFER, p_fbos[0]);
++		glBindTexture(GL_TEXTURE_2D, p_colors[1]);
++		_draw_screen_triangle();
++	}
++
++	glBindTexture(GL_TEXTURE_2D, 0);
++	glEnable(GL_DEPTH_TEST);
++	glDepthMask(GL_TRUE);
++	glUseProgram(0);
++	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
++}
++
+ void PostEffects::post_copy(
+ 		GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
+-		GLuint p_source_depth, bool p_ssao_enabled, int p_ssao_quality_level, float p_ssao_strength, float p_ssao_radius,
++		GLuint p_source_depth, GLuint p_ao, float p_z_near, float p_z_far,
+ 		Size2i p_source_size, float p_luminance_multiplier, const Glow::GLOWLEVEL *p_glow_buffers, float p_glow_intensity,
+ 		float p_srgb_white, uint32_t p_view, bool p_use_multiview, uint64_t p_spec_constants) {
+ 	glDisable(GL_DEPTH_TEST);
+@@ -107,18 +139,12 @@
+ 	if (p_glow_buffers != nullptr) {
+ 		flags |= PostShaderGLES3::USE_GLOW;
+ 	}
+-	if (p_ssao_enabled) {
+-		if (p_ssao_quality_level == RS::ENV_SSAO_QUALITY_VERY_LOW) {
+-			flags |= PostShaderGLES3::USE_SSAO_ABYSS;
+-		} else if (p_ssao_quality_level == RS::ENV_SSAO_QUALITY_LOW) {
+-			flags |= PostShaderGLES3::USE_SSAO_LOW;
+-		} else if (p_ssao_quality_level == RS::ENV_SSAO_QUALITY_HIGH) {
+-			flags |= PostShaderGLES3::USE_SSAO_HIGH;
+-		} else if (p_ssao_quality_level == RS::ENV_SSAO_QUALITY_ULTRA) {
+-			flags |= PostShaderGLES3::USE_SSAO_MEGA;
+-		} else {
+-			flags |= PostShaderGLES3::USE_SSAO_MED;
+-		}
++	if (p_ao != 0) {
++		flags |= PostShaderGLES3::USE_SSAO;
++	}
++	if (p_source_size != p_dest_size) {
++		flags |= PostShaderGLES3::USE_UPSCALE;
++		flags &= ~PostShaderGLES3::USE_FXAA;
+ 	}
+ 	if (p_luminance_multiplier != 1.0) {
+ 		flags |= PostShaderGLES3::USE_LUMINANCE_MULTIPLIER;
+@@ -135,25 +161,22 @@
+ 	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+ 	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+ 
+-	if (p_ssao_enabled) {
++	if (p_ao != 0) {
++		glActiveTexture(GL_TEXTURE4);
++		glBindTexture(GL_TEXTURE_2D, p_source_depth);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+ 		glActiveTexture(GL_TEXTURE3);
+-		glBindTexture(texture_target, p_source_depth);
+-		glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST); // Thanks to mrjustaguy!
+-		glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+-
+-		post.shader.version_set_uniform(PostShaderGLES3::SSAO_INTENSITY, p_ssao_strength, post.shader_version, mode, flags);
+-		post.shader.version_set_uniform(PostShaderGLES3::SSAO_RADIUS_FRAC, p_ssao_radius, post.shader_version, mode, flags);
+-		post.shader.version_set_uniform(PostShaderGLES3::SSAO_PRN_UV, // This converts the UV coordinate into a pseudo-random number.
+-				p_source_size.x * 1.087f * ((1.0f + sqrt(5.0f)) / 2.0f),
+-				p_source_size.y * 1.087f * ((9.0f + sqrt(221.0f)) / 10.0f),
+-				post.shader_version, mode, flags);
++		glBindTexture(GL_TEXTURE_2D, p_ao);
++		post.shader.version_set_uniform(PostShaderGLES3::AO_PARAMS, ao_threshold, debug_ao ? 1.0 : 0.0, post.shader_version, mode, flags);
++		post.shader.version_set_uniform(PostShaderGLES3::Z_RANGE, p_z_near, p_z_far, post.shader_version, mode, flags);
+ 	}
++	post.shader.version_set_uniform(PostShaderGLES3::PIXEL_SIZE, 1.0 / p_source_size.x, 1.0 / p_source_size.y, post.shader_version, mode, flags);
+ 
+ 	if (p_glow_buffers != nullptr) {
+ 		glActiveTexture(GL_TEXTURE1);
+ 		glBindTexture(GL_TEXTURE_2D, p_glow_buffers[0].color);
+ 
+-		post.shader.version_set_uniform(PostShaderGLES3::PIXEL_SIZE, 1.0 / p_source_size.x, 1.0 / p_source_size.y, post.shader_version, mode, flags);
+ 		post.shader.version_set_uniform(PostShaderGLES3::GLOW_INTENSITY, p_glow_intensity, post.shader_version, mode, flags);
+ 		post.shader.version_set_uniform(PostShaderGLES3::SRGB_WHITE, p_srgb_white, post.shader_version, mode, flags);
+ 	}
+@@ -168,9 +191,11 @@
+ 		glActiveTexture(GL_TEXTURE1);
+ 		glBindTexture(GL_TEXTURE_2D, 0);
+ 	}
+-	if (p_ssao_enabled) {
++	if (p_ao != 0) {
++		glActiveTexture(GL_TEXTURE4);
++		glBindTexture(GL_TEXTURE_2D, 0);
+ 		glActiveTexture(GL_TEXTURE3);
+-		glBindTexture(texture_target, 0);
++		glBindTexture(GL_TEXTURE_2D, 0);
+ 	}
+ 
+ 	// Return back to nearest
+diff -urN a/drivers/gles3/effects/post_effects.h b/drivers/gles3/effects/post_effects.h
+--- a/drivers/gles3/effects/post_effects.h
++++ b/drivers/gles3/effects/post_effects.h
+@@ -33,6 +33,7 @@
+ #ifdef GLES3_ENABLED
+ 
+ #include "drivers/gles3/shaders/effects/post.glsl.gen.h"
++#include "drivers/gles3/shaders/effects/ssao.glsl.gen.h"
+ #include "glow.h"
+ 
+ namespace GLES3 {
+@@ -44,6 +45,11 @@
+ 		RID shader_version;
+ 	} post;
+ 
++	struct SSAO {
++		SsaoShaderGLES3 shader;
++		RID shader_version;
++	} ssao;
++
+ 	static PostEffects *singleton;
+ 
+ 	// Use for full-screen effects. Slightly more efficient than screen_quad as this eliminates pixel overdraw along the diagonal.
+@@ -58,8 +64,23 @@
+ 	PostEffects();
+ 	~PostEffects();
+ 
++	struct SSAOSettings {
++		float tan_x = 1.0;
++		float tan_y = 1.0;
++		float z_near = 0.05;
++		float z_far = 100.0;
++		float radius = 1.0;
++		float intensity = 2.0;
++		float power = 1.5;
++		float horizon = 0.06;
++	};
++	// Writes occlusion and packed depth to p_fbos[0] / p_colors[0]; [1] is used for the raw samples.
++	float ao_threshold = 0.9;
++	bool debug_ao = false;
++	void process_ssao(GLuint p_depth, Size2i p_full_size, Size2i p_size, const GLuint *p_fbos, const GLuint *p_colors, const SSAOSettings &p_settings);
++
+ 	void post_copy(GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
+-			GLuint p_source_depth, bool p_ssao_enabled, int p_ssao_quality_level, float p_ssao_strength, float p_ssao_radius,
++			GLuint p_source_depth, GLuint p_ao, float p_z_near, float p_z_far,
+ 			Size2i p_source_size, float p_luminance_multiplier, const Glow::GLOWLEVEL *p_glow_buffers, float p_glow_intensity,
+ 			float p_srgb_white, uint32_t p_view = 0, bool p_use_multiview = false, uint64_t p_spec_constants = 0);
+ };
+diff -urN a/drivers/gles3/rasterizer_scene_gles3.cpp b/drivers/gles3/rasterizer_scene_gles3.cpp
+--- a/drivers/gles3/rasterizer_scene_gles3.cpp
++++ b/drivers/gles3/rasterizer_scene_gles3.cpp
+@@ -580,7 +580,7 @@
+ 		//TODO, on low-end compare this to allocating each face of each mip individually
+ 		// see: https://www.khronos.org/registry/OpenGL-Refpages/es3.0/html/glTexStorage2D.xhtml
+ 		for (int i = 0; i < 6; i++) {
+-			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB10_A2, p_size, p_size, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, nullptr);
++			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGBA16F, p_size, p_size, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+ 		}
+ 
+ 		glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+@@ -588,7 +588,7 @@
+ #endif // GL_API_ENABLED
+ #ifdef GLES_API_ENABLED
+ 	if (!RasterizerGLES3::is_gles_over_gl()) {
+-		glTexStorage2D(GL_TEXTURE_CUBE_MAP, p_mipmaps, GL_RGB10_A2, p_size, p_size);
++		glTexStorage2D(GL_TEXTURE_CUBE_MAP, p_mipmaps, GL_RGBA16F, p_size, p_size);
+ 	}
+ #endif // GLES_API_ENABLED
+ 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+@@ -598,7 +598,7 @@
+ 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_BASE_LEVEL, 0);
+ 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LEVEL, p_mipmaps - 1);
+ 
+-	GLES3::Utilities::get_singleton()->texture_allocated_data(radiance_id, Image::get_image_data_size(p_size, p_size, Image::FORMAT_RGBA8, true), p_name);
++	GLES3::Utilities::get_singleton()->texture_allocated_data(radiance_id, Image::get_image_data_size(p_size, p_size, Image::FORMAT_RGBAH, true), p_name);
+ 	return radiance_id;
+ }
+ 
+@@ -717,7 +717,7 @@
+ 					sky_light_data.energy *= RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
+ 				}
+ 
+-				Color srgb_col = light_storage->light_get_color(base);
++				Color srgb_col = light_storage->light_get_color(base).srgb_to_linear();
+ 				sky_light_data.color[0] = srgb_col.r;
+ 				sky_light_data.color[1] = srgb_col.g;
+ 				sky_light_data.color[2] = srgb_col.b;
+@@ -2256,8 +2256,9 @@
+ 	GLES3::Config *config = GLES3::Config::get_singleton();
+ 	RENDER_TIMESTAMP("Setup 3D Scene");
+ 
+-	bool apply_color_adjustments_in_post = false;
+ 	bool is_reflection_probe = p_reflection_probe.is_valid();
++	// The scene is always rendered to a linear HDR buffer, like Forward+.
++	bool apply_color_adjustments_in_post = !is_reflection_probe;
+ 
+ 	Ref<RenderSceneBuffersGLES3> rb = p_render_buffers;
+ 	ERR_FAIL_COND(rb.is_null());
+@@ -2332,12 +2333,7 @@
+ 		// this should be the same for all cameras..
+ 		render_data.lod_distance_multiplier = p_camera_data->main_projection.get_lod_multiplier();
+ 
+-		if (rt != nullptr && rt->color_type == GL_UNSIGNED_INT_2_10_10_10_REV && glow_enabled) {
+-			// As our output is in sRGB and we're using 10bit color space, we can fake a little HDR to do glow...
+-			render_data.luminance_multiplier = 0.25;
+-		} else {
+-			render_data.luminance_multiplier = 1.0;
+-		}
++		render_data.luminance_multiplier = 1.0;
+ 
+ 		if (get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_DISABLE_LOD) {
+ 			render_data.screen_mesh_lod_threshold = 0.0;
+@@ -2635,7 +2631,7 @@
+ 		glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+ 		scene_state.enable_gl_blend(true);
+ 	} else {
+-		glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
++		glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+ 		scene_state.enable_gl_blend(false);
+ 	}
+ 	scene_state.current_blend_mode = GLES3::SceneShaderData::BLEND_MODE_MIX;
+@@ -2861,22 +2857,11 @@
+ 
+ 	if (glow_enabled) {
+ 		// Only glow requires srgb_white to be calculated.
+-		srgb_white = 1.055 * Math::pow(srgb_white, 1.0f / 2.4f) - 0.055;
+ 
+ 		rb->check_glow_buffers();
+ 	}
+ 
+-	// Check if we want and can have SSAO.
+-	bool ssao_enabled = false;
+-	float ssao_strength = 4.0;
+-	float ssao_radius = 0.5;
+-	if (p_render_data->environment.is_valid()) {
+-		ssao_enabled = environment_get_ssao_enabled(p_render_data->environment);
+-		// This SSAO is not implemented the same way, but uses the intensity and radius
+-		// in a similar way.  The parameters are scaled so the SSAO defaults look ok.
+-		ssao_strength = environment_get_ssao_intensity(p_render_data->environment) * 2.0;
+-		ssao_radius = environment_get_ssao_radius(p_render_data->environment) * 0.5;
+-	}
++	bool ssao_enabled = p_render_data->environment.is_valid() && environment_get_ssao_enabled(p_render_data->environment);
+ 
+ 	uint64_t bcs_spec_constants = 0;
+ 	if (p_render_data->environment.is_valid()) {
+@@ -2906,6 +2891,10 @@
+ 		}
+ 	}
+ 
++	if (rb->get_use_fxaa()) {
++		bcs_spec_constants |= PostShaderGLES3::USE_FXAA;
++	}
++
+ 	if (view_count == 1) {
+ 		// Resolve if needed.
+ 		if (fbo_msaa_3d != 0 && msaa3d_needs_resolve) {
+@@ -2944,9 +2933,27 @@
+ 				glow->process_glow(color, internal_size, glow_buffers);
+ 			}
+ 
++			GLuint ao = 0;
++			if (ssao_enabled) {
++				rb->check_ao_buffers();
++				const Projection &cam = p_render_data->cam_projection;
++				post_effects->debug_ao = get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_SSAO;
++				GLES3::PostEffects::SSAOSettings settings;
++				settings.tan_x = 1.0 / Math::abs(cam.columns[0][0]);
++				settings.tan_y = 1.0 / Math::abs(cam.columns[1][1]);
++				settings.z_near = p_render_data->z_near;
++				settings.z_far = p_render_data->z_far;
++				settings.radius = environment_get_ssao_radius(p_render_data->environment);
++				settings.intensity = environment_get_ssao_intensity(p_render_data->environment);
++				settings.power = environment_get_ssao_power(p_render_data->environment);
++				settings.horizon = environment_get_ssao_horizon(p_render_data->environment);
++				post_effects->process_ssao(depth_buffer, internal_size, rb->get_ao_buffers().size, rb->get_ao_buffers().fbo, rb->get_ao_buffers().color, settings);
++				ao = rb->get_ao_buffers().color[0];
++			}
++
+ 			// Copy color buffer
+ 			post_effects->post_copy(fbo_rt, target_size, color,
+-					depth_buffer, ssao_enabled, ssao_quality, ssao_strength, ssao_radius,
++					depth_buffer, ao, p_render_data->z_near, p_render_data->z_far,
+ 					internal_size, p_render_data->luminance_multiplier, glow_buffers, glow_intensity,
+ 					srgb_white, 0, false, bcs_spec_constants);
+ 
+@@ -3020,7 +3027,7 @@
+ 				glBindFramebuffer(GL_FRAMEBUFFER, fbos[2]);
+ 				glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, write_color, 0, v);
+ 				post_effects->post_copy(fbos[2], target_size, source_color,
+-						read_depth, ssao_enabled, ssao_quality, ssao_strength, ssao_radius,
++						read_depth, 0, p_render_data->z_near, p_render_data->z_far,
+ 						internal_size, p_render_data->luminance_multiplier, glow_buffers, glow_intensity,
+ 						srgb_white, v, true, bcs_spec_constants);
+ 			}
+@@ -3255,13 +3262,13 @@
+ 							if (p_render_data->transparent_bg) {
+ 								glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+ 							} else {
+-								glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
++								glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+ 							}
+ 
+ 						} break;
+ 						case GLES3::SceneShaderData::BLEND_MODE_ADD: {
+ 							glBlendEquation(GL_FUNC_ADD);
+-							glBlendFunc(p_pass_mode == PASS_MODE_COLOR_TRANSPARENT ? GL_SRC_ALPHA : GL_ONE, GL_ONE);
++							glBlendFuncSeparate(p_pass_mode == PASS_MODE_COLOR_TRANSPARENT ? GL_SRC_ALPHA : GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+ 
+ 						} break;
+ 						case GLES3::SceneShaderData::BLEND_MODE_SUB: {
+@@ -3280,7 +3287,7 @@
+ 						} break;
+ 						case GLES3::SceneShaderData::BLEND_MODE_PREMULT_ALPHA: {
+ 							glBlendEquation(GL_FUNC_ADD);
+-							glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++							glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+ 
+ 						} break;
+ 						case GLES3::SceneShaderData::BLEND_MODE_ALPHA_TO_COVERAGE: {
+@@ -3506,7 +3513,7 @@
+ 							spec_constants |= SceneShaderGLES3::LIGHT_USE_PSSM_BLEND;
+ 						}
+ 
+-						if (scene_state.directional_shadow_quality >= RS::SHADOW_QUALITY_SOFT_HIGH) {
++						if (scene_state.directional_shadow_quality >= RS::SHADOW_QUALITY_SOFT_MEDIUM) {
+ 							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_13;
+ 						} else if (scene_state.directional_shadow_quality >= RS::SHADOW_QUALITY_SOFT_LOW) {
+ 							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_5;
+diff -urN a/drivers/gles3/shaders/effects/cubemap_filter.glsl b/drivers/gles3/shaders/effects/cubemap_filter.glsl
+--- a/drivers/gles3/shaders/effects/cubemap_filter.glsl
++++ b/drivers/gles3/shaders/effects/cubemap_filter.glsl
+@@ -109,14 +109,11 @@
+ 		vec4 sample_direction_mip = sample_directions_mip[sample_num];
+ 		vec3 L = T * sample_direction_mip.xyz;
+ 		vec3 val = textureLod(source_cube, L, sample_direction_mip.w).rgb;
+-		// Mix using linear
+-		val = srgb_to_linear(val);
+ 		sum.rgb += val * sample_direction_mip.z;
+ 	}
+ 
+ 	sum /= weight;
+ 
+-	sum.rgb = linear_to_srgb(sum.rgb);
+ 	frag_color = vec4(sum.rgb, 1.0);
+ #endif
+ }
+diff -urN a/drivers/gles3/shaders/effects/post.glsl b/drivers/gles3/shaders/effects/post.glsl
+--- a/drivers/gles3/shaders/effects/post.glsl
++++ b/drivers/gles3/shaders/effects/post.glsl
+@@ -10,11 +10,9 @@
+ USE_BCS = false
+ USE_COLOR_CORRECTION = false
+ USE_1D_LUT = false
+-USE_SSAO_ABYSS = false
+-USE_SSAO_LOW = false
+-USE_SSAO_MED = false
+-USE_SSAO_HIGH = false
+-USE_SSAO_MEGA = false
++USE_SSAO = false
++USE_FXAA = false
++USE_UPSCALE = false
+ 
+ #[vertex]
+ layout(location = 0) in vec2 vertex_attrib;
+@@ -45,10 +43,10 @@
+ 
+ uniform float view;
+ uniform float luminance_multiplier;
++uniform highp vec2 pixel_size;
+ 
+ #ifdef USE_GLOW
+ uniform sampler2D glow_color; // texunit:1
+-uniform vec2 pixel_size;
+ uniform float glow_intensity;
+ uniform float srgb_white;
+ 
+@@ -91,109 +89,330 @@
+ #endif // USE_1D_LUT
+ #endif // USE_COLOR_CORRECTION
+ 
+-#if defined(USE_SSAO_ABYSS) || defined(USE_SSAO_LOW) || defined(USE_SSAO_MED) || defined(USE_SSAO_HIGH) || defined(USE_SSAO_MEGA)
+-#define USE_SOME_SSAO
+-uniform float ssao_intensity;
+-uniform float ssao_radius_frac;
+-uniform vec2 ssao_prn_UV;
+-#ifdef USE_MULTIVIEW
+-// VR will have 2 depth buffers.
+-uniform sampler2DArray depth_buffer_array; // texunit:3
+-#else
+-uniform sampler2D depth_buffer; // texunit:3
+-#endif
+-#if defined(USE_SSAO_ABYSS)
+-// Use the tiny 2-sample version.
+-#include "../s4ao_micro_inc.glsl"
+-#elif defined(USE_SSAO_HIGH) || defined(USE_SSAO_MEGA)
+-// Use the rings version for the higher qualities.
+-#include "../s4ao_mega_inc.glsl"
+-#else
+-// Use the more generic NxN grid version.
+-#include "../s4ao_inc.glsl"
+-#endif
++#ifdef USE_SSAO
++uniform highp sampler2D source_ao; // texunit:3
++uniform highp sampler2D source_depth; // texunit:4
++uniform highp vec2 z_range;
++// Typical material AO below which screen space occlusion starts to count, debug view.
++uniform vec2 ao_params;
++
++// Joint bilateral upsample of the half resolution occlusion.
++float get_ao(vec2 uv) {
++	highp float d = textureLod(source_depth, uv, 0.0).r;
++	highp float z = z_range.x * z_range.y / (z_range.x + d * (z_range.y - z_range.x));
++	ivec2 m = textureSize(source_ao, 0) - 1;
++	highp vec2 p = uv * vec2(textureSize(source_depth, 0)) * 0.5 - 0.5;
++	ivec2 i = ivec2(floor(p));
++	vec2 f = fract(p);
++	float sum = 0.0;
++	float w = 0.0;
++	for (int k = 0; k < 4; k++) {
++		ivec2 o = ivec2(k & 1, k >> 1);
++		vec3 t = texelFetch(source_ao, clamp(i + o, ivec2(0), m), 0).rgb;
++		vec2 g = mix(1.0 - f, f, vec2(o));
++		float q = g.x * g.y * max(0.01, 1.0 - abs((t.g + t.b / 255.0) * 128.0 - z) / (0.05 + z * 0.02)) + 1e-4;
++		sum += t.r * q;
++		w += q;
++	}
++	return sum / w;
++}
+ #endif
+ 
+ in vec2 uv_interp;
+ 
+ layout(location = 0) out vec4 frag_color;
+ 
+-void main() {
+-#ifdef USE_MULTIVIEW
+-	vec4 color = texture(source_color, vec3(uv_interp, view));
+-#else
+-	vec4 color = texture(source_color, uv_interp);
+-#endif
++#ifdef USE_FXAA
++// FXAA 3.11 compact, Ported from https://github.com/kosua20/Rendu/blob/master/resources/common/shaders/screens/fxaa.frag
++///////////////////////////////////////////////////////////////////////////////////
++// MIT License
++//
++// Copyright (c) 2017 Simon Rodriguez
++//
++// Permission is hereby granted, free of charge, to any person obtaining a copy
++// of this software and associated documentation files (the "Software"), to deal
++// in the Software without restriction, including without limitation the rights
++// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++// copies of the Software, and to permit persons to whom the Software is
++// furnished to do so, subject to the following conditions:
++//
++// The above copyright notice and this permission notice shall be included in all
++// copies or substantial portions of the Software.
++//
++// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++// SOFTWARE.
++///////////////////////////////////////////////////////////////////////////////////
++
++// Nvidia Original FXAA 3.11 License
++//----------------------------------------------------------------------------------
++// File:        es3-kepler\FXAA/FXAA3_11.h
++// SDK Version: v3.00
++// Email:       gameworks@nvidia.com
++// Site:        http://developer.nvidia.com/
++//
++// Copyright (c) 2014-2015, NVIDIA CORPORATION. All rights reserved.
++//
++// Redistribution and use in source and binary forms, with or without
++// modification, are permitted provided that the following conditions
++// are met:
++//  * Redistributions of source code must retain the above copyright
++//    notice, this list of conditions and the following disclaimer.
++//  * Redistributions in binary form must reproduce the above copyright
++//    notice, this list of conditions and the following disclaimer in the
++//    documentation and/or other materials provided with the distribution.
++//  * Neither the name of NVIDIA CORPORATION nor the names of its
++//    contributors may be used to endorse or promote products derived
++//    from this software without specific prior written permission.
++//
++// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS ``AS IS'' AND ANY
++// EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++// PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR
++// CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++// EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++// PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++// PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++// OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++//
++//----------------------------------------------------------------------------------
++//
++//                    NVIDIA FXAA 3.11 by TIMOTHY LOTTES
++//
++//----------------------------------------------------------------------------------
+ 
+-#ifdef USE_LUMINANCE_MULTIPLIER
+-	color = color / luminance_multiplier;
++float QUALITY(float q) {
++	return (q < 5.0 ? 1.0 : (q > 5.0 ? (q < 10.0 ? 2.0 : (q < 11.0 ? 4.0 : 8.0)) : 1.5));
++}
++
++float rgb2luma(vec3 rgb) {
++	return sqrt(dot(rgb, vec3(0.299, 0.587, 0.114)));
++}
++
++vec3 do_fxaa(vec3 color, vec2 uv_interp) {
++	const float EDGE_THRESHOLD_MIN = 0.0312;
++	const float EDGE_THRESHOLD_MAX = 0.125;
++	const int ITERATIONS = 12;
++	const float SUBPIXEL_QUALITY = 0.75;
++	float lumaUp = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(0, 1)).xyz);
++	float lumaDown = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(0, -1)).xyz);
++	float lumaLeft = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(-1, 0)).xyz);
++	float lumaRight = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(1, 0)).xyz);
++
++	float lumaCenter = rgb2luma(color);
++
++	float lumaMin = min(lumaCenter, min(min(lumaUp, lumaDown), min(lumaLeft, lumaRight)));
++	float lumaMax = max(lumaCenter, max(max(lumaUp, lumaDown), max(lumaLeft, lumaRight)));
++
++	float lumaRange = lumaMax - lumaMin;
++
++	if (lumaRange < max(EDGE_THRESHOLD_MIN, lumaMax * EDGE_THRESHOLD_MAX)) {
++		return color;
++	}
++
++	float lumaDownLeft = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(-1, -1)).xyz);
++	float lumaUpRight = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(1, 1)).xyz);
++	float lumaUpLeft = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(-1, 1)).xyz);
++	float lumaDownRight = rgb2luma(textureLodOffset(source_color, uv_interp, 0.0, ivec2(1, -1)).xyz);
++
++	float lumaDownUp = lumaDown + lumaUp;
++	float lumaLeftRight = lumaLeft + lumaRight;
++
++	float lumaLeftCorners = lumaDownLeft + lumaUpLeft;
++	float lumaDownCorners = lumaDownLeft + lumaDownRight;
++	float lumaRightCorners = lumaDownRight + lumaUpRight;
++	float lumaUpCorners = lumaUpRight + lumaUpLeft;
++
++	float edgeHorizontal = abs(-2.0 * lumaLeft + lumaLeftCorners) + abs(-2.0 * lumaCenter + lumaDownUp) * 2.0 + abs(-2.0 * lumaRight + lumaRightCorners);
++	float edgeVertical = abs(-2.0 * lumaUp + lumaUpCorners) + abs(-2.0 * lumaCenter + lumaLeftRight) * 2.0 + abs(-2.0 * lumaDown + lumaDownCorners);
++
++	bool isHorizontal = (edgeHorizontal >= edgeVertical);
++
++	float stepLength = isHorizontal ? pixel_size.y : pixel_size.x;
++
++	float luma1 = isHorizontal ? lumaDown : lumaLeft;
++	float luma2 = isHorizontal ? lumaUp : lumaRight;
++	float gradient1 = luma1 - lumaCenter;
++	float gradient2 = luma2 - lumaCenter;
++
++	bool is1Steepest = abs(gradient1) >= abs(gradient2);
++
++	float gradientScaled = 0.25 * max(abs(gradient1), abs(gradient2));
++
++	float lumaLocalAverage = 0.0;
++	if (is1Steepest) {
++		stepLength = -stepLength;
++		lumaLocalAverage = 0.5 * (luma1 + lumaCenter);
++	} else {
++		lumaLocalAverage = 0.5 * (luma2 + lumaCenter);
++	}
++
++	vec2 currentUv = uv_interp;
++	if (isHorizontal) {
++		currentUv.y += stepLength * 0.5;
++	} else {
++		currentUv.x += stepLength * 0.5;
++	}
++
++	vec2 offset = isHorizontal ? vec2(pixel_size.x, 0.0) : vec2(0.0, pixel_size.y);
++	vec2 uv1 = currentUv - offset * QUALITY(float(0));
++	vec2 uv2 = currentUv + offset * QUALITY(float(0));
++
++	float lumaEnd1 = rgb2luma(textureLod(source_color, uv1, 0.0).xyz);
++	float lumaEnd2 = rgb2luma(textureLod(source_color, uv2, 0.0).xyz);
++	lumaEnd1 -= lumaLocalAverage;
++	lumaEnd2 -= lumaLocalAverage;
++
++	bool reached1 = abs(lumaEnd1) >= gradientScaled;
++	bool reached2 = abs(lumaEnd2) >= gradientScaled;
++	bool reachedBoth = reached1 && reached2;
++
++	if (!reached1) {
++		uv1 -= offset * QUALITY(float(1));
++	}
++	if (!reached2) {
++		uv2 += offset * QUALITY(float(1));
++	}
++
++	if (!reachedBoth) {
++		for (int i = 2; i < ITERATIONS; i++) {
++			if (!reached1) {
++				lumaEnd1 = rgb2luma(textureLod(source_color, uv1, 0.0).xyz);
++				lumaEnd1 = lumaEnd1 - lumaLocalAverage;
++			}
++			if (!reached2) {
++				lumaEnd2 = rgb2luma(textureLod(source_color, uv2, 0.0).xyz);
++				lumaEnd2 = lumaEnd2 - lumaLocalAverage;
++			}
++			reached1 = abs(lumaEnd1) >= gradientScaled;
++			reached2 = abs(lumaEnd2) >= gradientScaled;
++			reachedBoth = reached1 && reached2;
++			if (!reached1) {
++				uv1 -= offset * QUALITY(float(i));
++			}
++			if (!reached2) {
++				uv2 += offset * QUALITY(float(i));
++			}
++			if (reachedBoth) {
++				break;
++			}
++		}
++	}
++
++	float distance1 = isHorizontal ? (uv_interp.x - uv1.x) : (uv_interp.y - uv1.y);
++	float distance2 = isHorizontal ? (uv2.x - uv_interp.x) : (uv2.y - uv_interp.y);
++
++	bool isDirection1 = distance1 < distance2;
++	float distanceFinal = min(distance1, distance2);
++
++	float edgeThickness = (distance1 + distance2);
++
++	bool isLumaCenterSmaller = lumaCenter < lumaLocalAverage;
++
++	bool correctVariation1 = (lumaEnd1 < 0.0) != isLumaCenterSmaller;
++	bool correctVariation2 = (lumaEnd2 < 0.0) != isLumaCenterSmaller;
++
++	bool correctVariation = isDirection1 ? correctVariation1 : correctVariation2;
++
++	float pixelOffset = -distanceFinal / edgeThickness + 0.5;
++
++	float finalOffset = correctVariation ? pixelOffset : 0.0;
++
++	float lumaAverage = (1.0 / 12.0) * (2.0 * (lumaDownUp + lumaLeftRight) + lumaLeftCorners + lumaRightCorners);
++
++	float subPixelOffset1 = clamp(abs(lumaAverage - lumaCenter) / lumaRange, 0.0, 1.0);
++	float subPixelOffset2 = (-2.0 * subPixelOffset1 + 3.0) * subPixelOffset1 * subPixelOffset1;
++
++	float subPixelOffsetFinal = subPixelOffset2 * subPixelOffset2 * SUBPIXEL_QUALITY;
++
++	finalOffset = max(finalOffset, subPixelOffsetFinal);
++
++	vec2 finalUv = uv_interp;
++	if (isHorizontal) {
++		finalUv.y += finalOffset * stepLength;
++	} else {
++		finalUv.x += finalOffset * stepLength;
++	}
++
++	vec3 finalColor = textureLod(source_color, finalUv, 0.0).xyz;
++	return finalColor;
++
++}
+ #endif
+ 
+-#ifdef USE_GLOW
+-	// Glow blending is performed before srgb_to_linear because
+-	// the glow texture was created from a nonlinear sRGB-encoded
+-	// scene, so it only makes sense to add this glow to an equally
+-	// nonlinear sRGB-encoded scene.
+-
+-	vec4 glow = get_glow_color(uv_interp) * glow_intensity;
+-
+-	// Glow always uses the screen blend mode in the Compatibility renderer:
+-
+-	// Glow cannot be above 1.0 after normalizing and should be non-negative
+-	// to produce expected results. It is possible that glow can be negative
+-	// if negative lights were used in the scene.
+-	// We clamp to srgb_white because glow will be normalized to this range.
+-	// Note: srgb_white cannot be smaller than the maximum output value (1.0).
+-	glow.rgb = clamp(glow.rgb, 0.0, srgb_white);
+-
+-	// Normalize to srgb_white range.
+-	//glow.rgb /= srgb_white;
+-	//color.rgb /= srgb_white;
+-	//color.rgb = (color.rgb + glow.rgb) - (color.rgb * glow.rgb);
+-	// Expand back to original range.
+-	//color.rgb *= srgb_white;
++#ifdef USE_UPSCALE
++// Catmull-Rom in 9 bilinear taps on range-compressed colour, clamped to the local range.
++vec3 upscale(vec2 uv) {
++	highp vec2 size = 1.0 / pixel_size;
++	highp vec2 p = uv * size;
++	highp vec2 c = floor(p - 0.5) + 0.5;
++	vec2 f = p - c;
++	vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
++	vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
++	vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
++	vec2 w3 = f * f * (-0.5 + 0.5 * f);
++	vec2 w12 = w1 + w2;
++	highp vec2 x[3] = vec2[]((c - 1.0) * pixel_size, (c + w2 / w12) * pixel_size, (c + 2.0) * pixel_size);
++	vec2 w[3] = vec2[](w0, w12, w3);
++	vec3 sum = vec3(0.0);
++	vec3 lo = vec3(1e9);
++	vec3 hi = vec3(0.0);
++	for (int j = 0; j < 3; j++) {
++		for (int i = 0; i < 3; i++) {
++			vec3 t = textureLod(source_color, vec2(x[i].x, x[j].y), 0.0).rgb;
++			t /= 1.0 + max(t.r, max(t.g, t.b));
++			sum += t * w[i].x * w[j].y;
++			lo = min(lo, t);
++			hi = max(hi, t);
++		}
++	}
++	sum = clamp(sum, lo, hi);
++	return sum / max(1.0 - max(sum.r, max(sum.g, sum.b)), 1e-3);
++}
++#endif
+ 
+-	// The following is a mathematically simplified version of the above.
+-	color.rgb = color.rgb + glow.rgb - (color.rgb * glow.rgb / srgb_white);
+-#endif // USE_GLOW
++void main() {
++	vec4 color = textureLod(source_color, uv_interp, 0.0);
++#ifdef USE_UPSCALE
++	color.rgb = upscale(uv_interp);
++#endif
++#ifdef USE_FXAA
++	color.rgb = do_fxaa(color.rgb, uv_interp);
++#endif
+ 
+-	color.rgb = srgb_to_linear(color.rgb);
++	// Everything up to the tone mapper is linear, as in Forward+.
++#ifdef USE_SSAO
++	float ssao = get_ao(uv_interp);
++	color.rgb *= max(1.0 - max(ao_params.x - ssao, 0.0) * color.a, 0.0);
++	if (ao_params.y > 0.5) {
++		frag_color = vec4(vec3(ssao), 1.0);
++		return;
++	}
++#endif
+ 
+-#if defined(USE_SOME_SSAO)
+-	// Putting SSAO after the conversion to linear color, though it might be better before the glow.
+-	color.rgb *= s4ao(uv_interp); // The USE_SSAO_X controls the number of samples.
++#ifdef USE_GLOW
++	vec3 glow = clamp(get_glow_color(uv_interp).rgb * glow_intensity, 0.0, srgb_white);
++	color.rgb = color.rgb + glow - (color.rgb * glow / srgb_white);
+ #endif
+ 
+ 	color.rgb = apply_tonemapping(color.rgb);
++	color.rgb = linear_to_srgb(max(color.rgb, vec3(0.0)));
+ 
+ #ifdef USE_BCS
+-	// Apply brightness:
+-	// Apply to relative luminance. This ensures that the hue and saturation of
+-	// colors is not affected by the adjustment, but requires the multiplication
+-	// to be performed on linear-encoded values.
+ 	color.rgb = color.rgb * brightness;
+-
+-	color.rgb = linear_to_srgb(color.rgb);
+-
+-	// Apply contrast:
+-	// By applying contrast to RGB values that are perceptually uniform (nonlinear),
+-	// the darkest values are not hard-clipped as badly, which produces a
+-	// higher quality contrast adjustment and maintains compatibility with
+-	// existing projects.
+ 	color.rgb = mix(vec3(0.5), color.rgb, contrast);
+-
+-	// Apply saturation:
+-	// By applying saturation adjustment to nonlinear sRGB-encoded values with
+-	// even weights the preceived brightness of blues are affected, but this
+-	// maintains compatibility with existing projects.
+-	color.rgb = mix(vec3(dot(vec3(1.0), color.rgb) * (1.0 / 3.0)), color.rgb, saturation);
+-#else
+-	color.rgb = linear_to_srgb(color.rgb);
+-#endif // USE_BCS
++	color.rgb = max(mix(vec3(dot(vec3(1.0), color.rgb) * (1.0 / 3.0)), color.rgb, saturation), vec3(0.0));
++#endif
+ 
+ #ifdef USE_COLOR_CORRECTION
+-	color.rgb = apply_color_correction(color.rgb);
++	color.rgb = apply_color_correction(clamp(color.rgb, 0.0, 1.0));
+ #endif
+ 
+-	frag_color = color;
++	frag_color = vec4(color.rgb, 1.0);
+ }
+diff -urN a/drivers/gles3/shaders/effects/ssao.glsl b/drivers/gles3/shaders/effects/ssao.glsl
+--- a/drivers/gles3/shaders/effects/ssao.glsl
++++ b/drivers/gles3/shaders/effects/ssao.glsl
+@@ -0,0 +1,129 @@
++/* clang-format off */
++#[modes]
++mode_gather = #define MODE_GATHER
++mode_blur = #define MODE_BLUR
++
++#[specializations]
++
++#[vertex]
++layout(location = 0) in vec2 vertex_attrib;
++
++/* clang-format on */
++
++void main() {
++	gl_Position = vec4(vertex_attrib, 1.0, 1.0);
++}
++
++/* clang-format off */
++#[fragment]
++/* clang-format on */
++
++// Half resolution ambient occlusion, a compact version of the ASSAO pass used by Forward+.
++#ifdef MODE_GATHER
++uniform highp sampler2D source_depth; // texunit:0
++// Full resolution pixel size.
++uniform highp vec2 half_pixel;
++// tan(half fov) x, y, near, far
++uniform highp vec4 proj;
++// radius, intensity, power, horizon
++uniform vec4 settings;
++#endif
++#ifdef MODE_BLUR
++uniform highp sampler2D source_ao; // texunit:0
++#endif
++
++layout(location = 0) out vec4 frag_color;
++
++vec2 pack_depth(highp float z) {
++	highp float v = clamp(z / 128.0, 0.0, 0.9999);
++	highp float hi = floor(v * 255.0);
++	return vec2(hi / 255.0, fract(v * 255.0));
++}
++
++#ifdef MODE_GATHER
++highp float view_z(ivec2 p) {
++	highp float d = texelFetch(source_depth, clamp(p, ivec2(0), textureSize(source_depth, 0) - 1), 0).r;
++	return proj.z * proj.w / (proj.z + d * (proj.w - proj.z));
++}
++
++highp vec3 view_pos(ivec2 p, highp float z) {
++	highp vec2 ndc = (vec2(p) + 0.5) * half_pixel * 2.0 - 1.0;
++	return vec3(ndc * proj.xy * z, z);
++}
++
++highp vec3 pos_at(ivec2 p) {
++	return view_pos(p, view_z(p));
++}
++
++const vec2 PATTERN[12] = vec2[](
++		vec2(0.204, 0.000), vec2(-0.213, 0.195), vec2(0.033, -0.372), vec2(0.268, 0.350),
++		vec2(-0.501, -0.089), vec2(0.462, -0.294), vec2(-0.119, 0.590), vec2(-0.316, -0.567),
++		vec2(0.665, 0.243), vec2(-0.682, 0.279), vec2(0.283, -0.721), vec2(0.411, 0.715));
++
++void main() {
++	ivec2 c = ivec2(gl_FragCoord.xy) * 2;
++	highp float z = view_z(c);
++	if (z > 90.0) {
++		frag_color = vec4(1.0, pack_depth(z), 1.0);
++		return;
++	}
++	highp vec3 p = view_pos(c, z);
++	// Normal from the nearer neighbour on each axis, so edges stay clean.
++	highp vec3 r = pos_at(c + ivec2(1, 0)) - p;
++	highp vec3 l = p - pos_at(c - ivec2(1, 0));
++	highp vec3 b = pos_at(c + ivec2(0, 1)) - p;
++	highp vec3 t = p - pos_at(c - ivec2(0, 1));
++	highp vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(b.z) < abs(t.z) ? b : t));
++	if (dot(n, p) > 0.0) {
++		n = -n;
++	}
++	float radius = settings.x;
++	highp float px = radius / (proj.y * z) * 0.5 / half_pixel.y; // Radius in full resolution pixels.
++	px = min(px, 0.18 / half_pixel.y);
++	if (px < 3.0) {
++		frag_color = vec4(1.0, pack_depth(z), 1.0);
++		return;
++	}
++	ivec2 h = ivec2(gl_FragCoord.xy) & 3;
++	float ang = float((h.x * 5 + h.y * 11 + ((h.x ^ h.y) & 1) * 3) & 15) * (6.2831853 / 16.0);
++	float jit = 0.72 + 0.56 * float((h.x * 7 + h.y * 2) & 15) / 16.0;
++	vec2 cs = vec2(cos(ang), sin(ang)) * px * jit;
++	mat2 rot = mat2(cs.x, cs.y, -cs.y, cs.x);
++	p *= 0.997;
++	float sum = 0.0;
++	float weight = 0.0;
++	highp float fall = -1.0 / (radius * radius);
++	for (int i = 0; i < 12; i++) {
++		vec2 o = rot * PATTERN[i];
++		highp vec3 d = pos_at(c + ivec2(o)) - p;
++		highp float dd = dot(d, d);
++		float w = 0.6 * clamp(max(0.0, -d.z) * -1.0 / radius + 2.0, 0.0, 1.0) + 0.4;
++		sum += max(0.0, dot(n, d) * inversesqrt(max(dd, 1e-8)) - settings.w) * max(0.0, dd * fall + 1.0) * w;
++		weight += w;
++	}
++	float o = min(0.85 * settings.y * sum / weight, 0.98) * clamp(1.0 - (z - 50.0) / 40.0, 0.0, 1.0);
++	frag_color = vec4(pow(clamp(1.0 - o, 0.0, 1.0), settings.z), pack_depth(z), 1.0);
++}
++#endif
++
++#ifdef MODE_BLUR
++// 4x4 box matched to the 4x4 rotation pattern, stopping at depth edges.
++void main() {
++	ivec2 c = ivec2(gl_FragCoord.xy);
++	ivec2 m = textureSize(source_ao, 0) - 1;
++	vec4 s = texelFetch(source_ao, c, 0);
++	highp float z = (s.g + s.b / 255.0) * 128.0;
++	highp float tol = 0.06 + z * 0.02;
++	float sum = 0.0;
++	float w = 0.0;
++	for (int y = -2; y < 2; y++) {
++		for (int x = -2; x < 2; x++) {
++			vec3 t = texelFetch(source_ao, clamp(c + ivec2(x, y), ivec2(0), m), 0).rgb;
++			float k = max(0.02, 1.0 - abs((t.g + t.b / 255.0) * 128.0 - z) / tol);
++			sum += t.r * k;
++			w += k;
++		}
++	}
++	frag_color = vec4(sum / w, s.gb, 1.0);
++}
++#endif
+diff -urN a/drivers/gles3/shaders/scene.glsl b/drivers/gles3/shaders/scene.glsl
+--- a/drivers/gles3/shaders/scene.glsl
++++ b/drivers/gles3/shaders/scene.glsl
+@@ -45,7 +45,7 @@
+ 
+ #define M_PI 3.14159265359
+ 
+-#define SHADER_IS_SRGB true
++#define SHADER_IS_SRGB false
+ #define SHADER_SPACE_FAR -1.0
+ 
+ #if defined(RENDER_SHADOWS) || defined(RENDER_SHADOWS_LINEAR)
+@@ -55,6 +55,10 @@
+ #endif
+ 
+ #include "stdlib_inc.glsl"
++// source_color textures are sampled raw in OpenGL; decode them so materials work in linear space like Forward+.
++vec4 tex_srgb_to_linear(vec4 c) {
++	return vec4(mix(pow((c.rgb + vec3(0.055)) * (1.0 / 1.055), vec3(2.4)), c.rgb * (1.0 / 12.92), lessThan(c.rgb, vec3(0.04045))), c.a);
++}
+ 
+ #if !defined(MODE_RENDER_DEPTH) || defined(TANGENT_USED) || defined(NORMAL_MAP_USED) || defined(LIGHT_ANISOTROPY_USED) ||defined(LIGHT_CLEARCOAT_USED)
+ #ifndef NORMAL_USED
+@@ -1000,6 +1004,10 @@
+ #include "tonemap_inc.glsl"
+ #endif
+ #include "stdlib_inc.glsl"
++// source_color textures are sampled raw in OpenGL; decode them so materials work in linear space like Forward+.
++vec4 tex_srgb_to_linear(vec4 c) {
++	return vec4(mix(pow((c.rgb + vec3(0.055)) * (1.0 / 1.055), vec3(2.4)), c.rgb * (1.0 / 12.92), lessThan(c.rgb, vec3(0.04045))), c.a);
++}
+ 
+ /* texture unit usage, N is max_texture_unit-N
+ 
+@@ -1018,7 +1026,7 @@
+ #define M_PI 3.14159265359
+ /* clang-format on */
+ 
+-#define SHADER_IS_SRGB true
++#define SHADER_IS_SRGB false
+ #define SHADER_SPACE_FAR -1.0
+ 
+ #if defined(RENDER_SHADOWS) || defined(RENDER_SHADOWS_LINEAR)
+@@ -1382,6 +1390,60 @@
+ 
+ 	return avg;
+ }
++#if !defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT)
++// Directional shadow with a penumbra that widens with the distance to the blocker, like the PCSS filter in Forward+.
++// Only comparison lookups are available here, so the blocker distance comes from comparing again closer to the light.
++float sample_directional_shadow(highp sampler2DShadow shadow, float shadow_pixel_size, highp mat4 m, highp vec4 pos, vec3 to_light) {
++#ifdef SHADOW_MODE_PCF_13
++	pos.xyz /= pos.w;
++	highp float up = dot(vec3(m[0].z, m[1].z, m[2].z), to_light); // Depth per metre towards the light.
++	highp vec2 metre = vec2(length(vec3(m[0].x, m[1].x, m[2].x)), length(vec3(m[0].y, m[1].y, m[2].y)));
++	const float SPREAD = 0.007; // tan() of the angular size of the sun.
++	float angle = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
++	vec2 cs = vec2(cos(angle), sin(angle));
++	vec2 wide = max(vec2(shadow_pixel_size * 1.5), metre * 9.0 * SPREAD);
++	vec2 a = cs * wide;
++	vec2 b = vec2(-cs.y, cs.x) * wide;
++	highp float z = pos.z + up * 0.03;
++	float edge = textureLod(shadow, vec3(pos.xy, pos.z), 0.0);
++	edge += textureLod(shadow, vec3(pos.xy + a, z), 0.0);
++	edge += textureLod(shadow, vec3(pos.xy - a, z), 0.0);
++	edge += textureLod(shadow, vec3(pos.xy + b, z), 0.0);
++	edge += textureLod(shadow, vec3(pos.xy - b, z), 0.0);
++	if (edge > 4.9999) {
++		return 1.0;
++	}
++	vec4 c = vec4(a + b, a - b) * 0.45;
++	if (edge < 0.0001) {
++		// Look again between the first lookups, so thin foliage doesn't leave black dots.
++		edge = textureLod(shadow, vec3(pos.xy + c.xy, z), 0.0) + textureLod(shadow, vec3(pos.xy - c.xy, z), 0.0) + textureLod(shadow, vec3(pos.xy + c.zw, z), 0.0) + textureLod(shadow, vec3(pos.xy - c.zw, z), 0.0);
++		if (edge < 0.0001) {
++			return 0.0;
++		}
++	}
++	highp vec2 zs = pos.z + up * vec2(2.0, 6.0);
++	float low = 4.0 - textureLod(shadow, vec3(pos.xy + c.xy, zs.x), 0.0) - textureLod(shadow, vec3(pos.xy - c.xy, zs.x), 0.0) - textureLod(shadow, vec3(pos.xy + c.zw, zs.x), 0.0) - textureLod(shadow, vec3(pos.xy - c.zw, zs.x), 0.0);
++	float height = 0.8;
++	if (low > 0.25) {
++		float high = 4.0 - textureLod(shadow, vec3(pos.xy + c.xy, zs.y), 0.0) - textureLod(shadow, vec3(pos.xy - c.xy, zs.y), 0.0) - textureLod(shadow, vec3(pos.xy + c.zw, zs.y), 0.0) - textureLod(shadow, vec3(pos.xy - c.zw, zs.y), 0.0);
++		height = mix(3.5, 8.0, clamp(high / low, 0.0, 1.0));
++	}
++	vec2 r = max(vec2(shadow_pixel_size), metre * height * SPREAD);
++	z = pos.z + up * height * SPREAD * 0.4;
++	float sum = 0.0;
++	for (int i = 0; i < 12; i++) {
++		// Golden angle spiral, turned per pixel.
++		float t = float(i) * 2.3999632;
++		vec2 o = vec2(cos(t), sin(t)) * sqrt((float(i) + 0.5) / 12.0);
++		o = vec2(o.x * cs.x - o.y * cs.y, o.x * cs.y + o.y * cs.x) * r;
++		sum += textureLod(shadow, vec3(pos.xy + o, z), 0.0);
++	}
++	return sum * (1.0 / 12.0);
++#else
++	return sample_shadow(shadow, shadow_pixel_size, pos);
++#endif
++}
++#endif
+ #endif //!defined(ADDITIVE_OMNI)
+ #endif // USE_ADDITIVE_LIGHTING
+ 
+@@ -1876,7 +1938,7 @@
+ 		ref_normal = posonbox - box_offset.xyz;
+ 	}
+ 
+-	reflection.rgb = srgb_to_linear(textureLod(reflection_map, ref_normal, roughness * MAX_ROUGHNESS_LOD).rgb);
++	reflection.rgb = textureLod(reflection_map, ref_normal, roughness * MAX_ROUGHNESS_LOD).rgb;
+ 
+ 	if (exterior) {
+ 		reflection.rgb = mix(skybox, reflection.rgb, blend);
+@@ -1892,7 +1954,7 @@
+ 		vec4 ambient_out;
+ 		vec3 amb_normal = (local_matrix * vec4(normal, 0.0)).xyz;
+ 
+-		ambient_out.rgb = srgb_to_linear(textureLod(reflection_map, amb_normal, MAX_ROUGHNESS_LOD).rgb);
++		ambient_out.rgb = textureLod(reflection_map, amb_normal, MAX_ROUGHNESS_LOD).rgb;
+ 		if (exterior) {
+ 			ambient_out.rgb = mix(ambient, ambient_out.rgb, blend);
+ 		}
+@@ -2186,8 +2248,6 @@
+ #endif // !FOG_DISABLED
+ 
+ 	// Convert colors to linear
+-	albedo = srgb_to_linear(albedo);
+-	emission = srgb_to_linear(emission);
+ 	// TODO Backlight and transmittance when used
+ #ifndef MODE_UNSHADED
+ 	vec3 f0 = F0(metallic, specular, albedo);
+@@ -2219,7 +2279,6 @@
+ 		float horizon = min(1.0 + dot(ref_vec, normal), 1.0);
+ 		ref_vec = mat3(scene_data_block.data.radiance_inverse_xform) * ref_vec;
+ 		specular_light = textureLod(radiance_map, ref_vec, sqrt(roughness) * RADIANCE_MAX_LOD).rgb;
+-		specular_light = srgb_to_linear(specular_light);
+ 		specular_light *= horizon * horizon;
+ 		specular_light *= scene_data_block.data.ambient_light_color_energy.a;
+ 	}
+@@ -2264,7 +2323,6 @@
+ 		if (scene_data_block.data.use_ambient_cubemap) {
+ 			vec3 ambient_dir = mat3(scene_data_block.data.radiance_inverse_xform) * normal;
+ 			vec3 cubemap_ambient = textureLod(radiance_map, ambient_dir, RADIANCE_MAX_LOD).rgb;
+-			cubemap_ambient = srgb_to_linear(cubemap_ambient);
+ 			ambient_light = mix(ambient_light, cubemap_ambient * scene_data_block.data.ambient_light_color_energy.a, scene_data_block.data.ambient_color_sky_mix);
+ 		}
+ #endif // USE_RADIANCE_MAP
+@@ -2361,6 +2419,7 @@
+ #endif // !AMBIENT_LIGHT_DISABLED
+ 
+ 	// convert ao to direct light ao
++	float material_ao = ao;
+ 	ao = mix(1.0, ao, ao_light_affect);
+ #ifndef AMBIENT_LIGHT_DISABLED
+ 	{
+@@ -2534,6 +2593,16 @@
+ 
+ 	frag_color = vec4(diffuse_light + specular_light, alpha);
+ 	frag_color.rgb += emission + ambient_light;
++#if !defined(ALPHA_USED) || defined(ALPHA_SCISSOR_USED) || defined(ALPHA_HASH_USED)
++	// How strongly screen space occlusion below the material's own AO darkens this pixel, as min(ao, ssao) does in
++	// Forward+. Read back by the post pass.
++	{
++		vec3 luma = vec3(0.3333);
++		float direct_scale = max(ao, 0.05); // Already mixed with ao_light_affect.
++		float own_ao = max(material_ao, 0.05);
++		frag_color.a = clamp((dot(ambient_light, luma) / own_ao + ao_light_affect * dot(frag_color.rgb - ambient_light - emission, luma) / direct_scale) / max(dot(frag_color.rgb, luma), 1e-5), 0.0, 4.0);
++	}
++#endif
+ #endif //!MODE_UNSHADED
+ 
+ #ifndef FOG_DISABLED
+@@ -2546,9 +2615,8 @@
+ 	// Tonemap before writing as we are writing to an sRGB framebuffer
+ 	frag_color.rgb *= exposure;
+ #ifdef APPLY_TONEMAPPING
+-	frag_color.rgb = apply_tonemapping(frag_color.rgb);
++	frag_color.rgb = linear_to_srgb(apply_tonemapping(frag_color.rgb));
+ #endif
+-	frag_color.rgb = linear_to_srgb(frag_color.rgb);
+ 
+ #else // !BASE_PASS
+ 	frag_color = vec4(0.0, 0.0, 0.0, alpha);
+@@ -2590,106 +2658,63 @@
+ 	if (lightmap_shadowmask_mode != SHADOWMASK_MODE_ONLY) {
+ #endif
+ 
++// Only the cascades that are needed get sampled; all lookups use an explicit LOD, so branching is safe.
++		vec3 shadow_light = normalize(directional_lights[directional_shadow_index].direction);
++
+ // Orthogonal shadows
+ #if !defined(LIGHT_USE_PSSM2) && !defined(LIGHT_USE_PSSM4)
+-		directional_shadow = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord);
++		directional_shadow = sample_directional_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, directional_shadows[directional_shadow_index].shadow_matrix1, shadow_coord, shadow_light);
+ #endif // !defined(LIGHT_USE_PSSM2) && !defined(LIGHT_USE_PSSM4)
+ 
+-// PSSM2 shadows
+-#ifdef LIGHT_USE_PSSM2
++// PSSM2 and PSSM4 shadows
++#if defined(LIGHT_USE_PSSM2) || defined(LIGHT_USE_PSSM4)
+ 		float depth_z = -vertex.z;
+ 		vec4 light_split_offsets = directional_shadows[directional_shadow_index].shadow_split_offsets;
+-		//take advantage of prefetch
+-		float shadow1 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord);
+-		float shadow2 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord2);
+-
+-		if (depth_z < light_split_offsets.y) {
+-
+-#ifdef LIGHT_USE_PSSM_BLEND
+-			float directional_shadow2 = 1.0;
+-			float pssm_blend = 0.0;
+-			bool use_blend = true;
+-#endif
+-			if (depth_z < light_split_offsets.x) {
+-				directional_shadow = shadow1;
+-
+-#ifdef LIGHT_USE_PSSM_BLEND
+-				directional_shadow2 = shadow2;
+-				pssm_blend = smoothstep(0.0, light_split_offsets.x, depth_z);
+-#endif
+-			} else {
+-				directional_shadow = shadow2;
+-#ifdef LIGHT_USE_PSSM_BLEND
+-				use_blend = false;
+-#endif
+-			}
+-#ifdef LIGHT_USE_PSSM_BLEND
+-			if (use_blend) {
+-				directional_shadow = mix(directional_shadow, directional_shadow2, pssm_blend);
+-			}
++#ifdef LIGHT_USE_PSSM4
++		const int last_split = 3;
++#else
++		const int last_split = 1;
+ #endif
++		int split = 0;
++		while (split <= last_split && depth_z >= light_split_offsets[split]) {
++			split++;
+ 		}
+-
+-#endif //LIGHT_USE_PSSM2
+-// PSSM4 shadows
+-#ifdef LIGHT_USE_PSSM4
+-		float depth_z = -vertex.z;
+-		vec4 light_split_offsets = directional_shadows[directional_shadow_index].shadow_split_offsets;
+-
+-		float shadow1 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord);
+-		float shadow2 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord2);
+-		float shadow3 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord3);
+-		float shadow4 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord4);
+-
+-		if (depth_z < light_split_offsets.w) {
++		if (split <= last_split) {
+ #ifdef LIGHT_USE_PSSM_BLEND
+-			float directional_shadow2 = 1.0;
+-			float pssm_blend = 0.0;
+-			bool use_blend = true;
+-#endif
+-			if (depth_z < light_split_offsets.y) {
+-				if (depth_z < light_split_offsets.x) {
+-					directional_shadow = shadow1;
+-
+-#ifdef LIGHT_USE_PSSM_BLEND
+-					directional_shadow2 = shadow2;
+-
+-					pssm_blend = smoothstep(0.0, light_split_offsets.x, depth_z);
+-#endif
++			// Blend over the last tenth of each cascade, as Forward+ does.
++			float pssm_blend = split < last_split ? smoothstep(light_split_offsets[split] * 0.9, light_split_offsets[split], depth_z) : 0.0;
++			int first = split;
++			int second = pssm_blend > 0.0 ? split + 1 : split;
++			for (int c = first; c <= second; c++) {
++#else
++			{
++				int c = split;
++#endif
++				float value;
++				if (c == 0) {
++					value = sample_directional_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, directional_shadows[directional_shadow_index].shadow_matrix1, shadow_coord, shadow_light);
++				} else if (c == 1) {
++					value = sample_directional_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, directional_shadows[directional_shadow_index].shadow_matrix2, shadow_coord2, shadow_light);
++				}
++#ifdef LIGHT_USE_PSSM4
++				else if (c == 2) {
++					value = sample_directional_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, directional_shadows[directional_shadow_index].shadow_matrix3, shadow_coord3, shadow_light);
+ 				} else {
+-					directional_shadow = shadow2;
+-
+-#ifdef LIGHT_USE_PSSM_BLEND
+-					directional_shadow2 = shadow3;
+-
+-					pssm_blend = smoothstep(light_split_offsets.x, light_split_offsets.y, depth_z);
+-#endif
++					value = sample_directional_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, directional_shadows[directional_shadow_index].shadow_matrix4, shadow_coord4, shadow_light);
++				}
++#else
++				else {
++					value = 1.0;
+ 				}
+-			} else {
+-				if (depth_z < light_split_offsets.z) {
+-					directional_shadow = shadow3;
+-
+-#if defined(LIGHT_USE_PSSM_BLEND)
+-					directional_shadow2 = shadow4;
+-					pssm_blend = smoothstep(light_split_offsets.y, light_split_offsets.z, depth_z);
+ #endif
+-
+-				} else {
+-					directional_shadow = shadow4;
+-
+-#if defined(LIGHT_USE_PSSM_BLEND)
+-					use_blend = false;
++#ifdef LIGHT_USE_PSSM_BLEND
++				directional_shadow = c == first ? value : mix(directional_shadow, value, pssm_blend);
++#else
++				directional_shadow = value;
+ #endif
+-				}
+-			}
+-#if defined(LIGHT_USE_PSSM_BLEND)
+-			if (use_blend) {
+-				directional_shadow = mix(directional_shadow, directional_shadow2, pssm_blend);
+ 			}
+-#endif
+ 		}
+-
+-#endif //LIGHT_USE_PSSM4
++#endif // LIGHT_USE_PSSM2 || LIGHT_USE_PSSM4
+ 
+ #ifdef USE_LIGHTMAP
+ 		if (lightmap_shadowmask_mode == SHADOWMASK_MODE_REPLACE) {
+@@ -2818,9 +2843,8 @@
+ 	// Tonemap before writing as we are writing to an sRGB framebuffer
+ 	additive_light_color *= exposure;
+ #ifdef APPLY_TONEMAPPING
+-	additive_light_color = apply_tonemapping(additive_light_color);
++	additive_light_color = linear_to_srgb(apply_tonemapping(additive_light_color));
+ #endif
+-	additive_light_color = linear_to_srgb(additive_light_color);
+ 
+ 	frag_color.rgb += additive_light_color;
+ #endif // USE_ADDITIVE_LIGHTING
+diff -urN a/drivers/gles3/shaders/sky.glsl b/drivers/gles3/shaders/sky.glsl
+--- a/drivers/gles3/shaders/sky.glsl
++++ b/drivers/gles3/shaders/sky.glsl
+@@ -72,6 +72,11 @@
+ 
+ #define DIRECTIONAL_LIGHT_ENABLED uint(1 << 0)
+ 
++// source_color textures are sampled raw in OpenGL; decode them so materials work in linear space like Forward+.
++vec4 tex_srgb_to_linear(vec4 c) {
++	return vec4(mix(pow((c.rgb + vec3(0.055)) * (1.0 / 1.055), vec3(2.4)), c.rgb * (1.0 / 12.92), lessThan(c.rgb, vec3(0.04045))), c.a);
++}
++
+ /* clang-format off */
+ 
+ #ifdef MATERIAL_UNIFORMS_USED
+@@ -146,7 +151,7 @@
+ 		vec4 sun_scatter = vec4(0.0);
+ 		float sun_total = 0.0;
+ 		for (uint i = 0u; i < directional_light_count; i++) {
+-			vec3 light_color = srgb_to_linear(directional_lights.data[i].color_size.xyz) * directional_lights.data[i].direction_energy.w;
++			vec3 light_color = directional_lights.data[i].color_size.xyz * directional_lights.data[i].direction_energy.w;
+ 			float light_amount = pow(max(dot(view, directional_lights.data[i].direction_energy.xyz), 0.0), 8.0) * M_PI;
+ 			fog_color += light_color * light_amount * fog_sun_scatter;
+ 		}
+@@ -246,8 +251,6 @@
+ 
+ 	color *= sky_energy_multiplier;
+ 
+-	// Convert to Linear for tonemapping so color matches scene shader better
+-	color = srgb_to_linear(color);
+ 
+ #if !defined(DISABLE_FOG) && !defined(USE_CUBEMAP_PASS)
+ 
+@@ -263,11 +266,12 @@
+ 
+ #endif // DISABLE_FOG
+ 
++#ifndef USE_CUBEMAP_PASS
+ 	color *= exposure;
++#endif
+ #ifdef APPLY_TONEMAPPING
+-	color = apply_tonemapping(color);
++	color = linear_to_srgb(apply_tonemapping(color));
+ #endif
+-	color = linear_to_srgb(color);
+ 
+ 	frag_color.rgb = color * luminance_multiplier;
+ 	frag_color.a = alpha;
+diff -urN a/drivers/gles3/storage/material_storage.cpp b/drivers/gles3/storage/material_storage.cpp
+--- a/drivers/gles3/storage/material_storage.cpp
++++ b/drivers/gles3/storage/material_storage.cpp
+@@ -714,7 +714,7 @@
+ 	RS::CanvasItemTextureFilter::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, // ShaderLanguage::TextureFilter::FILTER_DEFAULT,
+ };
+ 
+-void MaterialData::update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size) {
++void MaterialData::update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size, bool p_use_linear_color) {
+ 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+ 	bool uses_global_buffer = false;
+ 
+@@ -765,11 +765,30 @@
+ 
+ 		if (V) {
+ 			//user provided
+-			_fill_std140_variant_ubo_value(E.value.type, E.value.array_size, V->value, data);
++			Variant value = V->value;
++			if (p_use_linear_color && E.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SOURCE_COLOR) {
++				if (value.get_type() == Variant::COLOR) {
++					value = Color(value).srgb_to_linear();
++				} else if (value.get_type() == Variant::VECTOR3) {
++					Vector3 c = value;
++					value = Color(c.x, c.y, c.z).srgb_to_linear();
++				} else if (value.get_type() == Variant::VECTOR4) {
++					Vector4 c = value;
++					value = Color(c.x, c.y, c.z, c.w).srgb_to_linear();
++				}
++			}
++			_fill_std140_variant_ubo_value(E.value.type, E.value.array_size, value, data);
+ 
+ 		} else if (E.value.default_value.size()) {
+ 			//default value
+-			_fill_std140_ubo_value(E.value.type, E.value.default_value, data);
++			Vector<ShaderLanguage::Scalar> def = E.value.default_value;
++			if (p_use_linear_color && E.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SOURCE_COLOR && (E.value.type == ShaderLanguage::TYPE_VEC3 || E.value.type == ShaderLanguage::TYPE_VEC4) && def.size() >= 3) {
++				Color c = Color(def[0].real, def[1].real, def[2].real).srgb_to_linear();
++				for (int i = 0; i < 3; i++) {
++					def.write[i].real = c.components[i];
++				}
++			}
++			_fill_std140_ubo_value(E.value.type, def, data);
+ 			//value=E.value.default_value;
+ 		} else {
+ 			//zero because it was not provided
+@@ -1100,7 +1119,7 @@
+ 
+ 	//check whether buffer changed
+ 	if (p_uniform_dirty && ubo_data.size()) {
+-		update_uniform_buffer(p_uniforms, p_uniform_offsets, p_parameters, ubo_data.ptrw(), ubo_data.size());
++		update_uniform_buffer(p_uniforms, p_uniform_offsets, p_parameters, ubo_data.ptrw(), ubo_data.size(), p_is_3d_shader_type);
+ 		glBindBuffer(GL_UNIFORM_BUFFER, uniform_buffer);
+ 		glBufferData(GL_UNIFORM_BUFFER, ubo_data.size(), ubo_data.ptrw(), GL_DYNAMIC_DRAW);
+ 		glBindBuffer(GL_UNIFORM_BUFFER, 0);
+@@ -1371,6 +1390,7 @@
+ 		actions.usage_defines["LIGHT_VERTEX"] = "#define LIGHT_VERTEX_USED\n";
+ 		actions.usage_defines["Z_CLIP_SCALE"] = "#define Z_CLIP_SCALE_USED\n";
+ 
++		actions.usage_defines["ALPHA"] = "#define ALPHA_USED\n";
+ 		actions.usage_defines["ALPHA_SCISSOR_THRESHOLD"] = "#define ALPHA_SCISSOR_USED\n";
+ 		actions.usage_defines["ALPHA_HASH_SCALE"] = "#define ALPHA_HASH_USED\n";
+ 		actions.usage_defines["ALPHA_ANTIALIASING_EDGE"] = "#define ALPHA_ANTIALIASING_EDGE_USED\n";
+@@ -1424,6 +1444,7 @@
+ 		actions.default_repeat = ShaderLanguage::REPEAT_ENABLE;
+ 
+ 		actions.apply_luminance_multiplier = true; // apply luminance multiplier to screen texture
++		actions.linear_textures = true;
+ 		actions.check_multiview_samplers = RasterizerGLES3::get_singleton()->is_xr_enabled();
+ 		actions.global_buffer_array_variable = "global_shader_uniforms";
+ 		actions.instance_uniform_index_variable = "instance_offset";
+@@ -1546,6 +1567,7 @@
+ 
+ 		actions.global_buffer_array_variable = "global_shader_uniforms";
+ 
++		actions.linear_textures = true;
+ 		shaders.compiler_sky.initialize(actions);
+ 	}
+ }
+diff -urN a/drivers/gles3/storage/material_storage.h b/drivers/gles3/storage/material_storage.h
+--- a/drivers/gles3/storage/material_storage.h
++++ b/drivers/gles3/storage/material_storage.h
+@@ -84,7 +84,7 @@
+ /* Material structs */
+ 
+ struct MaterialData {
+-	void update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size);
++	void update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size, bool p_use_linear_color);
+ 	void update_textures(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, HashMap<int, RID>> &p_default_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, RID *p_textures, bool p_use_linear_color);
+ 
+ 	virtual void set_render_priority(int p_priority) = 0;
+diff -urN a/drivers/gles3/storage/render_scene_buffers_gles3.cpp b/drivers/gles3/storage/render_scene_buffers_gles3.cpp
+--- a/drivers/gles3/storage/render_scene_buffers_gles3.cpp
++++ b/drivers/gles3/storage/render_scene_buffers_gles3.cpp
+@@ -121,7 +121,6 @@
+ }
+ 
+ void RenderSceneBuffersGLES3::configure(const RenderSceneBuffersConfiguration *p_config) {
+-	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+ 	GLES3::Config *config = GLES3::Config::get_singleton();
+ 
+ 	free_render_buffer_data();
+@@ -134,7 +133,7 @@
+ 	//anisotropic_filtering_level = p_config->get_anisotropic_filtering_level();
+ 	render_target = p_config->get_render_target();
+ 	msaa3d.mode = p_config->get_msaa_3d();
+-	//screen_space_aa = p_config->get_screen_space_aa();
++	use_fxaa = p_config->get_screen_space_aa() == RS::VIEWPORT_SCREEN_SPACE_AA_FXAA;
+ 	//use_debanding = p_config->get_use_debanding();
+ 	view_count = config->multiview_supported ? p_config->get_view_count() : 1;
+ 
+@@ -142,10 +141,10 @@
+ 
+ 	// Get color format data from our render target so we match those
+ 	if (render_target.is_valid()) {
+-		color_internal_format = texture_storage->render_target_get_color_internal_format(render_target);
+-		color_format = texture_storage->render_target_get_color_format(render_target);
+-		color_type = texture_storage->render_target_get_color_type(render_target);
+-		color_format_size = texture_storage->render_target_get_color_format_size(render_target);
++		color_internal_format = GL_RGBA16F;
++		color_format = GL_RGBA;
++		color_type = GL_HALF_FLOAT;
++		color_format_size = 8;
+ 	} else {
+ 		// reflection probe? or error?
+ 		color_internal_format = GL_RGBA8;
+@@ -163,7 +162,6 @@
+ 		scaling_3d_mode = RS::VIEWPORT_SCALING_3D_MODE_OFF;
+ 	} else if (scaling_3d_mode != RS::VIEWPORT_SCALING_3D_MODE_OFF && scaling_3d_mode != RS::VIEWPORT_SCALING_3D_MODE_BILINEAR) {
+ 		// We only support bilinear scaling atm.
+-		WARN_PRINT_ONCE("GLES only supports bilinear scaling.");
+ 		scaling_3d_mode = RS::VIEWPORT_SCALING_3D_MODE_BILINEAR;
+ 	}
+ 
+@@ -562,6 +560,42 @@
+ 	apply_color_adjustments_in_post = p_apply_in_post;
+ }
+ 
++void RenderSceneBuffersGLES3::check_ao_buffers() {
++	if (ao.color[0] != 0) {
++		return;
++	}
++	ao.size = Size2i((internal_size.x + 1) >> 1, (internal_size.y + 1) >> 1);
++	glGenTextures(2, ao.color);
++	glGenFramebuffers(2, ao.fbo);
++	glActiveTexture(GL_TEXTURE0);
++	for (int i = 0; i < 2; i++) {
++		glBindTexture(GL_TEXTURE_2D, ao.color[i]);
++		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, ao.size.x, ao.size.y, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		GLES3::Utilities::get_singleton()->texture_allocated_data(ao.color[i], ao.size.x * ao.size.y * 4, "Ambient occlusion buffer");
++		glBindFramebuffer(GL_FRAMEBUFFER, ao.fbo[i]);
++		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ao.color[i], 0);
++	}
++	glBindTexture(GL_TEXTURE_2D, 0);
++	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
++}
++
++void RenderSceneBuffersGLES3::_clear_ao_buffers() {
++	for (int i = 0; i < 2; i++) {
++		if (ao.fbo[i] != 0) {
++			glDeleteFramebuffers(1, &ao.fbo[i]);
++			ao.fbo[i] = 0;
++		}
++		if (ao.color[i] != 0) {
++			GLES3::Utilities::get_singleton()->texture_free_data(ao.color[i]);
++			ao.color[i] = 0;
++		}
++	}
++}
++
+ void RenderSceneBuffersGLES3::check_glow_buffers() {
+ 	if (glow.levels[0].color != 0) {
+ 		// already have these setup..
+@@ -629,6 +663,7 @@
+ 	_clear_intermediate_buffers();
+ 	_clear_back_buffers();
+ 	_clear_glow_buffers();
++	_clear_ao_buffers();
+ }
+ 
+ GLuint RenderSceneBuffersGLES3::get_render_fbo() {
+diff -urN a/drivers/gles3/storage/render_scene_buffers_gles3.h b/drivers/gles3/storage/render_scene_buffers_gles3.h
+--- a/drivers/gles3/storage/render_scene_buffers_gles3.h
++++ b/drivers/gles3/storage/render_scene_buffers_gles3.h
+@@ -86,12 +86,21 @@
+ 		GLES3::Glow::GLOWLEVEL levels[4];
+ 	} glow;
+ 
++	// Half resolution occlusion buffers.
++	struct AO {
++		GLuint color[2] = { 0, 0 };
++		GLuint fbo[2] = { 0, 0 };
++		Size2i size;
++	} ao;
++	bool use_fxaa = false;
++
+ private:
+ 	void _check_render_buffers();
+ 	void _clear_msaa3d_buffers();
+ 	void _clear_intermediate_buffers();
+ 	void _clear_back_buffers();
+ 	void _clear_glow_buffers();
++	void _clear_ao_buffers();
+ 
+ 	void _rt_attach_textures(GLuint p_color, GLuint p_depth, GLsizei p_samples, uint32_t p_view_count, bool p_depth_has_stencil);
+ 	GLuint _rt_get_cached_fbo(GLuint p_color, GLuint p_depth, GLsizei p_samples, uint32_t p_view_count);
+@@ -112,6 +121,9 @@
+ 
+ 	void check_backbuffer(bool p_need_color, bool p_need_depth); // Check if we need to initialize our backbuffer.
+ 	void check_glow_buffers(); // Check if we need to initialize our glow buffers.
++	void check_ao_buffers();
++	const AO &get_ao_buffers() const { return ao; }
++	bool get_use_fxaa() const { return use_fxaa; }
+ 
+ 	GLuint get_render_fbo();
+ 	GLuint get_msaa3d_fbo() {
+diff -urN a/platform/web/js/libs/library_godot_display.js b/platform/web/js/libs/library_godot_display.js
+--- a/platform/web/js/libs/library_godot_display.js
++++ b/platform/web/js/libs/library_godot_display.js
+@@ -213,12 +213,16 @@
+ 		},
+ 		lockPointer: function () {
+ 			const canvas = GodotConfig.canvas;
+-			if (canvas.requestPointerLock) {
++			if (window['RS']) {
++				window['RS']['lock']();
++			} else if (canvas.requestPointerLock) {
+ 				canvas.requestPointerLock();
+ 			}
+ 		},
+ 		releasePointer: function () {
+-			if (document.exitPointerLock) {
++			if (window['RS']) {
++				window['RS']['unlock']();
++			} else if (document.exitPointerLock) {
+ 				document.exitPointerLock();
+ 			}
+ 		},
+diff -urN a/platform/web/js/libs/library_godot_input.js b/platform/web/js/libs/library_godot_input.js
+--- a/platform/web/js/libs/library_godot_input.js
++++ b/platform/web/js/libs/library_godot_input.js
+@@ -525,8 +525,10 @@
+ 			const rect = canvas.getBoundingClientRect();
+ 			const pos = GodotInput.computePosition(evt, rect);
+ 			// Scale movement
+-			const rw = canvas.width / rect.width;
+-			const rh = canvas.height / rect.height;
++			// While the pointer is locked the browser reports device counts: do not scale them by the pixel ratio.
++			const locked = document.pointerLockElement === canvas;
++			const rw = locked ? 1 : canvas.width / rect.width;
++			const rh = locked ? 1 : canvas.height / rect.height;
+ 			const rel_pos_x = evt.movementX * rw;
+ 			const rel_pos_y = evt.movementY * rh;
+ 			const modifiers = GodotInput.getModifiers(evt);
+diff -urN a/platform/web/js/libs/library_godot_os.js b/platform/web/js/libs/library_godot_os.js
+--- a/platform/web/js/libs/library_godot_os.js
++++ b/platform/web/js/libs/library_godot_os.js
+@@ -221,7 +221,7 @@
+ 				}
+ 				FS.mkdirTree(dir);
+ 			}
+-			FS.writeFile(path, new Uint8Array(buffer));
++			FS.writeFile(path, buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer), { 'canOwn': true });
+ 		},
+ 	},
+ };
+diff -urN a/servers/rendering/shader_compiler.cpp b/servers/rendering/shader_compiler.cpp
+--- a/servers/rendering/shader_compiler.cpp
++++ b/servers/rendering/shader_compiler.cpp
+@@ -1171,6 +1171,7 @@
+ 					bool is_radiance_texture = false;
+ 					bool texture_func_no_uv = false;
+ 					bool texture_func_returns_data = false;
++					bool decode_srgb = false;
+ 
+ 					if (onode->op == SL::OP_STRUCT) {
+ 						code += _mkid(vnode->name);
+@@ -1347,6 +1348,7 @@
+ 									if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SCREEN_TEXTURE) {
+ 										is_screen_texture = true;
+ 									}
++									decode_srgb = actions.linear_textures && u.use_color;
+ 								}
+ 
+ 								code += node_code;
+@@ -1374,6 +1376,9 @@
+ 							code = "(" + code + " * vec4(vec3(sc_luminance_multiplier()), 1.0))";
+ 						}
+ 					}
++					if (decode_srgb && !texture_func_returns_data) {
++						code = "tex_srgb_to_linear(" + code + ")";
++					}
+ 					if (is_normal_roughness_texture && !texture_func_returns_data) {
+ 						code = "normal_roughness_compatibility(" + code + ")";
+ 					}
+diff -urN a/servers/rendering/shader_compiler.h b/servers/rendering/shader_compiler.h
+--- a/servers/rendering/shader_compiler.h
++++ b/servers/rendering/shader_compiler.h
+@@ -102,6 +102,7 @@
+ 		uint32_t base_varying_index = 0;
+ 		bool apply_luminance_multiplier = false;
+ 		bool check_multiview_samplers = false;
++		bool linear_textures = false; // Compatibility: decode source_color textures in the shader.
+ 	};
+ 
+ private:

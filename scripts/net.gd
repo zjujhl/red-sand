@@ -25,7 +25,7 @@ enum Mode { OFF, HOST, CLIENT }
 
 var mode := Mode.OFF
 var version: String = ProjectSettings.get_setting("application/config/version")
-var peer: ENetMultiplayerPeer
+var peer: MultiplayerPeer  # Windows 版为 ENet；网页版为 RtcPeer
 var port := PORT
 var lobby := {}            # {room, map, dm, minutes, per_team, diff, bots, started, players:[{peer, name, team, ready, ping}]}
 var rooms := {}            # "ip:port" -> {ip, port, room, map, dm, n, started, v, t}
@@ -112,31 +112,37 @@ func _unique(n: String) -> String:
 ## 返回空串表示成功
 func open_room() -> String:
 	close()
-	peer = ENetMultiplayerPeer.new()
-	var err := ERR_CANT_CREATE
-	for i in 5:
-		port = PORT + i
-		err = peer.create_server(port, 32, 3)       # 多留空位，未报到的连接不至于占满房间
-		if err == OK:
-			break
-	if err != OK:
-		peer = null
-		return "无法创建房间：端口 %d 被占用" % PORT
+	if Web.on:
+		peer = RtcPeer.make(1)
+	else:
+		var e := ENetMultiplayerPeer.new()
+		var err := ERR_CANT_CREATE
+		for i in 5:
+			port = PORT + i
+			err = e.create_server(port, 32, 3)       # 多留空位，未报到的连接不至于占满房间
+			if err == OK:
+				break
+		if err != OK:
+			return "无法创建房间：端口 %d 被占用" % PORT
+		peer = e
 	peer.peer_connected.connect(_on_link)
 	peer.peer_disconnected.connect(_on_gone)
 	mode = Mode.HOST
 	var n := clean_name(Settings.player_name)
 	lobby = {room = n + " 的房间", map = Settings.map_id, dm = Settings.net_dm, first_to = Settings.first_to, minutes = Settings.dm_minutes, per_team = Settings.bots_per_team, diff = Settings.difficulty,
 		bots = Settings.net_bots, started = false, players = [{peer = 1, name = n, team = mini(Settings.team, 1), ready = true, ping = 0}]}
-	_udp = PacketPeerUDP.new()
-	for p in FIND_PORTS:
-		if _udp.bind(p) == OK:
-			break
+	if not Web.on:
+		_udp = PacketPeerUDP.new()
+		for p in FIND_PORTS:
+			if _udp.bind(p) == OK:
+				break
 	lobby_changed.emit()
 	return ""
 
 func join_room(address: String) -> String:
 	close()
+	if Web.on:
+		return _join_code(address)
 	address = address.strip_edges().replace("：", ":")
 	var at := address.split(":")
 	var p := PORT
@@ -146,20 +152,33 @@ func join_room(address: String) -> String:
 		p = int(at[1])
 	if at.size() > 2 or not at[0].is_valid_ip_address():
 		return "请输入房主的 IP 地址，例如 192.168.1.5"
-	peer = ENetMultiplayerPeer.new()
-	if peer.create_client(at[0], p, 3) != OK:
-		peer = null
+	var e := ENetMultiplayerPeer.new()
+	if e.create_client(at[0], p, 3) != OK:
 		return "无法连接 " + address
+	peer = e
+	joined_ip = at[0]
+	_addr = address
+	_begin_join(12.0)            # 房主可能正在载入地图，几秒内答不了话
+	return ""
+
+## 网页版：填入房主发来的邀请码；随后把 my_code() 发回给房主，等他填入
+func _join_code(text: String) -> String:
+	var js := JavaScriptBridge.get_interface("RS_RTC")
+	var why := str(js.join(text))
+	if why != "":
+		return why
+	peer = RtcPeer.make(int(js.myId()))
+	_begin_join(900.0)
+	return ""
+
+func _begin_join(wait: float) -> void:
 	peer.peer_connected.connect(_on_link)
 	peer.peer_disconnected.connect(_on_gone)
 	mode = Mode.CLIENT
-	joined_ip = at[0]
-	_addr = address
 	retry_to = ""
 	refused = false
 	_greeted = false
-	_waiting = 12.0            # 房主可能正在载入地图，几秒内答不了话
-	return ""
+	_waiting = wait
 
 ## 离开或关闭房间
 func close() -> void:
@@ -168,14 +187,18 @@ func close() -> void:
 		if peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED and not _links.is_empty():
 			if mode == Mode.HOST:
 				_post(["bye", "房主关闭了房间"], 0)
-				peer.host.flush()
-				peer.refuse_new_connections = true
-			else:
-				peer.disconnect_peer(1)
 			peer.peer_connected.disconnect(_on_link)
 			peer.peer_disconnected.disconnect(_on_gone)
-			_old = peer
-			_old_t = 1.0
+			if peer is ENetMultiplayerPeer:
+				if mode == Mode.HOST:
+					peer.host.flush()
+					peer.refuse_new_connections = true
+				else:
+					peer.disconnect_peer(1)
+				_old = peer
+				_old_t = 1.0
+			else:
+				peer.close()
 		else:
 			peer.close()
 	peer = null
@@ -206,7 +229,9 @@ func _fail(why: String, again := "") -> void:
 func _on_link(id: int) -> void:
 	_links[id] = 0.0
 	_budget[id] = 60.0
-	var q := peer.get_peer(id)
+	if peer is not ENetMultiplayerPeer:
+		return
+	var q: ENetPacketPeer = peer.get_peer(id)
 	if q:
 		q.throttle_configure(5000, 2, 0)      # 延迟抖动时 ENet 默认会成批丢弃不可靠消息，快照就断了
 
@@ -215,7 +240,7 @@ func _on_gone(id: int) -> void:
 	_budget.erase(id)
 	_heard.erase(id)
 	if mode == Mode.CLIENT:
-		_fail.call_deferred("与房主的连接已断开", _addr if lobby.get("started", false) else "")
+		_fail.call_deferred("与房主的连接已断开", _addr if lobby.get("started", false) and not Web.on else "")
 		return
 	_drop.call_deferred(id)
 
@@ -293,7 +318,10 @@ func end_match() -> void:
 func _patience(id: int, long: bool) -> void:
 	if peer == null or not _links.has(id):
 		return
-	var q := peer.get_peer(id)
+	if peer is RtcPeer:
+		peer.patience(id, long)
+		return
+	var q: ENetPacketPeer = peer.get_peer(id)
 	if q:
 		if long:
 			q.set_timeout(64, 45000, 60000)
@@ -450,7 +478,7 @@ func _physics_process(dt: float) -> void:
 		if _waiting > 0.0:
 			_waiting -= dt
 			if _waiting <= 0.0 or st == MultiplayerPeer.CONNECTION_DISCONNECTED:
-				_fail("连接不上房主。请确认两台电脑在同一个网络，并且房主的防火墙允许了本游戏")
+				_fail("等了太久，没有连上房主。请重新要一张邀请码" if Web.on else "连接不上房主。请确认两台电脑在同一个网络，并且房主的防火墙允许了本游戏")
 				return
 	while peer and peer.get_available_packet_count() > 0:
 		var from := peer.get_packet_peer()
@@ -487,7 +515,7 @@ func _physics_process(dt: float) -> void:
 			_ping_t = 1.0
 			for p: Dictionary in lobby.players:
 				if _links.has(p.peer):
-					p.ping = int(peer.get_peer(p.peer).get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
+					p.ping = peer.rtt(p.peer) if peer is RtcPeer else int(peer.get_peer(p.peer).get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
 
 ## 房主：过大或过于频繁的消息直接丢弃
 func _allow(from: int, b: PackedByteArray) -> bool:
@@ -613,7 +641,7 @@ func _from_host(m: Array) -> void:
 # ---------- 搜索房间 ----------
 
 func start_find() -> void:
-	if mode != Mode.OFF:
+	if mode != Mode.OFF or Web.on:
 		return
 	stop_find()
 	_udp = PacketPeerUDP.new()

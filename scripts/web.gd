@@ -1,0 +1,60 @@
+extends Node
+## 网页版专用：素材包按地图下载、鼠标锁定、全屏。Windows 版里什么也不做。
+## 网页一侧的实现在 web/src/loader.js。
+
+var js: JavaScriptObject
+var on := false
+var first := ""             # 启动时已经载入的地图
+var _mounted := {}
+
+func _init() -> void:
+	if not OS.has_feature("web"):
+		return
+	js = JavaScriptBridge.get_interface("RS")
+	on = js != null
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("webmap="):
+			first = a.trim_prefix("webmap=")
+	if on:
+		_mount(first)
+
+func _mount(id: String) -> void:
+	for n: String in str(js.packs(id)).split(",", false):
+		if not _mounted.has(n):
+			_mounted[n] = ProjectSettings.load_resource_pack("/packs/%s.pck" % n)
+
+func has_map(id: String) -> bool:
+	return not on or str(js.status(id)) == ""
+
+## 提前开始下载，不等待
+func want(id: String) -> void:
+	if on:
+		js.setMap(id)
+		js.need(id)
+
+## 取得某张地图的素材；say 会不断收到进度文字。返回错误说明，成功为 ""
+func fetch(id: String, say: Callable) -> String:
+	if not on:
+		return ""
+	js.need(id)
+	while true:
+		var s := str(js.status(id))
+		if s == "":
+			break
+		if s.begins_with("!"):
+			return s.substr(1)
+		say.call(s)
+		await get_tree().process_frame
+	_mount(id)
+	js.setMap(id)
+	return ""
+
+## 鼠标锁定被浏览器解除（玩家按了 Esc、切走窗口）
+func lost_mouse() -> bool:
+	return on and bool(js.takeLost())
+
+func copy(text: String) -> void:
+	if on:
+		js.copy(text)
+	else:
+		DisplayServer.clipboard_set(text)

@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""拼出网页版的两种成品：网址版目录、单个 HTML 文件。
+
+用法：build.py 引擎目录（含 red-sand.js / red-sand.wasm.gz） 素材包目录 版本号 输出目录 [单文件输出路径]
+"""
+import base64, hashlib, json, os, re, shutil, sys
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+SRC = os.path.join(ROOT, 'web', 'src')
+
+
+def main():
+    engine, packs, version, out = sys.argv[1:5]
+    single = sys.argv[5] if len(sys.argv) > 5 else None
+    read = lambda *p: open(os.path.join(*p), encoding='utf-8').read()
+    raw = lambda *p: open(os.path.join(*p), 'rb').read()
+    index = json.load(open(os.path.join(packs, 'index.json')))
+    wasm = raw(engine, 'red-sand.wasm.gz')
+    name = 'engine-%s.bin' % hashlib.sha256(wasm).hexdigest()[:10]
+    cfg = dict(version=version, engine={'f': name, 'n': len(wasm)}, packs=index['packs'], maps=index['maps'],
+               worker=read(SRC, 'worker.js'), bc=base64.b64encode(raw(SRC, 'bc.wasm')).decode())
+    safe = lambda s: s.replace('</script', '<\\/script').replace('<!--', '<\\!--')
+    shell = read(SRC, 'shell.html')
+    total = {m: (sum(index['packs'][g]['n'] for g in ['base'] + l) + len(wasm)) / 1048576 for m, l in index['maps'].items()}
+
+    def page(f, **kv):
+        config = 'window.RS_CONFIG=' + json.dumps(dict(cfg, **kv), ensure_ascii=False, separators=(',', ':')) + ';'
+        parts = dict(ICON=base64.b64encode(raw(ROOT, 'assets', 'icon.png')).decode(), VERSION=version, ENGINE=safe(read(engine, 'red-sand.js')), CONFIG=safe(config),
+                     AUDIO=safe(read(SRC, 'audio.js')), RTC=safe(read(SRC, 'rtc.js')), LOADER=safe(read(SRC, 'loader.js')))
+        if kv.get('single'):
+            parts['TIP'] = '单文件版，素材都在这个文件里，不需要联网。'
+        else:
+            parts['TIP'] = '第一次打开约需下载 %d MB，之后会直接从浏览器缓存读取。' % (5 * round(max(total.values()) / 5 + .4))
+        # 逐段写出，避免在超长文本里做替换
+        for i, s in enumerate(re.split(r'%([A-Z]+)%', shell)):
+            if i % 2 == 0:
+                f.write(s.encode())
+            elif s == 'PACKS':
+                if kv.get('single'):
+                    for n, b in [(name, wasm)] + [(x['f'], raw(packs, x['f'])) for x in index['packs'].values()]:
+                        f.write(b'<script type="text/plain" data-pack="%s">' % n.encode() + base64.b64encode(b) + b'</script>\n')
+            else:
+                f.write(parts[s].encode())
+
+    os.makedirs(os.path.join(out, 'data'), exist_ok=True)
+    with open(os.path.join(out, 'index.html'), 'wb') as f:
+        page(f, root='data/')
+    open(os.path.join(out, 'data', name), 'wb').write(wasm)
+    for x in index['packs'].values():
+        shutil.copyfile(os.path.join(packs, x['f']), os.path.join(out, 'data', x['f']))
+    print('网址版 %.1f MB' % (sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs) / 1e6))
+    if single:
+        with open(single, 'wb') as f:
+            page(f, single=True, root='')
+        print('单文件版 %.1f MB' % (os.path.getsize(single) / 1e6))
+
+
+main()

@@ -24,7 +24,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=")
 		_args[kv[0]] = kv[1] if kv.size() > 1 else "1"
-	_load_map(Settings.map_id)
+	_load_map(Settings.map_id if Web.has_map(Settings.map_id) else Web.first)
 	Settings.changed.connect(func() -> void: map.apply_quality(Settings.quality))
 	menu_cam.fov = 60.0
 	menu_cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -54,8 +54,18 @@ func _ready() -> void:
 	_chat = _make_chat()
 	ui.add_child(_chat)
 	to_menu()
+	if Web.on:
+		_web_ready()
 	if _args.has("smoke"):
 		_smoke()
+
+## 网页版：画出第一帧之后再撤掉网页上的载入画面
+func _web_ready() -> void:
+	for i in 3:
+		await RenderingServer.frame_post_draw
+	Web.js.hide()
+	if bool(Web.js.hasInvite()):          # 从邀请链接打开
+		menu.show_lan()
 
 func _load_map(id: String) -> void:
 	if id == map_id:
@@ -69,12 +79,13 @@ func _load_map(id: String) -> void:
 	add_child(map)
 	move_child(map, 0)
 	map.build(Settings.quality)
-	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
-		map.environment.tonemap_exposure *= 0.55      # 备用渲染器的光照偏亮
 	_play_ambience()
 
 func _play_ambience() -> void:
 	if not amb.is_inside_tree() or not Sfx.enabled:
+		return
+	if Sfx.js:
+		Sfx.js.ambience(map.ambience(), -14.0)
 		return
 	amb.bus = "Air"
 	amb.stream = Sfx.stream(map.ambience())
@@ -111,7 +122,9 @@ func _make_loading() -> Control:
 func _begin(what: Callable) -> void:
 	if Settings.map_id != map_id:
 		_end_game()
-		await _load_with_cover(Settings.map_id)
+		var id := Settings.map_id
+		if not await _load_with_cover(id):
+			return
 		_loading.visible = false
 	what.call()
 
@@ -121,16 +134,29 @@ func _cover(text: String, can_leave := false) -> void:
 	_loading.visible = true
 	ui.move_child(_loading, -1)
 
-func _load_with_cover(id: String) -> void:
+func _load_with_cover(id: String) -> bool:
+	var title := ""
 	for m: Dictionary in GameMap.LIST:
 		if m.id == id:
-			_cover("正在载入 " + m.name + " …")
+			title = "正在载入 " + m.name + " …"
+	_cover(title)
+	if not Web.has_map(id):
+		var gen := _net_gen
+		var why: String = await Web.fetch(id, func(s: String) -> void: _loading.get_node("L").text = title + "\n" + s)
+		if gen != _net_gen:
+			return false
+		if why != "":
+			to_menu()
+			menu.show_error(why)
+			return false
+		_loading.get_node("L").text = title
 	get_tree().paused = false
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_load_map(id)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
+	return true
 
 func to_menu() -> void:
 	_net_gen += 1
@@ -153,6 +179,8 @@ func _end_game() -> void:
 	buy = null
 	pc = null
 	game = null
+	if Web.on:
+		Web.js.setPlaying(false)
 
 func start_practice() -> void:
 	start_match("practice")
@@ -189,6 +217,8 @@ func _enter() -> void:
 	add_child(pc)
 	pc.setup(game.player, game)
 	pc.on_spawn()
+	if Web.on:
+		Web.js.setPlaying(true)
 	hud = Hud.new()
 	hud.theme = UiKit.theme()
 	hud.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -218,7 +248,8 @@ func _net_begin() -> void:
 	_end_game()
 	menu.hide_menu()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	await _load_with_cover(id)
+	if not await _load_with_cover(id):
+		return
 	if gen != _net_gen or not Net.active():
 		return
 	_cover("等待其他玩家载入 …" if Net.is_host() else "等待房主 …", true)
@@ -400,6 +431,8 @@ func _input(ev: InputEvent) -> void:
 			buy.open()
 
 func _process(dt: float) -> void:
+	if Web.on and Web.lost_mouse() and game and game.state != Game.State.OVER and not menu.visible and not buy.visible and not _chat.visible:
+		_pause()
 	if game == null:
 		# 菜单背景：缓慢环绕小镇
 		_t += dt

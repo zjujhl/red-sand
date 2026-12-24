@@ -14,6 +14,7 @@ var _i2 := 0
 var enabled := true
 var muted := false                        # 联机回滚重算时不重复出声
 var spatial := true                       # 耳机模式；音箱模式只做左右声像
+var js: JavaScriptObject                  # 网页版：滤波与混响交给浏览器的音频线程（web/src/audio.js）
 
 class Voice:
 	var p := AudioStreamPlayer.new()
@@ -32,6 +33,12 @@ class Voice:
 	var stamp := 0
 	var on := true
 	var far := 0                          # 1 为远距离音色，-1 为与之搭配的近处音色
+	var id := 0
+	var web := []
+	var until := 0                        # 网页版：放完的时刻（毫秒）
+
+	func busy(web: bool) -> bool:
+		return Time.get_ticks_msec() < until if web else p.playing
 
 var _voices: Array[Voice] = []
 var _stamp := 0
@@ -40,6 +47,7 @@ var _verb_far: AudioEffectReverb
 var _dull: AudioEffectLowPassFilter
 var _air: AudioEffectLowPassFilter         # 环境音：进屋后变闷
 var _dazed := 0.0
+var _dull_on := false
 var _probe := PackedFloat32Array()
 var _probe_i := 0
 var _probe_t := 0.0
@@ -62,6 +70,18 @@ func _bus(n: String, send: String) -> int:
 func build() -> void:
 	enabled = true
 	if not _voices.is_empty():
+		return
+	_probe.resize(12)
+	_probe.fill(20.0)
+	if OS.has_feature("web"):
+		js = JavaScriptBridge.get_interface("RS_AUDIO")
+	if js:
+		for i in VOICES:
+			var v := Voice.new()
+			v.id = i
+			v.on = false
+			_voices.append(v)
+		volume(Settings.volume)
 		return
 	var lim := AudioEffectHardLimiter.new()       # 多人交火时不爆音
 	lim.ceiling_db = -0.5
@@ -102,8 +122,6 @@ func build() -> void:
 		v.p.bus = v.bus
 		add_child(v.p)
 		_voices.append(v)
-	_probe.resize(12)
-	_probe.fill(20.0)
 	for i in 16:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
@@ -126,6 +144,15 @@ func stream(n: String) -> AudioStream:
 			push_warning("缺少音效: " + n)
 	return _cache[n]
 
+func has(n: String) -> bool:
+	return js.has(n) if js else stream(n) != null
+
+func volume(v: float) -> void:
+	if js:
+		js.volume(v)
+	else:
+		AudioServer.set_bus_volume_db(0, linear_to_db(maxf(v, 0.0001)))
+
 ## 世界中的声音；做房主时同时发给其他人。radius 为大致可听半径（米）
 func at(n: String, pos: Vector3, radius := 30.0, db := 0.0, pitch_var := 0.04) -> void:
 	if muted:
@@ -138,8 +165,7 @@ func at(n: String, pos: Vector3, radius := 30.0, db := 0.0, pitch_var := 0.04) -
 func play(n: String, pos: Vector3, radius := 30.0, db := 0.0, pitch_var := 0.04) -> void:
 	if not enabled or muted:
 		return
-	var s := stream(n)
-	if s == null:
+	if not has(n):
 		return
 	var ear := _ear()
 	var d := ear.origin.distance_to(pos)
@@ -150,19 +176,18 @@ func play(n: String, pos: Vector3, radius := 30.0, db := 0.0, pitch_var := 0.04)
 		daze(0.9 - d / 16.0)
 	elif n == "bomb_explode":
 		daze(1.0 - d / 60.0)
-	var f := stream(n + "_far") if radius >= 100.0 else null
-	if f and d > 16.0:
-		_start(f, pos, radius, db, pitch, 1, ear)
+	if radius >= 100.0 and d > 16.0 and has(n + "_far"):
+		_start(n + "_far", pos, radius, db, pitch, 1, ear)
 		if d < 60.0:
-			_start(s, pos, radius, db, pitch, -1, ear)
+			_start(n, pos, radius, db, pitch, -1, ear)
 		return
-	_start(s, pos, radius, db, pitch, 0, ear)
+	_start(n, pos, radius, db, pitch, 0, ear)
 
-func _start(s: AudioStream, pos: Vector3, radius: float, db: float, pitch: float, far: int, ear: Transform3D) -> void:
+func _start(n: String, pos: Vector3, radius: float, db: float, pitch: float, far: int, ear: Transform3D) -> void:
 	# 先用空闲的，没有就顶掉最轻的；比正在响的都轻就不放了
 	var v: Voice = null
 	for x in _voices:
-		if not x.p.playing:
+		if not x.busy(js != null):
 			v = x
 			break
 	var loud := db + linear_to_db(maxf(_gain(ear.origin.distance_to(pos), radius), 0.0001))
@@ -181,7 +206,11 @@ func _start(s: AudioStream, pos: Vector3, radius: float, db: float, pitch: float
 	v.occ_to = occlusion(ear.origin, pos)
 	v.occ = v.occ_to
 	v.occ_t = 0.12
-	v.p.stream = s
+	if js:
+		_place(v, ear)
+		v.until = Time.get_ticks_msec() + int(js.play(v.id, n, pitch, _pack(v)) * 1000.0)
+		return
+	v.p.stream = stream(n)
 	v.p.pitch_scale = pitch
 	_place(v, ear)
 	_switch(v, true)
@@ -194,6 +223,9 @@ func _switch(v: Voice, on: bool) -> void:
 
 func ui(n: String, db := 0.0, pitch_var := 0.0) -> void:
 	if not enabled or muted:
+		return
+	if js:
+		js.ui(n, db, randf_range(1.0 - pitch_var, 1.0 + pitch_var))
 		return
 	var s := stream(n)
 	if s == null:
@@ -260,6 +292,10 @@ func _place(v: Voice, ear: Transform3D) -> void:
 		var k := smoothstep(16.0, 60.0, d)
 		db += linear_to_db(maxf(sqrt(k) if v.far > 0 else sqrt(1.0 - k), 0.001)) + (5.0 if v.far > 0 else 0.0)
 	v.loud = db
+	if js:
+		var shade: Array[float] = [c.shade if c.side > 0.0 else 0.0, c.shade if c.side < 0.0 else 0.0]
+		v.web = [db, clampf(fc, 300.0, 20000.0), c.itd[0], c.itd[1], c.db[0], c.db[1], shade[0], shade[1], c.eq[4], c.eq[5], c.eq[6], c.eq[7], c.eq[8], c.eq[9], 1 if d > 22.0 or v.occ > 0.6 else 0]
+		return
 	v.low.cutoff_hz = clampf(fc, 300.0, 20000.0)
 	for i in 10:
 		v.eq.set_band_gain_db(i, c.eq[i])
@@ -284,6 +320,9 @@ func _place(v: Voice, ear: Transform3D) -> void:
 	var bi := AudioServer.get_bus_index(v.bus)
 	if AudioServer.get_bus_send(bi) != StringName(send):
 		AudioServer.set_bus_send(bi, send)
+
+func _pack(v: Voice) -> String:
+	return ",".join(v.web.map(func(x: float) -> String: return String.num(x, 3)))
 
 # ---------- 环境 ----------
 
@@ -315,9 +354,10 @@ func _process(dt: float) -> void:
 	if _voices.is_empty():
 		return
 	var ear := _ear()
+	var out := ""
 	for v in _voices:
-		if not v.p.playing:
-			if v.on:
+		if not v.busy(js != null):
+			if v.on and js == null:
 				_switch(v, false)
 			continue
 		v.occ_t -= dt
@@ -326,12 +366,21 @@ func _process(dt: float) -> void:
 			v.occ_to = occlusion(ear.origin, v.pos)
 		v.occ = move_toward(v.occ, v.occ_to, dt * 6.0)
 		_place(v, ear)
+		if js:
+			out += "%d,%s;" % [v.id, _pack(v)]
+	if out != "":
+		js.update(out)
 	_probe_t -= dt
 	if _probe_t <= 0.0:
 		_probe_t = 0.04
 		_look(ear.origin)
 	_dazed = maxf(0.0, _dazed - dt / 2.6)
 	var on := _dazed > 0.01
+	if js:
+		if on or _dull_on:
+			js.dull(20000.0 * pow(0.03, minf(_dazed * 1.3, 1.0)))
+		_dull_on = on
+		return
 	if on != AudioServer.is_bus_effect_enabled(1, 0):
 		AudioServer.set_bus_effect_enabled(1, 0, on)
 	if on:
@@ -354,10 +403,15 @@ func _look(p: Vector3) -> void:
 		wall += minf(_probe[j], 30.0) / 8.0
 	room = lerpf(room, roof, 0.10)
 	span = lerpf(span, wall, 0.10)
-	_air.cutoff_hz = 20000.0 * pow(0.09, room)
 	var tight := clampf(1.0 - span / 26.0, 0.0, 1.0)       # 巷道比广场更有回响
 	var size := clampf(0.22 + span * 0.022 + 0.14 * room, 0.0, 0.92)
 	var wet := 0.025 + 0.05 * tight + 0.17 * room
+	var air := 20000.0 * pow(0.09, room)
+	if js:
+		if i % 3 == 0:
+			js.room(size, lerpf(0.75, 0.42, room), clampf(span * 5.8, 8.0, 120.0), lerpf(0.10, 0.25, tight), wet, wet * 1.9, air)
+		return
+	_air.cutoff_hz = air
 	for r: Array in [[_verb, 1.0], [_verb_far, 1.9]]:
 		var e: AudioEffectReverb = r[0]
 		e.room_size = size

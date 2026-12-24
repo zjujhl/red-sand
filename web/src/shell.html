@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>赤砂行动</title>
+<meta name="description" content="免费的第一人称爆破射击游戏，打开网页就能玩。">
+<link rel="icon" href="data:image/png;base64,%ICON%">
+<style>
+html,body{margin:0;height:100%;background:#0b0a09;overflow:hidden;color:#d8cfc2;font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif;user-select:none}
+canvas{display:block;outline:none;position:absolute;inset:0;width:100%;height:100%}
+#load{position:absolute;inset:0;z-index:2;background:radial-gradient(120% 90% at 50% 0%,#2a211a 0%,#14110e 55%,#0b0a09 100%);transition:opacity .6s}
+#load.gone{opacity:0;pointer-events:none}
+#in{position:absolute;left:8vw;bottom:14vh;width:min(560px,84vw)}
+h1{font-size:clamp(40px,6vw,76px);font-weight:700;letter-spacing:.06em;margin:0 0 .12em;color:#f0e6d6}
+#sub{font-size:17px;color:#a89b89;margin-bottom:42px}
+#track{height:3px;background:#3a322a;overflow:hidden}
+#bar{height:100%;background:#e0803a;transform:scaleX(0);transform-origin:0 50%;transition:transform .25s linear}
+#msg{margin-top:14px;font-size:15px;color:#b9ad9c;min-height:1.6em;line-height:1.6;font-variant-numeric:tabular-nums}
+#tip{margin-top:6px;font-size:14px;color:#7e7365;line-height:1.7}
+.err #track{display:none}.err #msg{font-size:18px;color:#f0b48a;user-select:text}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0"></canvas>
+<div id="load"><div id="in">
+<h1>赤砂行动</h1>
+<div id="sub">网页版 %VERSION%</div>
+<div id="track"><div id="bar"></div></div>
+<div id="msg">准备中</div>
+<div id="tip">%TIP%</div>
+</div></div>
+<noscript>请开启 JavaScript 后刷新页面。</noscript>
+%PACKS%
+<script>%ENGINE%</script>
+<script>%CONFIG%</script>
+<script>%AUDIO%</script>
+<script>%RTC%</script>
+<script>%LOADER%</script>
+</body>
+</html>
