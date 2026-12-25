@@ -26,7 +26,7 @@ func use(c: Character, i: int) -> void:
 	if i < 0 or i >= Expedition.TOOLS.size() or g.state != Game.State.LIVE:
 		return
 	var id: String = Expedition.TOOLS[i]
-	if id == "charge" and charges.any(func(q: Dictionary) -> bool: return q.by == c):
+	if id == "charge" and charges.any(_mine.bind(c)):
 		_blow(c)
 		return
 	if left.get(id, 0) <= 0:
@@ -84,10 +84,14 @@ func _charge(c: Character) -> bool:
 	g.tell("放好了，再按一次 [%s] 引爆" % Settings.key("cmd3") if c == g.player else "放好了，再按一次引爆", c)
 	return true
 
+## 自己放的，或者放的人已经倒下
+func _mine(q: Dictionary, c: Character) -> bool:
+	return q.by == c or not q.by.alive
+
 func _blow(c: Character) -> void:
 	c.set_meta("order_cd", g.clock + 0.4)
 	for q: Dictionary in charges.duplicate():
-		if q.by == c:
+		if _mine(q, c):
 			charges.erase(q)
 			_drop("charge", q.pos)
 			g.blast(q.pos, c, 260.0, 8.0)

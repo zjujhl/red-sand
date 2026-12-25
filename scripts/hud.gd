@@ -507,6 +507,8 @@ func _progress(c: Character, s: Vector2) -> void:
 
 func _chat(s: Vector2) -> void:
 	var y := s.y * 0.60
+	if game.xs:                      # 队员和道具多的时候往下让
+		y = maxf(y, 340.0 + game.xs.squad.size() * 44 + game.xs.tools.size() * 29)
 	for q: Dictionary in chat:
 		var a := clampf(q.t, 0.0, 1.0)
 		var w := _text(Vector2(30, y), q.who, 19, Color(_team_col(q.team), a))

@@ -848,6 +848,16 @@ func more() -> void:
 	tool("charge")
 	await ticks(2)
 	ok(not foe.alive and g.gear.charges.is_empty() and g.xs.things.is_empty() and g.gear.left.charge == 2, "再按一次引爆 %s %d 炸药 %s 人 %s 炸点 %s 玩家 %s" % [foe.alive, foe.hp, g.gear.charges, foe.global_position, at0, g.player.global_position])
+	mate(1).set_meta("order_cd", 0.0)
+	g.gear.use(mate(1), Expedition.TOOLS.find("charge"))
+	mate(1).alive = false
+	tool("charge")
+	await ticks(2)
+	mate(1).alive = true
+	ok(g.gear.charges.is_empty() and g.gear.left.charge == 1, "放的人倒下了，别人也能引爆")
+	mate(0).hp = 100
+	mate(1).hp = 100
+	mate(2).hp = 100
 	g.start_fire(990, "molly", PackedVector3Array([mate(0).global_position]), 5.0, g.chief)
 	await ticks(64)
 	ok(mate(0).hp == 100, "不怕火")
