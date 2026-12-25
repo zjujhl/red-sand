@@ -87,6 +87,28 @@ func _ready() -> void:
 			c.blind_t = 3.0                         # 队友自己看不见
 	await ticks(20)
 	ok(g.brain[0].info.any(func(x: Dictionary) -> bool: return x.c == e) and g.spotted.get(e, 0.0) > g.clock, "玩家看见的敌人进入队伍情报")
+	# --- 带包的人走一段后停下：队友等一会儿就自己先去 ---
+	await fresh(0, 1)
+	for c in g.chars:
+		c.has_bomb = c == g.player
+	g.brain[0].new_round()
+	g.time_left = 0.0
+	await ticks(4)
+	await walk(g.player, map.routes(0)[0][0], 2.5)
+	ok(g.brain[0].escort == g.player, "刚停下时还跟着")
+	await ticks(64 * 18)
+	ok(g.brain[0].escort == null and g.brain[0]._solo, "停久了队友先走")
+	# --- 去一个包点的路上经过另一个包点附近：不会误会 ---
+	for side in 2:
+		for way: Array in map.routes(side):
+			var nav := g.get_world_3d().navigation_map
+			var at: Vector3 = map.spawns(0)[0]
+			var wrong := false
+			for q: Vector3 in way:
+				for x in NavigationServer3D.map_get_path(nav, at, q, true):
+					wrong = wrong or g.brain[0]._near_site(x, 1 - side)
+				at = q
+			ok(not wrong and g.brain[0]._near_site(map.site_center(side), side), "去 %s 点的路上不会被当成打 %s 点" % ["AB"[side], "BA"[side]])
 	# --- 回防：先集合，再一起进，拆掉 ---
 	for side in 2:
 		await fresh(-1, 0, 4)

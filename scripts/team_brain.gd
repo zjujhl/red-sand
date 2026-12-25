@@ -512,23 +512,38 @@ func _tick_escort(bots: Array[Character], st: String) -> void:
 		_replan(bots)
 		return
 	var p := escort.global_position
-	if _escort_from == Vector3.INF:
+	if _escort_from == Vector3.INF or p.distance_to(_escort_from) >= 5.0:      # 从最近一次挪动算起
 		_escort_from = p
 		_escort_t = 0.0
 	_escort_t += 0.35
-	if _escort_t > 16.0 and p.distance_to(_escort_from) < 5.0:
+	if _escort_t > 16.0:
 		escort = null
 		_solo = true
 		_later(_talker(), "go", "那我们先去 %s 点" % "AB"[site], 0.2, 4.0)
+		_replan(bots)
 		return
 	for z in 2:
-		if p.distance_to(game.map.site_center(z)) < 25.0:
+		if _near_site(p, z):
 			site = z
 			escort = null
 			_replan(bots)
 			go = true
 			_later(_talker(), "go", "进 %s 点，我们先上" % "AB"[z], 0.1, 4.0)
 			return
+
+## 走到包点跟前了没有：按要走的路算，隔着墙经过不算
+func _near_site(p: Vector3, z: int) -> bool:
+	if game.map.site_at(p) == z:
+		return true
+	if p.distance_to(game.map.site_center(z)) > ESCORT_NEAR:
+		return false
+	var seg := NavigationServer3D.map_get_path(game.get_world_3d().navigation_map, p, game.map.site_center(z), true)
+	var l := 0.0
+	for i in range(1, seg.size()):
+		l += seg[i - 1].distance_to(seg[i])
+	return seg.size() > 1 and l < ESCORT_NEAR
+
+const ESCORT_NEAR := 22.0
 
 # ---------- 报点 ----------
 

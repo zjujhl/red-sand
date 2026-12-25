@@ -3,6 +3,13 @@ extends Node
 var fails := 0
 var main: Node
 
+## 联机加入者：买的东西要等房主答复才到手，钱也不会马上变
+class Lag extends Game:
+	func can_buy(_c: Character) -> bool:
+		return true
+	func buy(c: Character, id: String) -> String:
+		return buy_error(c, id)
+
 func ok(c: bool, w: String) -> void:
 	print(("ok   " if c else "FAIL ") + w)
 	fails += int(not c)
@@ -142,7 +149,36 @@ func _ready() -> void:
 	main.buy.rebuy()
 	ok(c.weapons[0] == null and "钱不够买" in main.buy._msg.text, "钱不够时说明 %s" % main.buy._msg.text)
 	main.buy.close()
+	# 换边后燃烧瓶也要换成对应的燃烧弹；只补了护甲的回合不会冲掉记住的整套
+	main.buy._last = ["k47", "helmet", "molly", "flash", "flash"]
+	main.buy._now = ["kevlar"]
+	g.round_began.emit()
+	c.reset_gear()
+	c.money = 9000
+	main.buy.open()
+	main.buy.rebuy()
+	ok(c.weapons[0] != null and c.weapons[0].id == "r4" and "inc" in c.nades and c.nades.count("flash") == 2, "记住的是整套，燃烧弹也买到 %s" % main.buy._msg.text)
+	c.reset_gear()
+	c.money = 2600
+	main.buy._refresh()
+	main.buy.rebuy()
+	ok(c.weapons[0] != null and c.weapons[0].id != "r4" and not "钱不够买 R4" in main.buy._msg.text, "买不起上次的枪就换一把 %s" % main.buy._msg.text)
+	main.buy.close()
 	c.set_team(0)
+	var lag := Lag.new()
+	main.buy.game = lag
+	c.reset_gear()
+	c.money = 3500
+	main.buy._last = ["k47", "helmet", "flash", "flash", "smoke"]
+	main.buy._refresh()
+	main.buy._now = []
+	main.buy.rebuy()
+	var cost := 0
+	for id: String in main.buy._now:
+		cost += lag.price_of(c, id)
+	ok("k47" in main.buy._now and cost <= 3500 and not "helmet" in main.buy._now, "联机时不会谎报买到的东西 $%d %s" % [cost, main.buy._msg.text])
+	main.buy.game = g
+	lag.free()
 	# --- 试玩不计入生涯；正式对局计入 ---
 	g.history.append({team = 0, group = 0, reason = "elim", round = 1, kills = 0, died = false, by = []})
 	g.score = [3, 0]

@@ -115,9 +115,9 @@ func setup(g: Game, p: PlayerControl) -> void:
 	_again = UiKit.button("", rebuy, 19)
 	foot.add_child(_again)
 	game.round_began.connect(func() -> void:
-		if not _now.is_empty():
+		if _now.any(_is_primary):        # 只记住配齐过的一套；只补了护甲或手雷的回合不算
 			_last = _now
-			_now = [])
+		_now = [])
 
 func open() -> void:
 	if not game.can_buy(pc.c):
@@ -178,7 +178,11 @@ func _suggest() -> Array:
 		out.append("kit")
 	return out + ["smoke", "flash", "he", "molly" if c.team == 0 else "inc"] if m > 800 else out
 
-## 一键把上次买的再买一遍；已有的跳过，钱不够的跳过
+func _is_primary(id: String) -> bool:
+	return Weapons.DATA.has(id) and int(Weapons.d(id).slot) == Weapons.Slot.PRIMARY
+
+## 一键把上次配齐的一套再买一遍；已有的跳过，钱不够的跳过。
+## 联机时钱和东西要等房主答复才变，所以自己记着花了多少、买了什么
 func rebuy() -> void:
 	if game.free_buy() or not game.can_buy(pc.c):
 		return
@@ -186,21 +190,37 @@ func rebuy() -> void:
 	var want := _last.duplicate() if not _last.is_empty() else _suggest()
 	var got := []
 	var short := []
+	var left := c.money
+	var had := c.nades.duplicate()
+	var armed := c.weapons[0] != null
+	if not armed and not _last.is_empty() and want.filter(_is_primary).all(func(id: String) -> bool: return game.price_of(c, id) > left):
+		want = _suggest().filter(_is_primary) + want       # 上次那把买不起，换一把买得起的
 	_refresh()
-	for id: String in want:
+	for item: String in want:
+		var id := item
 		var w: String = {"k47": "r4", "r4": "k47", "molly": "inc", "inc": "molly", "g9": "u45", "u45": "g9"}.get(id, id)
 		if not _cards[id].visible and w != id and _cards[w].visible:      # 换边后买对应的那一件
 			id = w
-		if not _cards[id].visible or _owned(id) or id in Weapons.NADES and c.nades.count(id) >= want.count(id) or id == "kevlar" and "helmet" in got:
+		if not _cards[id].visible or _owned(id) or id == "kevlar" and "helmet" in got or not id in Weapons.NADES and id in got:
 			continue
-		if Weapons.DATA.has(id) and int(Weapons.d(id).slot) == Weapons.Slot.PRIMARY and c.weapons[0] != null:
+		if id in Weapons.NADES and (had.count(id) + got.count(id) >= want.count(item) or had.size() + got.filter(func(x: String) -> bool: return x in Weapons.NADES).size() >= 4):
 			continue
-		if game.buy(c, id) == "":
+		if _is_primary(id) and armed:
+			continue
+		if id == "helmet" and game.price_of(c, id) > left and not "kevlar" in want:
+			id = "kevlar"                      # 买不起整套时至少买防弹衣
+			if c.armor >= 100:
+				continue
+		var price := game.price_of(c, id)
+		if price <= left and game.buy(c, id) == "":
+			left -= price
+			armed = armed or _is_primary(id)
 			got.append(id)
 			_now.append(id)
-		elif id != "helmet":
+		elif id != "helmet" and not id in short:
 			short.append(id)
 		_refresh()
+	short = short.filter(func(id: String) -> bool: return not (_is_primary(id) and armed))
 	Sfx.ui("buy" if not got.is_empty() else "buy_fail", -4.0)
 	var names := func(a: Array) -> String: return "、".join(a.map(func(x: String) -> String: return _cards[x].item))
 	_msg.text = ("已购买 " + names.call(got) if not got.is_empty() else "没有买到新东西") + ("；钱不够买 " + names.call(short) if not short.is_empty() else "")
