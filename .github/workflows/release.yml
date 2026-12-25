@@ -178,40 +178,52 @@ jobs:
           }
 
   web:
-    # 在 Chrome 里打开网址版与单文件版，各自自动打一局
+    # 在 Chrome 里打开网址版（三张地图、邀请码联机）与单文件版，各自自动打一局。没有显卡很慢，所以分给几台机器同时跑
     needs: [check, build]
     if: needs.check.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [town, port, frost, file, net]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: matrix.part == 'file'
         with:
           name: RedSand
           path: build
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: matrix.part != 'file'
         with:
           name: github-pages
           path: pages
       - name: 浏览器自检
         env:
           V: ${{ needs.check.outputs.version }}
+          PART: ${{ matrix.part }}
         run: |
           mkdir -p site/red-sand shots
-          tar -xf pages/artifact.tar -C site/red-sand
           npm install --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.63.0
+          if [ "$PART" = file ]; then
+            node tools/web/smoke.js "file://$PWD/build/RedSand-$V.html" "$V" shots/file.png
+            exit
+          fi
+          tar -xf pages/artifact.tar -C site/red-sand
           python3 -m http.server 8000 -d site > /dev/null 2>&1 &
           sleep 1
-          for m in town port frost; do node tools/web/smoke.js "http://localhost:8000/red-sand/?map=$m" "$V" "shots/$m.png"; done
-          node tools/web/smoke.js "file://$PWD/build/RedSand-$V.html" "$V" shots/file.png
-      - name: 网页联机自检
-        run: node tools/web/netsmoke.js "http://localhost:8000/red-sand/" shots
+          if [ "$PART" = net ]; then
+            node tools/web/netsmoke.js "http://localhost:8000/red-sand/" shots
+          else
+            node tools/web/smoke.js "http://localhost:8000/red-sand/?map=$PART" "$V" "shots/$PART.png"
+          fi
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: web-shots
+          name: web-shots-${{ matrix.part }}
           path: shots
           retention-days: 3
 
