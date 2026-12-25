@@ -1,0 +1,278 @@
+class_name ExpBrain
+extends TeamBrain
+## 远征里的两边：team 1 是玩家的小队，team 0 是据点里的敌人。
+## 不走“集结、进点、回防”那一套；机器人每帧来问 task(c) 该做什么。
+
+var eg: ExpGame
+var jobs := {}               # 敌人 Character -> {k = guard/patrol/hunt/rush, ...}
+var seen_pos := Vector3.INF  # 敌人最后知道的小队位置
+var seen_t := -99.0
+var alert := {}              # 刚发现小队、还没来得及喊人的敌人 {c, t}
+var rescuer: Character
+var _search: Array = []      # 小队自己找头目时要看的地方
+var _spots := {}             # 死守时各自的位置
+var _quiet_t := 0.0          # 多久没看到敌人
+
+func new_round() -> void:
+	super()
+	_say_q.clear()
+	live_t = 99.0            # 一开始就拿着枪
+	order = {kind = "follow"} if team == 1 and eg.player and eg.kind != "hold" else {}
+
+func _place(p: Vector3) -> String:
+	return super(p) if game.map.area_name(p).contains("包点") else Expedition.place(super(p) if not game.map.area_name(p).contains("出生点") else game.map.area_name(p))
+
+func _brief() -> void:
+	if team == 1:
+		var c := _talker()
+		_later(c, "brief", {"raid": "头目不在 A 就在 B，你说先看哪边", "hold": "守住这里，各自找好位置", "bomb": "包在 %s 点，拆完马上走" % "AB"[eg.zone]}[eg.kind], 1.5, 5.0)
+
+func _assign_t() -> void:
+	pass
+
+func _assign_ct() -> void:
+	pass
+
+func tick(dt: float) -> void:
+	_speak()
+	if game.state != Game.State.LIVE:
+		return
+	live_t += dt
+	_quiet_t += dt
+	_think -= dt
+	if _think > 0.0:
+		return
+	_think = 0.3
+	info = info.filter(func(r: Dictionary) -> bool: return game.clock - r.t < 9.0 and is_instance_valid(r.c) and r.c.alive)
+	if info.any(func(r: Dictionary) -> bool: return game.clock - r.t < 1.0):
+		_quiet_t = 0.0
+	if team == 1:
+		_tick_squad()
+	else:
+		_tick_foes()
+
+func report(e: Character, by: Character = null) -> void:
+	super(e, by)
+	if team == 1:
+		if e == eg.chief and not eg.chief_known:
+			eg.chief_known = true
+			_later(by if by and not by.is_player else _talker(), "chief", "看到头目了，在%s" % _place(e.global_position), 0.2, 30.0)
+		return
+	seen_pos = e.global_position
+	seen_t = game.clock
+	if eg.alarm < 0.0 and by and not alert.has(by):
+		alert[by] = game.clock + 1.6            # 来得及在他喊人之前打倒他
+
+func heard(p: Vector3, _src: Character) -> void:
+	if team == 0:
+		seen_pos = p
+		seen_t = game.clock
+
+func on_defuse(_by: Character) -> void:
+	seen_pos = game.bomb.get("pos", seen_pos)
+	seen_t = game.clock
+
+func on_ally_down(c: Character) -> void:
+	if team == 0:
+		alert.erase(c)
+		return
+	if not c.is_player and c.controller is Bot and c.controller.last_enemy and c.controller.last_enemy.alive and game.clock - c.controller.last_seen_t < 1.5:
+		_later(c, "down", "我倒了，%s有人" % _place(c.controller.last_seen), 0.25, 3.0, true)
+	var o := _talker()
+	if o and o != c:
+		_later(o, "lost" + c.display_name, ("队长倒了！" if c.is_player else "%s 倒了！" % c.display_name) + ("快去救人" if eg.can_save(c) else ""), 1.0, 1.0)
+
+func on_enemy_down(by: Character) -> void:
+	if team == 1 and by and not by.is_player and randf() < 0.3:
+		_later(by, "kill", ["放倒一个", "解决了", "倒了一个"].pick_random(), 0.4, 9.0)
+
+func command(who: Character, kind: String, _z := -1) -> void:
+	var bots := _bots()
+	if bots.is_empty():
+		return
+	order = {kind = kind, who = who, at = {}, yaw = {}}
+	if kind == "hold":
+		for c in bots:
+			order.at[c] = c.global_position
+			order.yaw[c] = c.yaw
+	for c in bots:
+		_kick(c)
+	_reply(bots, who, kind)
+
+## 去准星指着的地方守着
+func command_go(who: Character, p: Vector3) -> void:
+	var bots := _bots()
+	if bots.is_empty():
+		return
+	order = {kind = "go", who = who, at = {}, look = p + (p - who.global_position) * Vector3(1, 0, 1).normalized() + Vector3.UP * 1.5}
+	var nav := game.get_world_3d().navigation_map
+	var i := 0
+	for c in bots:
+		var a := i * TAU / bots.size()
+		order.at[c] = NavigationServer3D.map_get_closest_point(nav, p + Vector3(cos(a), 0, sin(a)) * (1.3 if bots.size() > 1 else 0.0))
+		i += 1
+		_kick(c)
+	_reply(bots, who, "site")
+
+func _reply(bots: Array[Character], who: Character, kind: String) -> void:
+	_last_say = game.clock
+	game.say_radio(_nearest(bots, who.global_position), REPLIES[kind].pick_random())
+
+# ---------- 小队 ----------
+
+func _tick_squad() -> void:
+	var bots := _bots()
+	# 救人
+	rescuer = null
+	for d: Dictionary in eg.downed:
+		if bots.is_empty():
+			break
+		if eg.player and eg.player.alive and eg.player.global_position.distance_to(d.pos) < 3.0:
+			continue
+		var c := _nearest(bots, d.pos)
+		var dist := c.global_position.distance_to(d.pos)
+		if _quiet_t > 1.5 or dist < 7.0 or d.t < 10.0:
+			rescuer = c
+			_later(c, "save", "我去救 %s" % ("队长" if d.c.is_player else d.c.display_name), 0.3, 12.0)
+			break
+	# 拆弹：队长到了附近、周围安静下来，带拆弹器的人自己上
+	var was := defuser
+	defuser = rescuer
+	if game.bomb.get("state", "") == "planted" and defuser == null and not bots.is_empty():
+		var lead := _lead()
+		var near: bool = (lead if lead else _nearest(bots, game.bomb.pos)).global_position.distance_to(game.bomb.pos) < 14.0
+		var busy: bool = eg.player != null and eg.player.alive and eg.player.defuse_t > 0.0
+		if near and not busy and (_quiet_t > 3.0 or was != null and was.alive and was.defuse_t > 0.0 or game.bomb.t < 25.0):
+			defuser = was if was and was.alive and was.defuse_t > 0.0 else _nearest(bots, game.bomb.pos)
+			_later(defuser, "defuse", "我来拆，掩护我", 0.2, 12.0)
+	if eg.kind == "raid" and not eg.chief_known and _search.is_empty():
+		var first := randi() % 2
+		for z: int in [first, 1 - first]:
+			_search.append(game.map.site_center(z))
+			var l := game.map.hold_spots(z)
+			l.shuffle()
+			for s: Dictionary in l.slice(0, 4):
+				_search.append(s.pos)
+
+## 真人队长还活着就是他；否则没有
+func _lead() -> Character:
+	return eg.player if eg.player and eg.player.alive else null
+
+func task(c: Character) -> Dictionary:
+	return _squad_task(c) if team == 1 else _foe_task(c)
+
+func _squad_task(c: Character) -> Dictionary:
+	if defuser == c:
+		return {k = "use", pos = eg.down_near(c).pos if rescuer == c and not eg.downed.is_empty() else game.bomb.get("pos", c.global_position)}
+	var lead := _lead()
+	if eg.phase == 1:                      # 撤离
+		if lead == null or order.get("kind", "") == "free" or lead.global_position.distance_to(eg.exit_pos) < 16.0:
+			return {k = "hold", spot = {pos = eg.exit_spot(c), look = eg.bomb_at + Vector3.UP * 1.5}}
+	var kind: String = order.get("kind", "free")
+	if kind == "follow" and lead:
+		return {k = "follow", who = lead}
+	if kind in ["go", "hold"] and lead and order.at.has(c):
+		var p: Vector3 = order.at[c]
+		return {k = "hold", spot = {pos = p, look = order.look if kind == "go" else p + Basis(Vector3.UP, order.yaw[c]) * Vector3(0, 1.5, -8)}}
+	if eg.kind == "hold":
+		if not _spots.has(c):
+			_spots[c] = _post(c)
+		return {k = "hold", spot = _spots[c]}
+	# 没人带队：最靠前的人往目标走，其他人跟着他
+	var bots := _bots()
+	if bots[0] != c:
+		return {k = "follow", who = bots[0]}
+	if eg.phase == 1:
+		return {k = "go", pos = eg.exit_pos}
+	if eg.kind == "bomb":
+		return {k = "go", pos = game.bomb.pos, tol = 6.0} if game.bomb.has("pos") else {k = "go", pos = eg.exit_pos}
+	if eg.chief_known and eg.chief.alive:
+		return {k = "go", pos = eg.chief.global_position, tol = 3.0}
+	if _search.is_empty():
+		return {k = "go", pos = eg.point}
+	return {k = "go", pos = _search[0], tol = 2.5}
+
+func reached(c: Character) -> void:
+	if team == 1:
+		if not _search.is_empty() and c.global_position.distance_to(_search[0]) < 4.0:
+			_search.pop_front()
+		return
+	var j: Dictionary = jobs.get(c, {})
+	if j.get("k", "") == "patrol":
+		j.i = (j.i + 1) % j.pts.size()
+	elif j.get("k", "") == "hunt":
+		j.at = Vector3.INF
+
+## 死守：在据点四周挑一个没人占、看得见来路的位置
+func _post(c: Character) -> Dictionary:
+	var used := _spots.values().map(func(s: Dictionary) -> Vector3: return s.pos)
+	var best := {}
+	var bs := INF
+	for s: Dictionary in game.map.hold_spots(eg.zone):
+		if s.pos in used:
+			continue
+		var v: float = s.pos.distance_to(eg.point) + randf() * 5.0
+		if v < bs:
+			bs = v
+			best = s
+	return best if not best.is_empty() else {pos = c.global_position, look = eg.point}
+
+# ---------- 敌人 ----------
+
+func _tick_foes() -> void:
+	for c: Character in alert.keys():
+		if not is_instance_valid(c) or not c.alive:
+			alert.erase(c)
+		elif game.clock > alert[c]:
+			alert.clear()
+			eg.raise_alarm(seen_pos)
+			break
+
+func on_alarm(p: Vector3) -> void:
+	seen_pos = p
+	seen_t = game.clock
+	var n := 0
+	for c in _bots():
+		var j: Dictionary = jobs.get(c, {})
+		if c == eg.chief or j.is_empty():
+			continue
+		# 巡逻的全部过来；守着的来一部分，其余留在原地
+		if j.k == "patrol" or j.k == "guard" and not j.get("stay", false) and c.global_position.distance_to(p) < 60.0 and n < 2:
+			if j.k == "guard":
+				n += 1
+			jobs[c] = {k = "hunt", at = Vector3.INF}
+			_kick(c)
+
+func _foe_task(c: Character) -> Dictionary:
+	var j: Dictionary = jobs.get(c, {})
+	match j.get("k", ""):
+		"guard":
+			return {k = "hold", spot = j.spot}
+		"patrol":
+			return {k = "go", pos = j.pts[j.i], tol = 1.5, walk = true}
+		"rush":
+			# 先各走各的路，再压到据点里
+			if not j.via.is_empty():
+				if c.global_position.distance_to(j.via[0]) < 4.0:
+					j.via.pop_front()
+				else:
+					return {k = "go", pos = j.via[0], tol = 2.5}
+			return {k = "hold", spot = {pos = j.pos, look = eg.point + Vector3.UP * 1.5}} if c.global_position.distance_to(j.pos) < 2.0 else {k = "go", pos = j.pos, tol = 1.0}
+	if j.get("at", Vector3.INF) == Vector3.INF or game.clock > j.get("t", 0.0):
+		j.at = _hunt_spot(c)
+		j.t = game.clock + randf_range(5.0, 9.0)
+		j.k = "hunt"
+		jobs[c] = j
+	return {k = "go", pos = j.at, tol = 1.5}
+
+## 追兵：往最后知道的地方找；过久没消息就往小队大致的方向搜
+func _hunt_spot(c: Character) -> Vector3:
+	var at := seen_pos
+	if at == Vector3.INF or game.clock - seen_t > 12.0:
+		var l := game.team_chars(1)
+		if l.is_empty():
+			return c.global_position
+		at = l.pick_random().global_position + Vector3(randf_range(-9, 9), 0, randf_range(-9, 9))
+	elif game.clock - seen_t > 2.0:
+		at += Vector3(randf_range(-5, 5), 0, randf_range(-5, 5))
+	return NavigationServer3D.map_get_closest_point(game.get_world_3d().navigation_map, at)

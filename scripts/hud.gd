@@ -165,7 +165,7 @@ func _draw() -> void:
 	var s := size
 	if game.state == Game.State.OVER:          # 结算：只留画面与计分板
 		draw_rect(Rect2(Vector2.ZERO, s), Color(0.02, 0.02, 0.02, 0.45))
-		if show_score:
+		if show_score and not game.exped:
 			if game.dm:
 				_dm_board(s)
 			else:
@@ -191,7 +191,7 @@ func _draw() -> void:
 		_practice(s)
 	elif game.dm:
 		_dm_bar(s)
-	else:
+	elif not game.exped:                     # 远征的目标栏由 ExpHud 画
 		_topbar(s)
 	_feed(s)
 	_messages(c, s)
@@ -199,7 +199,7 @@ func _draw() -> void:
 		_text(Vector2(s.x * 0.5 + 330, 34), "%d FPS" % Engine.get_frames_per_second(), 14, UiKit.DIM)
 	if game.net:
 		_net_state(s)
-	if show_score:
+	if show_score and not game.exped:
 		if game.dm:
 			_dm_board(s)
 		else:
@@ -420,7 +420,7 @@ func _status(c: Character, s: Vector2) -> void:
 		_text(Vector2(28, y - 15), bk + "换枪", 17, UiKit.DIM)
 		if c.spawn_protect > 0.0:
 			_text(Vector2(s.x * 0.5, s.y * 0.70), "重生保护  %.1f" % c.spawn_protect, 21, UiKit.GOOD, 1)
-	else:
+	elif not game.exped:
 		_text(Vector2(28, y - 14), "$ %d" % roundi(_money_shown), 25, UiKit.GOOD if ib else Color(UiKit.GOOD, 0.72))
 		if ib:
 			_text(Vector2(136, y - 15), bk + "购买" if game.practice else bk + "购买  %d" % ceili(game.buy_left), 17, UiKit.DIM)
@@ -470,7 +470,7 @@ func _weapons(c: Character, s: Vector2) -> void:
 	if c.draw_t > 0.0 or c.next_fire > 1.0 and c.cur != "n96":
 		_text(Vector2(s.x - 272, y + 34), Weapons.d(c.cur).name, 20, UiKit.TEXT, 2)
 	var near := game.nearest_item(c)
-	if not near.is_empty() and not game.can_defuse(c):
+	if not near.is_empty() and not game.use_taken(c):
 		_text(Vector2(s.x * 0.5, s.y * 0.66), "[%s] 捡起 %s" % [Settings.key("use"), near.inst.data().name], 20, UiKit.TEXT, 1)
 
 func _slot_row(s: Vector2, y: float, key: String, id: String, on: bool) -> void:
@@ -580,9 +580,12 @@ func _radar(c: Character) -> void:
 	var to_r := func(p: Vector3) -> Vector2:
 		var d := (Vector2(p.x - pos.x, p.z - pos.z) * ppm).rotated(yaw)
 		return m + d.limit_length(r - 6)
-	for i in 2:
-		var sp: Vector2 = to_r.call(game.map.site_center(i))
-		_text(sp + Vector2(0, 8), ["A", "B"][i], 22, Color(1.0, 0.78, 0.4), 1)
+	if not game.exped:
+		for i in 2:
+			var sp: Vector2 = to_r.call(game.map.site_center(i))
+			_text(sp + Vector2(0, 8), ["A", "B"][i], 22, Color(1.0, 0.78, 0.4), 1)
+	for q: Array in game.radar_marks():
+		_text(to_r.call(q[0]) + Vector2(0, 7), q[1], 19, q[2], 1)
 	var st: String = game.bomb.get("state", "")
 	if st != "" and (st == "planted" or focus.team == 0):
 		var bp: Vector2 = to_r.call(game.bomb.pos)
@@ -703,7 +706,7 @@ func _messages(c: Character, s: Vector2) -> void:
 		var w := _w(note, 21) + 48
 		_panel(Rect2(s.x * 0.5 - w * 0.5, s.y * 0.76, w, 40), Color(0.05, 0.05, 0.05, 0.7 * a), 6)
 		_text(Vector2(s.x * 0.5, s.y * 0.76 + 28), note, 21, Color(UiKit.TEXT, a), 1)
-	if game.state == Game.State.FREEZE:
+	if game.state == Game.State.FREEZE and not game.exped:
 		var side := "进攻方 · 赤砂武装" if c.team == 0 else "防守方 · 蓝盾特勤"
 		var goal := "在 A 或 B 包点安放炸药包，或消灭全部敌人" if c.team == 0 else "守住 A、B 两个包点，或消灭全部敌人"
 		_panel(Rect2(s.x * 0.5 - 250, 112, 500, 82), Color(0.05, 0.05, 0.05, 0.62), 8)

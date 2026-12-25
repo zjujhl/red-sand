@@ -71,6 +71,7 @@ var draw_t := 0.0
 var shots := 0.0
 var spread_acc := 0.0
 var recoil := Vector2.ZERO        # 度，子弹偏移
+var haste := 1.0                  # 移动加快（远征）
 var tag := 1.0                    # 中弹减速
 var blind_t := 0.0
 var blind_total := 0.1
@@ -310,7 +311,7 @@ func max_speed() -> float:
 	var s: float = w.speed
 	if zoom > 0:
 		s = w.get("speed_zoom", s)
-	return s * U
+	return s * U * haste
 
 func _physics_process(dt: float) -> void:
 	if puppet:
@@ -590,7 +591,10 @@ func _shoot(w: Dictionary) -> void:
 	_since_shot = 0.0
 	var s: Array = w.spread_zoom if zoom > 0 and w.has("spread_zoom") else w.spread
 	spread_acc = minf(spread_acc + float(s[4]), float(s[4]) * 6.0)
-	Sfx.at(w.snd, eye() + aim_dir() * 0.5, 130.0, 2.0 if not is_local() else -3.0, 0.03)
+	if game.hushed(self):
+		Sfx.at(w.snd, eye() + aim_dir() * 0.5, 40.0, -13.0 if not is_local() else -15.0, 0.03)
+	else:
+		Sfx.at(w.snd, eye() + aim_dir() * 0.5, 130.0, 2.0 if not is_local() else -3.0, 0.03)
 	game.noise(global_position, 60.0, self)
 	_show_fire(cur)
 	var n_p := int(w.get("pellets", 1))

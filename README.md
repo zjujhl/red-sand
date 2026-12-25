@@ -38,6 +38,7 @@
 - 双耳立体声：戴耳机可以听出前后、左右和上下，隔墙变闷、室内有回声、远处枪声音色不同；用音箱时可在设置里切换。
 - 打中、爆头、击杀有提示音和准星标记（可在设置里关闭）；阵亡后显示对手、武器、距离和互相造成的伤害。
 - 第一次玩可以点主菜单的“新手试玩”：一场简单的短局，边玩边提示操作。
+- “小队远征”（测试中）：带三名队员连打三关，以少打多，队员死了就不再回来，每关之后从三样强化里挑一样。
 - 每回合开始可在出生点按 `B` 购买武器、护甲、投掷物；菜单里按 `R` 重复上次购买。
 - 三张地图：沙漠小镇“赤砂小镇”，晨雾货运码头“北辰港”，夕阳下的雪山小镇“霜岭镇”。
 - 投掷物：闪光弹、烟雾弹、高爆手雷，以及能封路的燃烧瓶（进攻方）和燃烧弹（防守方）；烟雾可以把火压灭。
@@ -72,6 +73,7 @@
 | Tab | 计分板 | Esc | 暂停 |
 | F1 | 队友跟我来 | F2 / F3 | 队友去 A / B 点 |
 | F4 | 队友原地防守 | F5 | 队友自由行动 |
+| 远征中 F2 | 队员去守准星指的地方 | 远征中 F3 | 呼叫迫击炮 |
 | 阵亡后 E | 接管正在观看的机器人队友 | Y | 联机聊天 |
 
 ## 从源码运行
@@ -112,6 +114,7 @@ sh tools/web/make.sh
 | `scripts/dummy.gd` | 训练场靶子 |
 | `scripts/settings.gd` | 设置存档与按键绑定 |
 | `scripts/stats.gd`、`stats_view.gd` | 个人数据统计与赛后页面 |
+| `scripts/expedition.gd`、`exp_game.gd`、`exp_brain.gd`、`exp_hud.gd`、`exp_page.gd` | 小队远征：队伍与强化、关卡规则、双方行动、局内界面、菜单页 |
 | `scripts/career.gd`、`career_view.gd` | 生涯存档、挑战、存档码 |
 | `scripts/hints.gd` | 新手试玩的操作提示 |
 | `scripts/net.gd` | 联机：搜索房间、连接、房间状态、收发 |
@@ -139,6 +142,7 @@ godot --headless --fixed-fps 64 --path . res://tests/dm.tscn -- map=port secs=60
 godot --headless --path . res://tests/audio.tscn                   # 空间音频：录下混音结果，测量方位、遮挡、混响
 godot --headless --path . res://tests/ui.tscn                      # 菜单、改键、结算流程
 godot --headless --fixed-fps 64 --path . res://tests/squad.tscn -- map=port   # 队友沟通、跟随、回防、保枪、守包
+godot --headless --fixed-fps 64 --path . res://tests/exped.tscn                 # 小队远征的规则；加 -- flow 走一遍界面，加 -- sim=10 diff=1 让机器人自己打
 godot --headless --path . res://tests/career.tscn                  # 生涯存档与挑战、新手试玩、一键重买
 godot --headless --path . res://tests/hitbox.tscn                  # 命中盒与模型是否对齐
 tests/net.sh rules 2 lag=30 jit=15 loss=0.03                       # 联机：1 房主 + 2 加入者走完整流程（可模拟延迟、抖动、丢包）

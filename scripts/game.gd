@@ -52,6 +52,7 @@ var dm := false                # 死亡竞赛：限时，阵亡后马上重生�
 var dm_points: Array[Vector3] = []
 var mirror := false            # 联机加入者：规则由房主计算，这里只负责显示与预测
 var intro := false             # 新手试玩：短局、简单机器人，不计入生涯
+var exped := false             # 小队远征，见 ExpGame
 var net := false               # 联机对局：不能暂停，玩家用自己的名字
 var fill := true               # 空位由机器人补上
 var _uid := 0
@@ -1406,6 +1407,17 @@ func in_smoke(p: Vector3) -> float:
 
 func visible_between(a: Vector3, b: Vector3) -> bool:
 	return not smoke_blocks(a, b) and _clear(a, b)
+
+## 开枪声音是否被压低（远征的消音器）
+func hushed(_c: Character) -> bool:
+	return false
+
+## 使用键现在另有用处，不去捡地上的枪
+func use_taken(c: Character) -> bool:
+	return can_defuse(c)
+
+func radar_marks() -> Array:
+	return []
 
 func noise(pos: Vector3, radius: float, src: Character) -> void:
 	if mirror:

@@ -162,7 +162,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 		game.drop_held(c)
 	elif ev.is_action_pressed("use"):
 		var it := game.nearest_item(c)
-		if not it.is_empty() and not game.can_defuse(c):
+		if not it.is_empty() and not game.use_taken(c):
 			game.take_item(c, it)
 
 ## 换武器排进下一个 Cmd；连滚多格时从已排队的那把继续数

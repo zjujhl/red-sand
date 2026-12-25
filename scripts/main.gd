@@ -8,6 +8,7 @@ var hud: Hud
 var buy: BuyMenu
 var menu: Menu
 var _hints: Hints
+var exp_hud: ExpHud
 var menu_cam := Camera3D.new()
 var ui := CanvasLayer.new()
 var _t := 0.0
@@ -42,6 +43,8 @@ func _ready() -> void:
 		else:
 			_begin(start_dm if game and game.dm else start_match))
 	menu.intro_requested.connect(start_intro)
+	menu.exp_requested.connect(start_exp)
+	menu.exp_map = func() -> String: return map_id
 	menu.hints_off.connect(func() -> void: _hints.visible = false)
 	menu.page_changed.connect(func(b: bool) -> void:
 		if hud:
@@ -242,10 +245,11 @@ func _end_game() -> void:
 	if game and game.intro and game.history.size() > 0:
 		Settings.intro_done = true
 		Settings.save()
-	for n: Variant in [hud, buy, pc, game, _hints]:
+	for n: Variant in [hud, buy, pc, game, _hints, exp_hud]:
 		if is_instance_valid(n):
 			n.queue_free()
 	_hints = null
+	exp_hud = null
 	hud = null
 	buy = null
 	pc = null
@@ -288,6 +292,36 @@ func start_match(kind := "") -> void:
 		game.set_length(Settings.first_to)
 		game.start_match(side, Settings.bots_per_team, Settings.difficulty, true, Settings.dm_minutes if kind == "dm" else 0.0)
 	_enter()
+
+## 远征：打 run 当前这一关。地图不同就先载入
+func start_exp(run: Expedition) -> void:
+	if Web.on:
+		Web.js.lock()
+	_end_game()
+	menu.hide_menu()
+	get_tree().paused = false
+	if run.map_id() != map_id:
+		if not await _load_with_cover(run.map_id()):
+			if Web.on:
+				Web.js.unlock()
+			return
+		_loading.visible = false
+	var g := ExpGame.new()
+	game = g
+	g.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(g)
+	g.setup(map)
+	g.map_id = map_id
+	g.start_run(run)
+	_enter()
+	exp_hud = ExpHud.new()
+	exp_hud.theme = UiKit.theme()
+	exp_hud.process_mode = Node.PROCESS_MODE_PAUSABLE
+	ui.add_child(exp_hud)
+	exp_hud.setup(g, pc)
+	ui.move_child(menu, -1)
+	if run.stage < run.maps.size() - 1:
+		Web.ahead(run.maps[run.stage + 1])        # 网页版：趁打这一关先下载下一张地图
 
 ## 角色已就位：接上操作、界面
 func _enter() -> void:
@@ -469,6 +503,9 @@ func _on_over(winner_group: int, late := false) -> void:
 	buy.close()
 	_close_chat(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if game.exped:
+		menu.exp.show_result(game)
+		return
 	var mine := game.group(pc.c)
 	if _hints and is_instance_valid(_hints):
 		_hints.queue_free()
@@ -497,7 +534,7 @@ func _pause() -> void:
 	_close_chat(false)
 	get_tree().paused = not game.net        # 联机时比赛照常进行
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	menu.show_pause(game.net, _hints != null and is_instance_valid(_hints) and _hints.visible)
+	menu.show_pause(game.net, _hints != null and is_instance_valid(_hints) and _hints.visible, game.exped)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and game and game.state != Game.State.OVER and not menu.visible and not _args.has("smoke"):
@@ -521,7 +558,7 @@ func _input(ev: InputEvent) -> void:
 	elif game.net and ev.is_action_pressed("chat"):
 		_open_chat()
 		get_viewport().set_input_as_handled()
-	elif ev.is_action_pressed("buy"):
+	elif ev.is_action_pressed("buy") and not game.exped:
 		if buy.visible:
 			buy.close()
 		else:

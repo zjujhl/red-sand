@@ -6,6 +6,7 @@ signal start_requested
 signal practice_requested
 signal dm_requested
 signal intro_requested
+signal exp_requested(run: Expedition)
 signal hints_off
 signal rematch_requested
 signal page_changed(board: bool)
@@ -79,6 +80,7 @@ func _ready() -> void:
 		if _lines.size() > 60:
 			_lines.pop_front()
 		_fill_log())
+	exp = ExpPage.new(self)
 	show_main()
 
 func _clear(n: Node) -> void:
@@ -102,6 +104,10 @@ func _drop_view() -> void:
 		_view.queue_free()
 		_view = null
 
+## 远征从哪张地图开始：用已经载入的，点了就走
+var exp_map := func() -> String: return Settings.map_id
+var exp: ExpPage
+
 func show_main() -> void:
 	_drop_view()
 	mode = "main"
@@ -114,12 +120,17 @@ func show_main() -> void:
 		_left.get_child(-1).custom_minimum_size.y = 2
 		_start_button(_left, "新手试玩  ·  边玩边学", func() -> void: intro_requested.emit()).alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_left.add_child(UiKit.button("开始对局", _show_setup, 25))
+	_left.add_child(UiKit.button("小队远征  ·  测试中", func() -> void: exp.show_start(true), 20))
 	_left.add_child(UiKit.button("死亡竞赛", _show_dm, 20))
 	_left.add_child(UiKit.button("联机对战" if Web.on else "局域网联机", show_lan, 20))
 	_left.add_child(UiKit.button("训练场", _show_practice, 20))
 	_left.add_child(UiKit.button("生涯与挑战", _show_career, 20))
-	_left.add_child(UiKit.button("操作说明", _show_help, 20))
-	_left.add_child(UiKit.button("设置", _show_settings, 20))
+	var pair := HBoxContainer.new()        # 并排放，矮屏幕也放得下
+	pair.add_theme_constant_override("separation", 8)
+	_left.add_child(pair)
+	for b: Button in [UiKit.button("操作说明", _show_help, 20), UiKit.button("设置", _show_settings, 20)]:
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pair.add_child(b)
 	if not Web.on:
 		_left.add_child(UiKit.button("退出游戏", func() -> void:
 			Settings.save()
@@ -139,7 +150,7 @@ func show_main() -> void:
 		cb.add_theme_stylebox_override(k, StyleBoxEmpty.new())
 	foot.add_child(cb)
 
-func show_pause(net := false, hints := false) -> void:
+func show_pause(net := false, hints := false, exped := false) -> void:
 	mode = "pause"
 	visible = true
 	_dim.visible = true
@@ -158,7 +169,7 @@ func show_pause(net := false, hints := false) -> void:
 			_left.add_child(UiKit.button("邀请朋友", _show_invite))
 		_left.add_child(UiKit.button("管理玩家", _show_players))
 		_left.add_child(UiKit.button("结束比赛，回到房间", Net.end_match))
-	_left.add_child(UiKit.button(_leave_text() if net else "返回主菜单", func() -> void: quit_to_menu.emit()))
+	_left.add_child(UiKit.button(_leave_text() if net else ("放弃远征，返回主菜单" if exped else "返回主菜单"), func() -> void: quit_to_menu.emit()))
 
 ## 房主：比赛中查看和移出玩家
 func _show_players() -> void:

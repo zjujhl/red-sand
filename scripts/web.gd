@@ -32,6 +32,11 @@ func want(id: String) -> void:
 		js.setMap(id)
 		js.need(id)
 
+## 只是先下载好，不记成“选中的地图”
+func ahead(id: String) -> void:
+	if on:
+		js.need(id)
+
 ## 取得某张地图的素材；say 会不断收到进度文字。返回错误说明，成功为 ""
 func fetch(id: String, say: Callable) -> String:
 	if not on:

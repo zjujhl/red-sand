@@ -573,3 +573,56 @@ func set_career() -> void:
 	main._on_over(g.group(g.player))
 	await frames(3)
 	await snap("c_over")
+
+## 小队远征：出发页、简报、战斗中的标记、救人、撤离、三选一、总结
+func set_exp() -> void:
+	main.menu.exp.show_start()
+	await frames(2)
+	await snap("exp_start")
+	var run: Expedition = main.menu.exp.run
+	run.perks = ["revive", "drone", "mortar"]
+	await main.start_exp(run)
+	var g: ExpGame = main.game
+	await frames(3)
+	await snap("exp_brief")
+	g.time_left = 0.0
+	await frames(12)
+	for c in g.chars:                 # 只看画面，别真打起来
+		if c.controller is Bot:
+			c.controller.set_script(null) if false else c.set_process_mode(Node.PROCESS_MODE_DISABLED)
+	g.scan_t = 0.0
+	await frames(6)
+	await snap("exp_raid")
+	var c: Character = g.roster[1][0]
+	c.global_position = g.player.global_position + g.player.aim_dir() * Vector3(1, 0, 1) * 1.6
+	g._kill(c, g.chief, "k47", true, false, Vector3.FORWARD)
+	Input.action_press("use")
+	await frames(10)
+	await snap("exp_save")
+	Input.action_release("use")
+	g._gone(run.members[2], {by = "刀疤", w = "n96", head = true, dist = 31.0, place = "中路"})
+	g.roster[2][0].alive = false
+	await frames(6)
+	await snap("exp_lost")
+	g._finish(true, "头目已击毙")
+	g.time_left = 0.0
+	await frames(6)
+	await snap("exp_pick")
+	run.take("quiet")
+	run.stage = 2
+	run.maps[2] = main.map_id
+	await main.start_exp(run)
+	g = main.game
+	g.time_left = 0.0
+	await frames(4)
+	g.defused(g.player)
+	for x in g.chars:
+		if x.controller is Bot:
+			x.set_process_mode(Node.PROCESS_MODE_DISABLED)
+	g.player.global_position = g.exit_pos
+	await frames(12)
+	await snap("exp_leave")
+	g._go_home()
+	g.time_left = 0.0
+	await frames(6)
+	await snap("exp_end")

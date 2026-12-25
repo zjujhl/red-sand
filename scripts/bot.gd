@@ -147,7 +147,7 @@ func think(dt: float) -> void:
 		if _buy_t <= 0.0 and not _bought:
 			_bought = true
 			_buy()
-		if c.cur != "knife":
+		if c.cur != "knife" and not game.exped:
 			c.select("knife")
 		return
 	_sense -= dt
@@ -592,6 +592,9 @@ func _objective(dt: float) -> void:
 		elif since < 2.6:
 			_look_soft(last_seen + Vector3.UP * 1.45, dt, 9.0)
 			return
+	if game.exped:
+		_obj_exp(dt)
+		return
 	if game.dm:
 		_obj_dm(dt)
 		return
@@ -627,6 +630,25 @@ func _obey(dt: float) -> bool:
 		return false
 	_follow(pl, dt)
 	return true
+
+## 远征：该做什么由 ExpBrain 说了算
+func _obj_exp(dt: float) -> void:
+	var t: Dictionary = brain.task(c)
+	match t.k:
+		"hold":
+			_hold(t.spot, dt)
+		"follow":
+			_follow(t.who, dt)
+		"use":
+			if c.defuse_t > 0.0 or _travel(t.pos, dt, 1.0):
+				_look_soft(t.pos, dt)
+				_cmd.use = true
+				_cmd.crouch = true
+		"go":
+			if _travel(t.pos, dt, t.get("tol", 1.5)):
+				brain.reached(c)
+			elif t.has("walk"):
+				_cmd.walk = true
 
 func _follow(pl: Character, dt: float) -> void:
 	var a := pl.yaw + PI + (c.bot_index - 2) * 0.55
