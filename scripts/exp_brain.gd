@@ -17,7 +17,7 @@ func new_round() -> void:
 	super()
 	_say_q.clear()
 	live_t = 99.0            # 一开始就拿着枪
-	order = {kind = "follow"} if team == 1 and eg.player and eg.kind != "hold" else {}
+	order = {kind = "follow"} if team == 1 and not eg.people().is_empty() and eg.kind != "hold" else {}
 
 func _place(p: Vector3) -> String:
 	return super(p) if game.map.area_name(p).contains("包点") else Expedition.place(super(p) if not game.map.area_name(p).contains("出生点") else game.map.area_name(p))
@@ -80,7 +80,7 @@ func on_ally_down(c: Character) -> void:
 		_later(c, "down", "我倒了，%s有人" % _place(c.controller.last_seen), 0.25, 3.0, true)
 	var o := _talker()
 	if o and o != c:
-		_later(o, "lost" + c.display_name, ("队长倒了！" if c.is_player else "%s 倒了！" % c.display_name) + ("快去救人" if eg.can_save(c) else ""), 1.0, 1.0)
+		_later(o, "lost" + c.display_name, "%s倒了！" % (eg.call_name(c) + ("" if eg.call_name(c) == "队长" else " ")) + ("快去救人" if eg.can_save(c) else ""), 1.0, 1.0)
 
 func on_enemy_down(by: Character) -> void:
 	if team == 1 and by and not by.is_player and randf() < 0.3:
@@ -127,21 +127,21 @@ func _tick_squad() -> void:
 	for d: Dictionary in eg.downed:
 		if bots.is_empty():
 			break
-		if eg.player and eg.player.alive and eg.player.global_position.distance_to(d.pos) < 3.0:
+		if eg.people().any(func(h: Character) -> bool: return h.global_position.distance_to(d.pos) < 3.0):
 			continue
 		var c := _nearest(bots, d.pos)
 		var dist := c.global_position.distance_to(d.pos)
 		if _quiet_t > 1.5 or dist < 7.0 or d.t < 10.0:
 			rescuer = c
-			_later(c, "save", "我去救 %s" % ("队长" if d.c.is_player else d.c.display_name), 0.3, 12.0)
+			_later(c, "save", "我去救 %s" % eg.call_name(d.c), 0.3, 12.0)
 			break
 	# 拆弹：队长到了附近、周围安静下来，带拆弹器的人自己上
 	var was := defuser
 	defuser = rescuer
 	if game.bomb.get("state", "") == "planted" and defuser == null and not bots.is_empty():
-		var lead := _lead()
-		var near: bool = (lead if lead else _nearest(bots, game.bomb.pos)).global_position.distance_to(game.bomb.pos) < 14.0
-		var busy: bool = eg.player != null and eg.player.alive and eg.player.defuse_t > 0.0
+		var l := eg.people()
+		var near: bool = _nearest(l if not l.is_empty() else bots, game.bomb.pos).global_position.distance_to(game.bomb.pos) < 14.0
+		var busy := l.any(func(h: Character) -> bool: return h.defuse_t > 0.0)
 		if near and not busy and (_quiet_t > 3.0 or was != null and was.alive and was.defuse_t > 0.0 or game.bomb.t < 25.0):
 			defuser = was if was and was.alive and was.defuse_t > 0.0 else _nearest(bots, game.bomb.pos)
 			_later(defuser, "defuse", "我来拆，掩护我", 0.2, 12.0)
@@ -154,9 +154,15 @@ func _tick_squad() -> void:
 			for s: Dictionary in l.slice(0, 4):
 				_search.append(s.pos)
 
-## 真人队长还活着就是他；否则没有
-func _lead() -> Character:
-	return eg.player if eg.player and eg.player.alive else null
+## 带队的真人：谁下的命令就听谁的；他倒了，或还没人下过命令，就跟最近的那位。没有真人则为空
+func _lead(c: Character) -> Character:
+	var l := eg.people()
+	if l.is_empty():
+		return null
+	var w: Variant = order.get("who")
+	if is_instance_valid(w) and w in l:
+		return w
+	return eg.player if eg.player in l else _nearest(l, c.global_position)
 
 func task(c: Character) -> Dictionary:
 	return _squad_task(c) if team == 1 else _foe_task(c)
@@ -164,7 +170,7 @@ func task(c: Character) -> Dictionary:
 func _squad_task(c: Character) -> Dictionary:
 	if defuser == c:
 		return {k = "use", pos = eg.down_near(c).pos if rescuer == c and not eg.downed.is_empty() else game.bomb.get("pos", c.global_position)}
-	var lead := _lead()
+	var lead := _lead(c)
 	if eg.phase == 1:                      # 撤离
 		if lead == null or order.get("kind", "") == "free" or lead.global_position.distance_to(eg.exit_pos) < 16.0:
 			return {k = "hold", spot = {pos = eg.exit_spot(c), look = eg.bomb_at + Vector3.UP * 1.5}}
@@ -257,7 +263,16 @@ func _foe_task(c: Character) -> Dictionary:
 					j.via.pop_front()
 				else:
 					return {k = "go", pos = j.via[0], tol = 2.5}
-			return {k = "hold", spot = {pos = j.pos, look = eg.point + Vector3.UP * 1.5}} if c.global_position.distance_to(j.pos) < 2.0 else {k = "go", pos = j.pos, tol = 1.0}
+			# 到了位却占不下来，说明据点里还藏着人：别干等，去搜
+			var there := c.global_position.distance_to(j.pos) < 2.0
+			if there and eg.cap <= 0.0:
+				j.wait = j.get("wait", game.clock)
+				if game.clock - j.wait > 5.0:
+					j.k = "hunt"
+			else:
+				j.erase("wait")
+			if j.k == "rush":
+				return {k = "hold", spot = {pos = j.pos, look = eg.point + Vector3.UP * 1.5}} if there else {k = "go", pos = j.pos, tol = 1.0}
 	if j.get("at", Vector3.INF) == Vector3.INF or game.clock > j.get("t", 0.0):
 		j.at = _hunt_spot(c)
 		j.t = game.clock + randf_range(5.0, 9.0)

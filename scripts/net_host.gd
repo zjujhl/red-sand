@@ -241,4 +241,5 @@ func full_state(peer: int) -> Dictionary:
 		chars = game.chars.map(char_info), scores = game.chars.map(score_info), items = game.items.map(game.item_info), bomb = game.bomb_info(),
 		smokes = game.smokes.map(func(x: Dictionary) -> Array: return [x.pos - Vector3.UP * 1.3, x.end - game.clock]),
 		fires = game.fires.map(func(x: Dictionary) -> Array: return [x.uid, x.id, x.pts, x.end - game.clock, x.by.cid if is_instance_valid(x.by) else 0, game.clock - x.born]),
+		exp = game.xs.pack() if game.xs else [],
 		history = game.history.map(game.hist_info), loadout = me.loadout}

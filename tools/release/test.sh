@@ -5,10 +5,11 @@ T=$(mktemp -d); export T
 one() {
 	n=$(echo "$*" | tr -c 'a-z0-9\n' _)
 	s=$(date +%s)
-	if XDG_DATA_HOME="$T/$n" timeout 600 godot --headless --path . "$@" > "$T/$n.log" 2>&1; then
+	if [ "$1" = net ]; then shift; NETLOG="$T/$n" LIMIT=150 bash tests/net.sh "$@" > "$T/$n.log" 2>&1; else XDG_DATA_HOME="$T/$n" timeout 600 godot --headless --path . "$@" > "$T/$n.log" 2>&1; fi
+	if [ $? = 0 ]; then
 		echo "通过 $(($(date +%s) - s)) 秒  $*"
 	else
-		echo "没有通过  $*"; cat "$T/$n.log"; return 1
+		echo "没有通过  $*"; cat "$T/$n.log"; [ -d "$T/$n" ] && tail -n 60 "$T/$n"/*.log; return 1
 	fi
 }
 if [ $# -gt 0 ]; then one "$@"; exit; fi
@@ -28,5 +29,10 @@ res://tests/audio.tscn
 res://tests/career.tscn
 L
 r=$?
+# 联机：每组三个进程、按真实时间走，单独跑免得互相拖慢
+xargs -P 2 -L 1 sh tools/release/test.sh <<'L' || r=1
+net exp 2 part=1 tag=1 lag=40 jit=15 loss=0.02
+net exp 2 part=2 tag=2 lag=40 jit=15 loss=0.02
+L
 rm -rf "$T"
 exit $r

@@ -157,6 +157,7 @@ func spawn(pos: Vector3, y: float) -> void:
 	recoil = Vector2.ZERO
 	spread_acc = 0.0
 	tag = 1.0
+	haste = 1.0
 	_auto_t = 0.0
 	round_kills = 0
 	damage_from.clear()
@@ -740,9 +741,10 @@ func pack_state() -> PackedFloat32Array:
 		a.append(w.reserve if w else 0)
 	for n: String in Weapons.NADES:
 		a.append(nades.count(n))
+	a.append(haste)
 	return a
 
-const STATE_SIZE := 47
+const STATE_SIZE := 48
 
 func unpack_state(a: PackedFloat32Array) -> void:
 	velocity = Vector3(a[3], a[4], a[5])
@@ -790,3 +792,4 @@ func unpack_state(a: PackedFloat32Array) -> void:
 	for i in Weapons.NADES.size():
 		for k in int(a[42 + i]):
 			nades.append(Weapons.NADES[i])
+	haste = a[STATE_SIZE - 1]

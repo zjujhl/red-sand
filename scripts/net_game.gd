@@ -39,6 +39,9 @@ func start(d: Dictionary) -> void:
 	first_to = d.first_to
 	target = d.target
 	last_rx = Time.get_ticks_msec()
+	if not d.exp.is_empty():
+		exped = true
+		xs = ExpState.new(self)
 	for t in 2:
 		brain[t].game = self
 		brain[t].team = t
@@ -54,6 +57,8 @@ func start(d: Dictionary) -> void:
 		smokes[-1].born = -9.0
 	for f: Array in d.fires:
 		_event(["burn"] + f)
+	if xs:
+		_event(["exp", d.exp])
 
 # ---------- 接收 ----------
 
@@ -149,6 +154,8 @@ func _physics_process(dt: float) -> void:
 	if _tick % 8 == 0:
 		_smoke_fire_tick()
 	_tick += 1
+	if xs:
+		xs.tick(dt)
 
 func _header(h: Dictionary) -> void:
 	if h.state != state:
@@ -287,6 +294,8 @@ func puppet_tick(c: Character, dt: float) -> void:
 	var a: Array = _a[1][c.cid]
 	var b: Array = _b[1][c.cid]
 	var u := a if _k < 1.0 else b
+	if exped:                            # 没上场的敌人停在地底，不画
+		c.visible = c.alive or c.global_position.y > -40.0
 	if u[1] != c.epoch and u[0] & 1:
 		c.epoch = u[1]
 		if c.team != u[11]:
@@ -399,6 +408,18 @@ func _event(e: Array) -> void:
 		"banner":
 			banner.emit(e[1], e[2], e[3])
 			Sfx.ui("round_win" if player.team == e[3] else "round_lose", -4.0)
+		"title":
+			banner.emit(e[1], e[2], e[3])
+		"exp":
+			xs.unpack(e[1])
+			xs.draw_rings()
+		"scan":
+			for i: int in e[1]:
+				xs.scans[i] = clock + e[2]
+			if not e[1].is_empty():
+				Sfx.ui("ui_click", -10.0)
+		"lost":
+			lost.emit(e[1])
 		"notice":
 			notice.emit(e[1])
 		"radio":

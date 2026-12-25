@@ -33,6 +33,7 @@ var player_name := ""      # 联机时显示的名字
 var net_token := ""        # 随机生成的身份，只发给所在房间的房主：断线后凭它回到原位
 var net_dm := false
 var net_bots := true
+var net_exp := false
 var last_ip := ""
 var intro_done := false    # 打过新手试玩，或者早就在玩了
 
@@ -40,7 +41,7 @@ const CROSS_COLORS: Array[Color] = [Color(0.35, 1.0, 0.45), Color(0.3, 0.95, 1.0
 const SCALES: Array[int] = [50, 60, 75, 85, 100]
 const LENGTHS: Array[int] = [5, 7, 9, 13]
 const CAPS: Array[int] = [60, 120, 144, 240, 0]
-const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "headphones", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "last_ip", "intro_done"]
+const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "headphones", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "net_exp", "last_ip", "intro_done"]
 
 func _ready() -> void:
 	binds = default_binds()

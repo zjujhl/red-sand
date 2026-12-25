@@ -14,6 +14,8 @@ signal damaged(v: Character, a: Character, amount: int, head: bool)
 signal dealt(amount: int, head: bool, kill: bool)   # 本机玩家打中了敌人
 signal died(report: Dictionary)                       # 本机玩家阵亡，见 death_report
 signal radio(who: Character, text: String)
+signal revived(c: Character)                          # 远征：倒下的人被救起
+signal lost(m: Dictionary)                            # 远征：有人没了
 
 const PLANT_TIME := 3.2
 const BOMB_TIME := 40.0
@@ -53,6 +55,7 @@ var dm_points: Array[Vector3] = []
 var mirror := false            # 联机加入者：规则由房主计算，这里只负责显示与预测
 var intro := false             # 新手试玩：短局、简单机器人，不计入生涯
 var exped := false             # 小队远征，见 ExpGame
+var xs: ExpState               # 远征的现状，联机时每台机器都有
 var net := false               # 联机对局：不能暂停，玩家用自己的名字
 var fill := true               # 空位由机器人补上
 var _uid := 0
@@ -806,6 +809,8 @@ func _shake(pos: Vector3, r: float, amt: float) -> void:
 # ---------- 购买 ----------
 
 func can_buy(c: Character) -> bool:
+	if exped:
+		return false
 	if free_buy():
 		return c.alive and state == State.LIVE
 	return c.alive and state in [State.FREEZE, State.LIVE] and buy_left > 0.0 and map.in_buy_zone(c.global_position, c.team)
@@ -1409,15 +1414,15 @@ func visible_between(a: Vector3, b: Vector3) -> bool:
 	return not smoke_blocks(a, b) and _clear(a, b)
 
 ## 开枪声音是否被压低（远征的消音器）
-func hushed(_c: Character) -> bool:
-	return false
+func hushed(c: Character) -> bool:
+	return xs != null and c.team == 1 and xs.has("quiet")
 
 ## 使用键现在另有用处，不去捡地上的枪
 func use_taken(c: Character) -> bool:
-	return can_defuse(c)
+	return can_defuse(c) or xs != null and not xs.near_down(c.global_position).is_empty()
 
 func radar_marks() -> Array:
-	return []
+	return xs.radar() if xs else []
 
 func noise(pos: Vector3, radius: float, src: Character) -> void:
 	if mirror:

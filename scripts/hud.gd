@@ -551,8 +551,10 @@ func _spectate(c: Character, s: Vector2) -> void:
 		var tip := "%s / %s 切换" % [Settings.key("fire"), Settings.key("fire2")]
 		if game.can_take_over(c, sp):
 			tip += "      [%s] 接管这名队友" % Settings.key("use")
+			if game.xs and not game.xs.down_of(c).is_empty():
+				tip += "，不等人来救了"
 		_text(Vector2(s.x * 0.5, s.y - 12), tip, 16, UiKit.TEXT, 1)
-	elif game.state == Game.State.LIVE:
+	elif game.state == Game.State.LIVE and (game.xs == null or game.xs.down_of(c).is_empty()):
 		_text(Vector2(s.x * 0.5, s.y - 60), "你已阵亡", 26, UiKit.BAD, 1)
 
 func _radar(c: Character) -> void:
@@ -606,7 +608,7 @@ func _radar(c: Character) -> void:
 			draw_circle(p, 5.0, Color(0.95, 0.16, 0.10))
 	_arrow(m, 0.0, Color.WHITE, 8.0)
 	draw_arc(m, r + 1.5, 0, TAU, 64, Color(1, 1, 1, 0.16), 1.5, true)
-	_text(Vector2(m.x, m.y + r + 26), game.map.area_name(pos), 18, UiKit.TEXT, 1)
+	_text(Vector2(m.x, m.y + r + 26), Expedition.place(game.map.area_name(pos)) if game.exped else game.map.area_name(pos), 18, UiKit.TEXT, 1)
 
 func _arrow(p: Vector2, a: float, col: Color, k: float) -> void:
 	var pts := PackedVector2Array([Vector2(0, -k * 1.15), Vector2(k * 0.8, k * 0.8), Vector2(0, k * 0.35), Vector2(-k * 0.8, k * 0.8)])
@@ -704,8 +706,9 @@ func _messages(c: Character, s: Vector2) -> void:
 	if note_t > 0.0:
 		var a := clampf(note_t, 0, 1)
 		var w := _w(note, 21) + 48
-		_panel(Rect2(s.x * 0.5 - w * 0.5, s.y * 0.76, w, 40), Color(0.05, 0.05, 0.05, 0.7 * a), 6)
-		_text(Vector2(s.x * 0.5, s.y * 0.76 + 28), note, 21, Color(UiKit.TEXT, a), 1)
+		var ny := s.y * (0.76 if c.alive and (rep.is_empty() or _rep_t > 3.5) else 0.56)       # 阵亡报告在下面，别叠在一起
+		_panel(Rect2(s.x * 0.5 - w * 0.5, ny, w, 40), Color(0.05, 0.05, 0.05, 0.7 * a), 6)
+		_text(Vector2(s.x * 0.5, ny + 28), note, 21, Color(UiKit.TEXT, a), 1)
 	if game.state == Game.State.FREEZE and not game.exped:
 		var side := "进攻方 · 赤砂武装" if c.team == 0 else "防守方 · 蓝盾特勤"
 		var goal := "在 A 或 B 包点安放炸药包，或消灭全部敌人" if c.team == 0 else "守住 A、B 两个包点，或消灭全部敌人"

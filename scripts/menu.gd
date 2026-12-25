@@ -74,7 +74,9 @@ func _ready() -> void:
 	Net.lobby_changed.connect(func() -> void:
 		_fill_room()
 		if _players_open and mode == "pause":
-			_fill_players())
+			_fill_players()
+		if mode == "over":
+			exp.refresh())
 	Net.chat.connect(func(who: String, team: int, text: String) -> void:
 		_lines.append([who, team, text])
 		if _lines.size() > 60:
@@ -585,13 +587,13 @@ func _fill_rooms() -> void:
 				name_ = m.name
 		var b := UiKit.button("", func() -> void: _rooms.get_meta("join").call("%s:%d" % [r.ip, r.port]), 19)
 		b.custom_minimum_size.y = 58
-		b.disabled = not same or r.n >= Net.MAX_PLAYERS
+		b.disabled = not same or r.n >= (Net.MAX_PARTY if r.exp else Net.MAX_PLAYERS)
 		var a := UiKit.label(r.room, 20, UiKit.TEXT if not b.disabled else UiKit.DIM)
 		a.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		a.offset_left = 18
 		a.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		b.add_child(a)
-		var st := "%s · %s · %d/%d 人" % [name_, "死亡竞赛" if r.dm else "爆破", r.n, Net.MAX_PLAYERS]
+		var st := "%s · %s · %d/%d 人" % [name_, "小队远征" if r.exp else ("死亡竞赛" if r.dm else "爆破"), r.n, Net.MAX_PARTY if r.exp else Net.MAX_PLAYERS]
 		if r.started:
 			st += " · 比赛中"
 		if not same:
@@ -665,12 +667,12 @@ func _fill_room() -> void:
 		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_room_left.add_child(t)
 	else:
-		_room_left.add_child(UiKit.label("等待房主开始" if not lb.started else "比赛进行中", 19, UiKit.ACC))
+		_room_left.add_child(UiKit.label("等待房主开始" if not lb.started else ("远征进行中" if lb.exped else "比赛进行中"), 19, UiKit.ACC))
 	_room_left.add_child(_spacer(24))
 	var me := Net.me()
 	if own:
 		var wait: int = lb.players.filter(func(p: Dictionary) -> bool: return not p.ready).size()
-		_room_left.add_child(UiKit.button("开始对局" + ("（%d 人未准备）" % wait if wait > 0 else ""), Net.start_match, 24))
+		_room_left.add_child(UiKit.button(("出发" if lb.exped else "开始对局") + ("（%d 人未准备）" % wait if wait > 0 else ""), Net.start_match, 24))
 	elif not me.is_empty():
 		_room_left.add_child(UiKit.button("取消准备" if me.ready else "准备", func() -> void: Net.set_ready(not me.ready), 24))
 	_room_left.add_child(UiKit.button("设置", _show_settings))
@@ -681,33 +683,51 @@ func _fill_room() -> void:
 	var maps := GameMap.LIST.map(func(m: Dictionary) -> String: return m.name)
 	var mins := [5, 10, 15]
 	if own:
-		_row(_room_box, "地图", _choice(maps, maxi(ids.find(lb.map), 0), func(i: int) -> void:
+		_row(_room_box, "从哪张地图开始" if lb.exped else "地图", _choice(maps, maxi(ids.find(lb.map), 0), func(i: int) -> void:
 			Settings.map_id = ids[i]
 			Web.want(ids[i])
-			Net.set_option.call_deferred("map", ids[i])))
+			if lb.exped:
+				Net.lobby.map = ids[i]
+				Net.new_run()
+				Net.push_lobby.call_deferred()
+			else:
+				Net.set_option.call_deferred("map", ids[i])))
 		var mode_i := maxi(mins.find(lb.minutes), 0) + 1 if lb.dm else 0
-		_row(_room_box, "模式", _choice(["爆破", "死亡竞赛 5 分", "10 分", "15 分"], mode_i, func(i: int) -> void:
+		_row(_room_box, "模式", _choice(["爆破", "死亡竞赛 5 分", "10 分", "15 分", "小队远征"], 4 if lb.exped else mode_i, func(i: int) -> void:
+			if i == 4 or lb.exped:
+				var why := Net.set_exped(i == 4)
+				if why != "":
+					Net.say_system(why)
+					_fill_room.call_deferred()
+					return
+			if i == 4:
+				return
 			Settings.net_dm = i > 0
 			Net.lobby.dm = i > 0
 			if i > 0:
 				Settings.dm_minutes = mins[i - 1]
 				Net.lobby.minutes = mins[i - 1]
 			Net.push_lobby.call_deferred()))
-		_row(_room_box, "机器人", _choice(["不补", "简单", "普通", "困难"], lb.diff + 1 if lb.bots else 0, func(i: int) -> void:
-			Settings.net_bots = i > 0
-			Net.lobby.bots = i > 0
-			if i > 0:
-				Settings.difficulty = i - 1
-				Net.lobby.diff = i - 1
-			Net.push_lobby.call_deferred()))
-		if not lb.dm:
+		if lb.exped:
+			exp.room_rows(_room_box)
+		else:
+			_row(_room_box, "机器人", _choice(["不补", "简单", "普通", "困难"], lb.diff + 1 if lb.bots else 0, func(i: int) -> void:
+				Settings.net_bots = i > 0
+				Net.lobby.bots = i > 0
+				if i > 0:
+					Settings.difficulty = i - 1
+					Net.lobby.diff = i - 1
+				Net.push_lobby.call_deferred()))
+		if not lb.dm and not lb.exped:
 			_row(_room_box, "先赢几回合", _choice(Settings.LENGTHS.map(func(x: int) -> String: return str(x)), Settings.LENGTHS.find(lb.first_to), func(i: int) -> void:
 				Settings.first_to = Settings.LENGTHS[i]
 				Net.set_option.call_deferred("first_to", Settings.LENGTHS[i])))
-		if lb.bots:
+		if lb.bots and not lb.exped:
 			_row(_room_box, "每队补到", _choice(["1 人", "2 人", "3 人", "4 人", "5 人"], lb.per_team - 1, func(i: int) -> void:
 				Settings.bots_per_team = i + 1
 				Net.set_option.call_deferred("per_team", i + 1)))
+	elif lb.exped:
+		_room_box.add_child(UiKit.label("小队远征   ·   从%s开始   ·   %s" % [maps[maxi(ids.find(lb.map), 0)], Expedition.DIFFS[clampi(lb.exp.get("diff", 1), 0, 2)]], 19, UiKit.ACC))
 	else:
 		var s := "%s   ·   %s" % [maps[maxi(ids.find(lb.map), 0)], "死亡竞赛 %d 分钟" % lb.minutes if lb.dm else "爆破，先赢 %d 回合" % lb.first_to]
 		s += "   ·   每队 %d 人，空位由%s机器人补上" % [lb.per_team, ["简单", "普通", "困难"][clampi(lb.diff, 0, 2)]] if lb.bots else "   ·   不补机器人"
@@ -718,6 +738,9 @@ func _fill_room() -> void:
 				b.custom_minimum_size.y = 36
 				for k in ["normal", "hover", "pressed", "hover_pressed"]:
 					b.add_theme_stylebox_override(k, _tight(theme.get_stylebox(k, "Button").duplicate()))
+	if lb.exped:
+		exp.room_slots(_room_box)
+		return
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 20)
 	_room_box.add_child(h)

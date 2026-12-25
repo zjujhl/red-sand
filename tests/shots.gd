@@ -580,7 +580,7 @@ func set_exp() -> void:
 	await frames(2)
 	await snap("exp_start")
 	var run: Expedition = main.menu.exp.run
-	run.perks = ["revive", "drone", "mortar"]
+	run.perks = ["drone", "mortar"]
 	await main.start_exp(run)
 	var g: ExpGame = main.game
 	await frames(3)
@@ -593,7 +593,7 @@ func set_exp() -> void:
 	g.scan_t = 0.0
 	await frames(6)
 	await snap("exp_raid")
-	var c: Character = g.roster[1][0]
+	var c: Character = g.roster[2][0]
 	c.global_position = g.player.global_position + g.player.aim_dir() * Vector3(1, 0, 1) * 1.6
 	g._kill(c, g.chief, "k47", true, false, Vector3.FORWARD)
 	Input.action_press("use")
@@ -601,7 +601,7 @@ func set_exp() -> void:
 	await snap("exp_save")
 	Input.action_release("use")
 	g._gone(run.members[2], {by = "刀疤", w = "n96", head = true, dist = 31.0, place = "中路"})
-	g.roster[2][0].alive = false
+	g.roster[3][0].alive = false
 	await frames(6)
 	await snap("exp_lost")
 	g._finish(true, "头目已击毙")
@@ -626,3 +626,63 @@ func set_exp() -> void:
 	g.time_left = 0.0
 	await frames(6)
 	await snap("exp_end")
+
+## 联机远征：房间、投票、局内、总结（其他玩家是假的）
+func set_party() -> void:
+	Settings.net_exp = true
+	Settings.map_id = main.map_id
+	Settings.player_name = "赤砂队长"
+	Net.open_room()
+	Net.lobby.players.append({peer = 2, name = "小明同学", team = 1, ready = true, ping = 31, slot = 3})
+	Net.lobby.players.append({peer = 3, name = "一二三四五六七八九十甲乙", team = 1, ready = false, ping = 48, slot = 1})
+	main.menu.show_room()
+	Net.push_lobby()
+	await frames(4)
+	await snap("party_room")
+	Net.set_exped(false)
+	await frames(4)
+	await snap("party_room_off")
+	Net.set_exped(true)
+	main.menu.hide_menu()
+	var run := Net.run
+	var party: Array = Net.lobby.players.map(func(p: Dictionary) -> Dictionary: return {peer = p.peer, name = p.name, token = Net.token(p.peer), slot = p.slot})
+	var g := ExpGame.new()
+	main.game = g
+	main.add_child(g)
+	g.setup(main.map)
+	g.map_id = main.map_id
+	g.start_party(run, party)
+	main._enter()
+	await frames(4)
+	g.time_left = 0.0
+	await frames(6)
+	for c in g.chars:
+		if c != g.player:
+			c.set_process_mode(Node.PROCESS_MODE_DISABLED)
+	var a := g.by_peer(3)
+	a.global_position = g.player.global_position + g.player.aim_dir() * Vector3(1, 0, 1) * 3.0
+	g._kill(a, g.chief, "k47", true, false, Vector3.FORWARD)
+	g._kill(g.player, g.chief, "k47", true, false, Vector3.FORWARD)
+	await frames(8)
+	await snap("party_down")
+	g._gone(run.members[0], {by = "刀疤", w = "n96", head = true, dist = 31.0, place = "中路"})
+	g.downed.clear()
+	run.captain.alive = false
+	g._finish(true, "头目已击毙")
+	Net.lobby.started = true
+	g.time_left = 0.0
+	await frames(6)
+	Net._vote(2, Net.lobby.exp.offers[1])
+	await frames(3)
+	await snap("party_vote")
+	Net._vote(1, Net.lobby.exp.offers[1])
+	Net._vote(3, Net.lobby.exp.offers[0])
+	await frames(3)
+	await snap("party_vote2")
+	run.over = true
+	run.won = true
+	Net.share_run()
+	main.menu.exp.show_result(run, true)
+	await frames(3)
+	await snap("party_end")
+	Net.close()

@@ -15,6 +15,7 @@ const PORT := 24680
 const FIND_PORTS: Array[int] = [24690, 24691, 24692]
 const MAGIC := "RedSand"
 const MAX_PLAYERS := 10
+const MAX_PARTY := 4           # 远征一队最多几名真人
 const CH_MSG := 1
 const CH_FAST := 2
 const TICK := 1.0 / 64.0
@@ -27,6 +28,7 @@ var mode := Mode.OFF
 var version: String = ProjectSettings.get_setting("application/config/version")
 var peer: MultiplayerPeer  # Windows 版为 ENet；网页版为 RtcPeer
 var port := PORT
+var run: Expedition        # 房主：正在打的远征，跨关保留
 var lobby := {}            # {room, map, dm, minutes, per_team, diff, bots, started, players:[{peer, name, team, ready, ping}]}
 var rooms := {}            # "ip:port" -> {ip, port, room, map, dm, n, started, v, t}
 var host: NetHost          # 房主正在进行的对局
@@ -85,6 +87,13 @@ func player(id: int) -> Dictionary:
 			return p
 	return {}
 
+## 房主：这名玩家的身份，用来认出掉线又回来的人
+func token(id: int) -> String:
+	return "host" if id == 1 else _tokens.get(id, "#%d" % id)
+
+func has_token(t: String) -> bool:
+	return lobby.get("players", []).any(func(p: Dictionary) -> bool: return token(p.peer) == t)
+
 ## 以下内容不在加入者的预测范围内，所有人都要收到。用法：var s := unskip() … skip = s
 func unskip() -> int:
 	var s := skip
@@ -131,7 +140,10 @@ func open_room() -> String:
 	mode = Mode.HOST
 	var n := clean_name(Settings.player_name)
 	lobby = {room = n + " 的房间", map = Settings.map_id, dm = Settings.net_dm, first_to = Settings.first_to, minutes = Settings.dm_minutes, per_team = Settings.bots_per_team, diff = Settings.difficulty,
-		bots = Settings.net_bots, started = false, players = [{peer = 1, name = n, team = mini(Settings.team, 1), ready = true, ping = 0}]}
+		bots = Settings.net_bots, started = false, exped = false, exp = {}, votes = {}, players = [{peer = 1, name = n, team = mini(Settings.team, 1), ready = true, ping = 0, slot = 0}]}
+	run = null
+	if Settings.net_exp:
+		set_exped(true)
 	if not Web.on:
 		_udp = PacketPeerUDP.new()
 		for p in FIND_PORTS:
@@ -203,6 +215,7 @@ func close() -> void:
 		else:
 			peer.close()
 	peer = null
+	run = null
 	mode = Mode.OFF
 	host = null
 	client = null
@@ -253,6 +266,7 @@ func _drop(id: int, how := "离开了") -> void:
 	if p.is_empty():
 		return
 	lobby.players.erase(p)
+	lobby.votes.erase(id)
 	if host:
 		host.on_leave(id, _tokens.get(id, ""))
 	_tokens.erase(id)
@@ -293,9 +307,89 @@ func count(team: int) -> int:
 func all_ready() -> bool:
 	return lobby.get("players", []).all(func(p: Dictionary) -> bool: return p.ready)
 
+## 人数上限：对战 10 人，远征 4 人
+func limit() -> int:
+	return MAX_PARTY if lobby.get("exped", false) else MAX_PLAYERS
+
+# ---------- 远征 ----------
+
+## 房主：切换到远征或切回对战。人太多时不能切，返回原因
+func set_exped(on: bool) -> String:
+	if on and lobby.players.size() > MAX_PARTY:
+		return "远征最多 %d 人" % MAX_PARTY
+	if on != lobby.exped:
+		var i := 0
+		for p: Dictionary in lobby.players:
+			p.team = 1 if on else i % 2
+			p.slot = i
+			i += 1
+	lobby.exped = on
+	Settings.net_exp = on
+	if on and run == null:
+		new_run()
+	push_lobby()
+	return ""
+
+## 换一队新人
+func new_run() -> void:
+	var old := run
+	run = Expedition.new(Settings.map_id)
+	run.diff = old.diff if old else Settings.difficulty
+	run.gun = old.gun if old else "r4"
+	share_run()
+
+## 房主：把整轮进度放进房间信息，大家看到同样的页面
+func share_run(offers := []) -> void:
+	lobby.exp = run.dump()
+	lobby.exp.offers = offers
+	lobby.votes = {}
+
+## 选自己扮演哪名队员（开打之前）
+func set_slot(i: int) -> void:
+	if mode == Mode.HOST:
+		return
+	send(["slot", i])
+
+func _set_slot(id: int, i: int) -> void:
+	var p := player(id)
+	if p.is_empty() or id == 1 or not lobby.exped or lobby.started or i < 1 or i > 3 or lobby.players.any(func(o: Dictionary) -> bool: return o.get("slot", 0) == i):
+		return
+	p.slot = i
+	push_lobby()
+
+func vote(perk: String) -> void:
+	if mode == Mode.HOST:
+		_vote(1, perk)
+	else:
+		send(["vote", perk])
+
+func _vote(id: int, perk: String) -> void:
+	if lobby.exped and lobby.started and perk in lobby.exp.get("offers", []):
+		lobby.votes[id] = perk
+		push_lobby()
+
+## 票数最多的强化；平票听房主的
+func winner() -> String:
+	var n := {}
+	for id: int in lobby.votes:
+		n[lobby.votes[id]] = n.get(lobby.votes[id], 0) + 1
+	if n.is_empty():
+		return ""
+	var top: int = n.values().max()
+	var mine: String = lobby.votes.get(1, "")
+	if n.get(mine, 0) == top:
+		return mine
+	return n.find_key(top)
+
 func start_match() -> void:
 	if mode != Mode.HOST:
 		return
+	if lobby.exped:
+		if run == null or run.over:
+			new_run()
+		else:
+			share_run()
+		lobby.map = run.map_id()
 	lobby.started = true
 	host = null
 	for p: Dictionary in lobby.players:
@@ -311,6 +405,8 @@ func all_loaded() -> bool:
 func end_match() -> void:
 	host = null
 	lobby.started = false
+	if lobby.exped:
+		new_run()
 	for p: Dictionary in lobby.players:
 		p.ready = p.peer == 1
 		_patience(p.peer, false)
@@ -342,7 +438,7 @@ func set_team(t: int) -> void:
 
 func _set_team(id: int, t: int) -> void:
 	var p := player(id)
-	if p.is_empty() or lobby.started or p.team == t or count(t) >= 5:
+	if p.is_empty() or lobby.exped or lobby.started or p.team == t or count(t) >= 5:
 		return
 	p.team = t
 	push_lobby()
@@ -560,6 +656,12 @@ func _from_client(from: int, m: Array) -> void:
 		"team":
 			if _is(m, [TYPE_INT]) and m[1] in [0, 1]:
 				_set_team(from, m[1])
+		"slot":
+			if _is(m, [TYPE_INT]):
+				_set_slot(from, m[1])
+		"vote":
+			if _is(m, [TYPE_STRING]):
+				_vote(from, m[1])
 		"ready":
 			if _is(m, [TYPE_BOOL]) and p.ready != m[1]:
 				p.ready = m[1]
@@ -594,14 +696,17 @@ func _welcome(from: int, v: String, n: String) -> void:
 		why = "你已被房主移出这个房间"
 	elif v != version:
 		why = "版本不一致：房主是 %s，你是 %s" % [version, v.substr(0, 12)]
-	elif lobby.players.size() >= MAX_PLAYERS:
+	elif lobby.players.size() >= limit():
 		why = "房间已满"
 	if why != "":
 		_direct(["no", why], from)
 		_cut(from)
 		return
 	n = _unique(clean_name(n))
-	lobby.players.append({peer = from, name = n, team = 0 if count(0) <= count(1) else 1, ready = false, ping = 0, loaded = false})
+	var slot := 1
+	while lobby.players.any(func(o: Dictionary) -> bool: return o.get("slot", 0) == slot):
+		slot += 1
+	lobby.players.append({peer = from, name = n, team = 1 if lobby.exped or count(0) > count(1) else 0, ready = false, ping = 0, loaded = false, slot = slot})
 	_patience(from, lobby.started)
 	_direct(["yes"], from)
 	push_lobby()
@@ -626,7 +731,7 @@ func _from_host(m: Array) -> void:
 			refused = true
 			_fail(str(m[1]))
 		"lobby":
-			if m[1] is Dictionary and m[1].has_all(["room", "map", "dm", "minutes", "first_to", "per_team", "diff", "bots", "started", "players"]):
+			if m[1] is Dictionary and m[1].has_all(["room", "map", "dm", "minutes", "first_to", "per_team", "diff", "bots", "started", "players", "exped", "exp", "votes"]):
 				lobby = m[1]
 				lobby_changed.emit()
 		"chat":
@@ -684,7 +789,7 @@ func _find_tick(dt: float) -> void:
 			if q.get_string_from_utf8() != MAGIC + "?":
 				continue
 			_udp.set_dest_address(_udp.get_packet_ip(), _udp.get_packet_port())
-			_udp.put_packet((MAGIC + "!" + JSON.stringify({room = lobby.room, map = lobby.map, dm = lobby.dm, n = lobby.players.size(), started = lobby.started, v = version, port = port})).to_utf8_buffer())
+			_udp.put_packet((MAGIC + "!" + JSON.stringify({room = lobby.room, map = lobby.map, dm = lobby.dm, exp = lobby.exped, n = lobby.players.size(), started = lobby.started, v = version, port = port})).to_utf8_buffer())
 		return
 	if not _finding:
 		return
@@ -713,7 +818,7 @@ func _find_tick(dt: float) -> void:
 		if ip in addresses():
 			rooms.erase("127.0.0.1:%d" % int(d.port))
 		var k := "%s:%d" % [ip, int(d.port)]
-		var r := {ip = ip, port = int(d.port), room = str(d.room).substr(0, 20), map = str(d.map), dm = bool(d.dm), n = int(d.n), started = bool(d.started), v = str(d.v).substr(0, 12), t = Time.get_ticks_msec()}
+		var r := {ip = ip, port = int(d.port), room = str(d.room).substr(0, 20), map = str(d.map), dm = bool(d.dm), exp = bool(d.get("exp", false)), n = int(d.n), started = bool(d.started), v = str(d.v).substr(0, 12), t = Time.get_ticks_msec()}
 		if rooms.has(k):
 			var o: Dictionary = rooms[k]
 			o.t = r.t

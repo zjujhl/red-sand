@@ -12,6 +12,15 @@ func ok(c: bool, w: String) -> void:
 	print(("ok   " if c else "FAIL ") + w)
 	fails += int(not c)
 
+func mate(i: int) -> Character:
+	return g.roster[i + 1][0]
+
+## 倒下之后没人救
+func bleed() -> void:
+	for d: Dictionary in g.downed:
+		d.t = 0.0
+	g._care(0.01)
+
 func ticks(n: int) -> void:
 	for i in n:
 		await get_tree().physics_frame
@@ -70,12 +79,15 @@ func sim() -> void:
 			var st := run.stage
 			var peak := 0
 			var guard := 0
-			while g.state != Game.State.OVER and guard < 64 * 700:
+			while g.state != Game.State.OVER and guard < 64 * 330:
 				await get_tree().physics_frame
 				peak = maxi(peak, g.alive_foes())
 				guard += 1
-			if guard >= 64 * 700:
-				print("FAIL 卡住了 %s %s" % [g.kind, map.name])
+			if guard >= 64 * 330:
+				print("FAIL 卡住了 %s %s 波 %d 目标 %s 占 %.1f" % [g.kind, run.map_id(), g.wave, g.point, g.cap])
+				for c in g.chars:
+					if c.alive:
+						print("  %s 队%d 血%d 在 %s 任务 %s" % [c.display_name, c.team, c.hp, c.global_position, str(g.brain[c.team].task(c)).left(150)])
 				fails += 1
 				return
 			var l: Dictionary = run.log[-1]
@@ -146,10 +158,10 @@ func flow() -> void:
 		ok(buttons(main, "放弃远征").size() == 1, "暂停页写明会放弃远征")
 		await press(main, "继续")
 		if st == 0:
-			g._kill(g.roster[2][0], g.chief, "k47", false, false, Vector3.FORWARD)
+			g._kill(mate(2), g.chief, "k47", false, false, Vector3.FORWARD)
 			g._kill(g.player, g.chief, "k47", false, false, Vector3.FORWARD)
 			await ticks(80)
-			ok(g.take_over(g.player, g.roster[0][0]), "倒下后接管")
+			ok(g.take_over(g.player, mate(0)), "倒下后接管")
 			main.pc.on_spawn()
 			await ticks(6)
 		g._finish(true, "测试")
@@ -223,24 +235,27 @@ func rules() -> void:
 	ok(not g.can_buy(g.player) and g.is_frozen(), "没有购买，开局先看简报")
 	await still()
 	ok(g.alarm < 0.0, "还没被发现")
-	var m: Character = g.roster[0][0]
+	var m: Character = mate(0)
 	var foe: Character = g.team_chars(0).filter(func(c: Character) -> bool: return c != g.chief)[0]
 	g.damage(m, foe, 60, "k47", 1, Vector3.FORWARD)
 	ok(m.hp > 60, "队员更耐打 剩 %d" % m.hp)
 	g._kill(m, foe, "k47", true, false, Vector3.FORWARD)
+	ok(run.members[0].alive and g.can_save(m), "倒下但还能救")
+	bleed()
 	ok(not run.members[0].alive and run.members[0].died.by == foe.display_name and "爆头" in Expedition.fate(run.members[0]), "阵亡就没了：" + Expedition.fate(run.members[0]))
 	# 队长倒下：接管队员，再倒下时死的是那名队员
 	g._kill(g.player, foe, "k47", false, false, Vector3.FORWARD)
 	ok(run.alive().size() == 2 and g.state == Game.State.LIVE, "队长倒下不算输")
-	var b: Character = g.roster[1][0]
-	ok(g.take_over(g.player, b) and g.body == run.members[1] and g.player.alive, "接管队员")
+	var b: Character = mate(1)
+	ok(g.take_over(g.player, b) and is_same(g.mems[g.player], run.members[1]) and g.player.alive, "接管队员")
 	g._kill(g.player, foe, "v10", false, false, Vector3.FORWARD)
+	bleed()
 	ok(not run.members[1].alive, "用他的身子倒下，他就没了")
-	g._kill(g.chief, g.roster[2][0], "k47", false, false, Vector3.FORWARD)
+	g._kill(g.chief, mate(2), "k47", false, false, Vector3.FORWARD)
 	await ticks(2)
 	ok(g.state == Game.State.POST and g.win, "击毙头目就赢")
-	g.damage(g.roster[2][0], foe, 500, "k47", 0, Vector3.FORWARD)
-	ok(g.roster[2][0].alive, "打完之后不会再死人")
+	g.damage(mate(2), foe, 500, "k47", 0, Vector3.FORWARD)
+	ok(mate(2).alive, "打完之后不会再死人")
 	g.time_left = 0.0
 	await ticks(2)
 	ok(run.stage == 1 and run.alive().size() == 1 and run.members[2].rank == 1 and run.members[2].kills == 1 and run.log[0].lost.size() == 2, "进入下一关，活着的人升级")
@@ -255,13 +270,12 @@ func rules() -> void:
 	await ticks(2)
 	ok(run.over and not run.won and g.state == Game.State.OVER, "全队覆没，远征结束")
 	# --- 急救 ---
-	run = perks(["revive"])
+	run = perks([])
 	await fresh(run, true)
 	await still()
-	m = g.roster[0][0]
+	m = mate(0)
 	var gun: String = m.weapons[0].id
 	g._kill(m, g.chief, "k47", false, false, Vector3.FORWARD)
-	ok(run.members[0].alive and g.can_save(m), "倒下但还能救")
 	g.player.global_position = g.downed[0].pos + Vector3(0.8, 0, 0)
 	g.player.cmd.use = true
 	await ticks(64 * 3 + 6)
@@ -269,13 +283,13 @@ func rules() -> void:
 	g.player.cmd.use = false
 	m.spawn_protect = 0.0
 	g._kill(m, g.chief, "k47", false, false, Vector3.FORWARD)
-	ok(not run.members[0].alive, "一关只能救一次")
-	g._kill(g.roster[1][0], g.chief, "k47", false, false, Vector3.FORWARD)
+	ok(not run.members[0].alive and g.downed.is_empty(), "一关只能救一次")
+	g._kill(mate(1), g.chief, "k47", false, false, Vector3.FORWARD)
 	g.downed[0].t = 0.05
 	await ticks(8)
 	ok(not run.members[1].alive, "没人救就没了")
 	# 队员来救队长
-	run = perks(["revive"])
+	run = perks([])
 	await fresh(run, true)
 	g.time_left = 0.0
 	await ticks(3)
@@ -309,7 +323,7 @@ func rules() -> void:
 	g.order(g.player, 0)
 	await walk(g.bomb.pos + Vector3(2, 0, 0), 14.0)
 	await ticks(64 * 22)
-	ok(g.phase == 1 and g.roster[2][0].rec.defuses == 1, "队长到了包旁边，爆破手自己来拆")
+	ok(g.phase == 1 and mate(2).rec.defuses == 1, "队长到了包旁边，爆破手自己来拆")
 	for c in g.team_chars(0):
 		g._bench(c)
 	g._more = 99.0
@@ -339,7 +353,7 @@ func rules() -> void:
 	g.player.global_position = foe.global_position + Vector3(6, 0, 0)
 	g.scan_t = 0.0
 	await ticks(2)
-	ok(g.scans.has(foe), "无人机标出敌人 %d 个" % g.scans.size())
+	ok(g.xs.scanned(foe) > 0.0, "无人机标出敌人 %d 个" % g.xs.scans.size())
 	var open := Vector3.INF
 	for p in g.dm_points:
 		if not map.is_roofed(int(p.x / GameMap.CELL), int(p.z / GameMap.CELL)) and g._world_ray(p + Vector3.UP * 40.0, p + Vector3.UP * 0.5).is_empty():
@@ -387,13 +401,34 @@ func rules() -> void:
 			g._kill(c, g.player, "r4", false, false, Vector3.FORWARD)
 	await ticks(3)
 	ok(g.state == Game.State.POST and g.win, "打退所有进攻就赢")
+	# 敌人进了据点，却看不见躲在里面的人：不能一直僵着
+	run = perks([], 1)
+	await fresh(run, true)
+	await still()
+	g.wave = g.waves.size() - 1
+	g.next_wave = 0.0
+	await ticks(3)
+	foe = g.team_chars(0)[0]
+	g.brain[0].jobs[foe].via = []
+	foe.global_position = g.brain[0].jobs[foe].pos
+	ok(g.brain[0].task(foe).k == "hold", "到位后先守着")
+	g.clock += 6.0
+	ok(g.brain[0].task(foe).k == "go" and g.brain[0].jobs[foe].k == "hunt", "占不下来就去搜人")
+	for c in g.team_chars(0):
+		c.process_mode = Node.PROCESS_MODE_DISABLED
+	g.last_t = g.LAST_CALL - 0.02
+	await ticks(64 * 4)
+	ok(g.xs.scanned(foe) > 0.0, "拖太久会标出剩下的敌人")
+	g.last_t = g.LAST_CALL * 2.5
+	await ticks(3)
+	ok(g.state == Game.State.POST and g.win, "再拖下去敌人就撤走")
 	# --- 拆弹与撤离 ---
 	run = perks([], 2)
 	await fresh(run, true)
 	await still()
 	ok(g.bomb.state == "planted" and g._way(g.bomb.pos, g.exit_pos) > 28.0, "撤离点离得够远 %.0f 米" % g._way(g.bomb.pos, g.exit_pos))
 	g.player.global_position = g.bomb.pos + Vector3(0.7, 0, 0)
-	ok(g.can_defuse(g.roster[2][0]) == false and g.roster[2][0].kit, "爆破手带拆弹器")
+	ok(g.can_defuse(mate(2)) == false and mate(2).kit, "爆破手带拆弹器")
 	g.defused(g.player)
 	ok(g.phase == 1 and g.state == Game.State.LIVE, "拆完要撤离")
 	await ticks(64 * 8)
@@ -402,7 +437,7 @@ func rules() -> void:
 		g._bench(c)
 	g._more = 99.0
 	g.player.global_position = g.exit_pos
-	g.roster[0][0].global_position = g.exit_pos + Vector3(1, 0, 0)
+	mate(0).global_position = g.exit_pos + Vector3(1, 0, 0)
 	await ticks(64 * 8 + 10)
 	ok(g.win and run.members[0].alive and not run.members[1].alive and run.members[1].died.has("left"), "没到的人留下了：" + Expedition.fate(run.members[1]))
 	g.time_left = 0.0
@@ -414,4 +449,131 @@ func rules() -> void:
 	g.bomb.t = 0.05
 	await ticks(8)
 	ok(g.state == Game.State.POST and not g.win, "炸了就输")
+	await party()
 	print("exped: 失败 ", fails)
+
+# ---------- 联机的规则（真人由测试直接操作，不经过网络） ----------
+
+func crew(run: Expedition, n: int) -> Array[Character]:
+	if g:
+		g.queue_free()
+		await ticks(2)
+	g = ExpGame.new()
+	add_child(g)
+	g.setup(map)
+	g.map_id = run.map_id()
+	var l := []
+	for i in n:
+		l.append({peer = i + 1, name = ["房主", "小明", "小红", "小刚"][i], token = Net.token(i + 1), slot = i})
+	g.start_party(run, l)
+	await still()
+	var out: Array[Character] = []
+	for i in n:
+		var c := g.by_peer(i + 1)
+		if c.controller:
+			c.controller.queue_free()
+			c.controller = null
+		out.append(c)
+	await ticks(1)
+	return out
+
+func party() -> void:
+	var run := perks([])
+	var h: Array[Character] = await crew(run, 3)
+	ok(g.team_chars(1).size() == 4 and h[0] == g.lead and g.mems[h[1]].role == "assault" and h[1].weapons[0].id == "r4" and h[2].weapons[0].id == "n96" and not g.roster[3][0].is_player, "三名真人一名机器人")
+	ok(run.humans == 3 and run.members[0].by == "小明" and Expedition.label(run.members[0]).ends_with("（小明）"), "记住谁是谁")
+	var foe: Character = g.team_chars(0).filter(func(c: Character) -> bool: return c != g.chief)[0]
+	# 真人救真人
+	g._kill(h[1], foe, "k47", false, false, Vector3.FORWARD)
+	h[2].global_position = g.downed[0].pos + Vector3(0.8, 0, 0)
+	h[2].cmd.use = true
+	await ticks(64)
+	ok(g.xs.downed.size() == 1 and g.xs.downed[0][4] == h[2].cid and g.xs.downed[0][3] > 0.8, "界面知道谁在救")
+	await ticks(64 * 2 + 8)
+	h[2].cmd.use = false
+	ok(h[1].alive and h[1].hp == 45, "朋友把朋友救起来")
+	# 倒下的人先接管机器人，自己的身子还能救
+	g._kill(h[2], foe, "k47", false, false, Vector3.FORWARD)
+	var bot: Character = g.roster[3][0]
+	h[2].death_t = 1.0
+	ok(g.take_over(h[2], bot) and is_same(g.mems[h[2]], run.members[2]) and h[2].kit, "接管爆破手")
+	ok(g.downed.size() == 1 and g.downed[0].c == bot and run.members[1].alive, "原来的身子还躺着")
+	h[0].global_position = g.downed[0].pos + Vector3(0.5, 0, 0)
+	h[0].cmd.use = true
+	await ticks(64 * 3 + 6)
+	h[0].cmd.use = false
+	ok(bot.alive and is_same(g.mems[bot], run.members[1]) and bot.display_name == run.members[1].name and bot.weapons[0].id == "n96", "救起来由机器人继续用")
+	# 越战越勇对每个人都有效；击杀记在各自名下
+	run.take("rush")
+	h[1].hp = 50
+	g._kill(foe, h[1], "r4", false, false, Vector3.FORWARD)
+	ok(h[1].hp == 70 and h[1].haste > 1.1 and run.members[0].kills == 1, "朋友打倒一人")
+	await ticks(64 * 4 + 8)
+	ok(h[1].haste == 1.0, "加速会结束")
+	# 命令：跟着喊的人
+	g.brain[1].command(h[1], "follow")
+	ok(g.brain[1]._lead(bot) == h[1], "跟着喊的人走")
+	# 炮弹伤不死自己人
+	h[1].hp = 5
+	h[1].armor = 0
+	g._shell(h[1].global_position, h[0])
+	ok(h[1].alive and h[1].hp >= 1, "自己的炮弹不会炸死自己人 剩 %d" % h[1].hp)
+	# 离开与回来
+	var cid := h[1].cid
+	g.leave(2)
+	ok(not h[1].is_player and h[1].controller is Bot and h[1].display_name == run.members[0].name and g.team_chars(1).size() == 4, "离开后由机器人接替")
+	var back := g.join(2, "小明", cid)
+	ok(back == h[1] and back.is_player and run.members[0].by == "小明", "回到原来的角色")
+	back.controller.queue_free()
+	back.controller = null
+	# 没救回来：下一关是补充兵
+	h[1].spawn_protect = 0.0
+	g._kill(h[1], g.chief, "k47", false, false, Vector3.FORWARD)
+	ok(not run.members[0].alive, "救过一次就没有第二次")
+	g._kill(h[0], g.chief, "k47", false, false, Vector3.FORWARD)
+	bleed()
+	ok(run.captain.alive == false and g.state == Game.State.LIVE, "队长倒下，朋友接着打")
+	g._finish(true, "测试")
+	g.time_left = 0.0
+	await ticks(2)
+	ok(run.stage == 1 and run.log[0].lost == [Expedition.label(run.members[0])], "只算队员的损失 %s" % str(run.log[0].lost))
+	h = await crew(run, 3)
+	ok(h[0].weapons[0].id == "v10" and h[0].nades.is_empty(), "队长没救回来，这一关只有基本的枪")
+	ok(g.mems[h[1]].role == "recruit" and h[1].weapons[0].id == "v10" and is_same(g.mems[h[2]], run.members[1]) and h[2].weapons[0].id == "n96", "补充兵和活着的队员")
+	ok(g.team_chars(1).size() == 4 and not g.roster[2][0].is_player, "爆破手由机器人扮演")
+	# 半路来的新朋友接一名机器人；再来一个就先看着
+	var n := g.join(9, "新人")
+	ok(is_same(g.mems[n], run.members[2]) and n.alive, "新来的接机器人队员")
+	var n2 := g.join(10, "又一个")
+	ok(not n2.alive and not g.mems.has(n2) and g.team_chars(1).size() == 4, "没有机器人就先观战")
+	# 传给朋友看的那份
+	var copy := Expedition.from(bytes_to_var(var_to_bytes(run.dump())))
+	ok(copy.stage == 1 and copy.members.size() == 3 and not copy.members[0].has("who") and copy.kind() == "hold" and Expedition.fate(copy.members[0]) == Expedition.fate(run.members[0]), "整轮进度传得过去")
+	# 撤离：一半真人到了才倒数
+	run = perks([], 2)
+	h = await crew(run, 4)
+	ok(g.alive_foes() >= 7 and g.team_chars(1).size() == 4, "四人时敌人更多 %d" % g.alive_foes())
+	g.defused(h[1])
+	for c in g.team_chars(1):
+		c.global_position = g.bomb.pos
+	for c in g.team_chars(0):
+		g._bench(c)
+	g._more = 99.0
+	h[1].global_position = g.exit_pos
+	await ticks(8)
+	ok(not g.leaving and not g.xs.leaving, "四个人只到一个，不走")
+	h[2].global_position = g.exit_pos + Vector3(1, 0, 0)
+	await ticks(64 * 8 + 8)
+	ok(g.win and run.members[0].alive and run.members[1].alive and not run.members[2].alive and not run.captain.alive, "到了的人撤离，没到的留下")
+	# 全队覆没：真人和机器人都算
+	run = perks([])
+	h = await crew(run, 2)
+	for c in [h[0], h[1], g.roster[2][0]]:
+		g._kill(c, g.chief, "k47", false, false, Vector3.FORWARD)
+	await ticks(1)
+	ok(g.state == Game.State.LIVE, "还有人站着就没输")
+	g._kill(g.roster[3][0], g.chief, "k47", false, false, Vector3.FORWARD)
+	await ticks(2)
+	ok(g.state == Game.State.POST and not g.win, "都倒下就输了")
+	g.time_left = 0.0
+	await ticks(2)

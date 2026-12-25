@@ -31,6 +31,7 @@ func drive(dt: float) -> void:
 		_fat = 0
 	if q.is_empty() and Net.tick - last_rx > 16:      # 断流：原地停下
 		c.velocity = Vector3.ZERO
+		c.cmd.use = false             # 不然会一直按着键救人
 	while n > 0 and _credit >= 1.0 and not q.is_empty() and c.alive:
 		var m: Cmd = q.pop_front()
 		ack = m.seq

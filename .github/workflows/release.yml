@@ -166,13 +166,13 @@ jobs:
           }
 
   web:
-    # 在 Chrome 里打开网址版（三张地图、邀请码联机）与单文件版，各自自动打一局。没有显卡很慢，所以分给几台机器同时跑
+    # 在 Chrome 里打开网址版（三张地图、邀请码联机、邀请码远征）与单文件版，各自自动打一局。没有显卡很慢，所以分给几台机器同时跑
     needs: [check, build]
     if: needs.check.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
-        part: [town, port, frost, file, net]
+        part: [town, port, frost, file, net, netexp]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -205,6 +205,8 @@ jobs:
           sleep 1
           if [ "$PART" = net ]; then
             node tools/web/netsmoke.js "http://localhost:8000/red-sand/" shots
+          elif [ "$PART" = netexp ]; then
+            node tools/web/netsmoke.js "http://localhost:8000/red-sand/" shots 0 exp
           else
             node tools/web/smoke.js "http://localhost:8000/red-sand/?map=$PART" "$V" "shots/$PART.png"
           fi

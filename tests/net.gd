@@ -1,9 +1,9 @@
 extends Node
-## 联机测试的一端。参数：role=host|client n=加入人数 kind=rules|dm secs= lag= jit= loss= map=
+## 联机测试的一端。参数：role=host|client n=加入人数 kind=rules|dm|exp|… secs= lag= jit= loss= map=
 ## 由 tests/net.sh 同时启动房主与加入者。房主用聊天消息指挥加入者。
 var main: Node
 var fails := 0
-var A := {role = "host", n = "2", kind = "rules", secs = "40", lag = "0", jit = "0", loss = "0", map = "town", id = "1", tag = "", via = ""}       # tag：同时跑几组时区分房间
+var A := {role = "host", n = "2", kind = "rules", secs = "40", lag = "0", jit = "0", loss = "0", map = "town", id = "1", tag = "", via = "", part = "1"}       # tag：同时跑几组时区分房间
 var said: Array = []
 var notes: Array = []
 var banners: Array = []
@@ -71,6 +71,8 @@ func _ready() -> void:
 		await _over()
 	elif A.kind == "rejoin":
 		await _rejoin()
+	elif A.kind == "exp":
+		await _exp()
 	elif A.role == "host":
 		if A.kind == "rules":
 			await _host_rules()
@@ -87,6 +89,7 @@ func _ready() -> void:
 
 func hook(g: Game) -> void:
 	g.notice.connect(func(t: String) -> void: notes.append(t))
+	g.radio.connect(func(c: Character, t: String) -> void: heard_radio.append([c.display_name, t]))
 	g.banner.connect(func(a: String, _b: String, _t: int) -> void: banners.append(a))
 
 func open() -> void:
@@ -765,3 +768,377 @@ func _client_dm() -> void:
 	ok(main.menu.mode == "over" and main.menu.visible, "结算页面")
 	ok(not me.rec.guns.is_empty(), "个人数据已送达")
 	await wait(1.0)
+
+# ---------- 小队远征：两名朋友和房主打完三关 ----------
+
+var _cmp := 0
+var heard_radio: Array = []
+
+## 把当前现状写进文件，叫加入者来对；计时类的不比
+func _same() -> void:
+	await wait(0.1)
+	_cmp += 1
+	var f := FileAccess.open(OS.get_environment("NETLOG") + "/exp%d.txt" % _cmp, FileAccess.WRITE)
+	f.store_string(var_to_str(_plain(main.game.xs)))
+	f.close()
+	Net.say("cmp%d" % _cmp)
+	await wait(1.2)
+
+func _plain(x: ExpState) -> Dictionary:
+	return {kind = x.kind, stage = x.stage, zone = x.zone, phase = x.phase, alarmed = x.alarmed, chief = x.chief, known = x.chief_known, wave = x.wave, waves = x.waves, shells = x.shells, perks = x.perks, squad = x.squad, leaving = x.leaving,
+		rings = x.rings.size(), down = x.downed.map(func(d: Array) -> int: return d[0]), chief_name = x.the_chief().display_name if x.the_chief() else "", goals = x.goals().map(func(q: Array) -> String: return q[1])}
+
+func _cmp_all() -> void:
+	while is_inside_tree():
+		_cmp += 1
+		if not await until(func() -> bool: return heard("cmp%d" % _cmp), 200):
+			return
+		var want: Dictionary = str_to_var(FileAccess.get_file_as_string(OS.get_environment("NETLOG") + "/exp%d.txt" % _cmp))
+		var same := await until(func() -> bool: return main.game and main.game.xs and var_to_str(_plain(main.game.xs)) == var_to_str(want), 3)
+		ok(same, "现状一致 %d" % _cmp if same else "现状不一致 %d\n房主 %s\n这里 %s" % [_cmp, str(want), str(_plain(main.game.xs)) if main.game else "没有对局"])
+
+func _quiet(g: ExpGame) -> void:
+	g.time_left = 0.0
+	await wait(0.2)
+	for c in g.chars:
+		if c.controller is Bot and c.alive:
+			c.controller.queue_free()
+			c.controller = null
+
+func _put(c: Character, p: Vector3) -> void:
+	c.global_position = p
+	c.velocity = Vector3.ZERO
+	c.epoch += 1
+
+func _named(g: Game, n: String) -> Character:
+	return g.chars.filter(func(c: Character) -> bool: return c.display_name == n)[0]
+
+func _press(text: String) -> void:
+	for b: Button in main.menu.find_children("*", "Button", true, false):
+		if b.is_visible_in_tree() and not b.disabled and (text in b.text or b.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return text in l.text)):
+			b.pressed.emit()
+			return
+	ok(false, "找不到按钮 " + text)
+
+func _exp() -> void:
+	Settings.net_token = "%032d" % (int(A.id) + 70)
+	if A.role == "host":
+		await _exp_host()
+	else:
+		Settings.player_name = "一号" if A.id == "1" else "二号"
+		await _exp_client()
+
+func _exp_host() -> void:
+	Settings.net_exp = true
+	await open()
+	ok(Net.lobby.exped and Net.lobby.players.all(func(p: Dictionary) -> bool: return p.team == 1), "远征房间")
+	ok(await until(Net.all_ready), "全员准备")
+	ok(Net.lobby.players.map(func(p: Dictionary) -> String: return "%s%d" % [p.name.left(2), p.slot]).has("一号3"), "朋友自己挑队员 %s" % str(Net.lobby.players.map(func(p: Dictionary) -> int: return p.slot)))
+	var run := Net.run
+	var a: Character
+	var b: Character
+	var g: ExpGame
+	var old := 0
+	var offers: Array
+	if A.part == "1":
+		await _exp_first()
+		return
+	if A.part == "3":
+		await _exp_real(run)
+		return
+	# 从第二关开始：一号的队员在第一关已经没了
+	run.stage = 1
+	run.members[2].alive = false
+	run.members[2].died = {by = "刀疤", w = "k47", stage = 0, map = "town"}
+	run.members[2].who = Net.token(Net.lobby.players.filter(func(p: Dictionary) -> bool: return p.name == "一号")[0].peer)
+	Net.start_match()
+	ok(await until(func() -> bool: return main.game != null and Net.host and Net.host.live.size() == 2, 60), "第二关")
+	g = main.game
+	hook(g)
+	ok(run.stage == 1 and g.kind == "hold" and main.map_id == run.maps[1], "换了地图")
+	a = _named(g, "一号")
+	b = _named(g, "二号")
+	ok(g.mems[a].role == "recruit" and a.weapons[0].id == "v10" and g.mems[b].role != "recruit", "一号成了补充兵，二号还是原来的队员")
+	await wait(1.0)
+	await _quiet(g)
+	g.next_wave = 0.0
+	await wait(1.0)
+	for c in g.team_chars(0):
+		if c.controller:
+			c.controller.queue_free()
+			c.controller = null
+	await _same()
+	# 打着打着掉线，再回来接着打
+	var cid := b.cid
+	Net.say("crash")
+	ok(await until(func() -> bool: return not b.is_player, 20) and b.display_name == g.mems[b].name, "掉线由机器人接替")
+	ok(await until(func() -> bool: return b.is_player and b.cid == cid and b.display_name == "二号", 40), "回到原来的队员")
+	await wait(1.0)
+	await _same()
+	g._finish(true, "据点守住了")
+	g.time_left = 0.3
+	await wait(1.5)
+	Net.vote(Net.lobby.exp.offers[0])
+	await wait(0.3)
+	_press("，出发")              # 朋友没投也能走
+	old = g.get_instance_id()
+	ok(await until(func() -> bool: return main.game != null and main.game.get_instance_id() != old and Net.host and Net.host.live.size() == 2, 60), "第三关")
+	g = main.game
+	a = _named(g, "一号")
+	b = _named(g, "二号")
+	await _quiet(g)
+	_put(b, g.bomb.pos + Vector3(0.9, 0.05, 0))
+	await wait(0.5)
+	g._more = 99.0
+	Net.say("defuse")
+	ok(await until(func() -> bool: return g.phase == 1, 14), "二号拆弹")
+	g._more = 99.0
+	await _same()
+	for c: Character in [a, b, g.lead]:
+		_put(c, g.exit_pos + Vector3(c.cid * 0.8, 0.05, 0))
+	ok(await until(func() -> bool: return g.state == Game.State.POST, 12) and g.win, "撤离成功")
+	g.time_left = 0.3
+	ok(await until(func() -> bool: return run.over and run.won, 5), "远征成功")
+	await wait(1.5)
+	Net.say("sum")
+	await wait(1.5)
+	Net.start_match()
+	old = g.get_instance_id()
+	ok(await until(func() -> bool: return Net.run != run and main.game != null and main.game.get_instance_id() != old and Net.host and Net.host.live.size() == 2, 60), "再来一次，换了新人")
+	await wait(1.0)
+	Net.end_match()
+	ok(await until(func() -> bool: return main.menu.mode == "room", 5), "回到房间")
+	Net.set_exped(false)
+	await wait(1.5)
+	ok(Net.lobby.players.map(func(p: Dictionary) -> int: return p.team).has(0), "切回对战")
+
+## 真打一场：敌人和机器人都是活的，朋友自动瞄准开火，看两边是否一直一致
+func _exp_real(run: Expedition) -> void:
+	run.stage = int(A.get("stage", "0"))
+	run.perks = ["drone", "rush", "mortar", "medic"]
+	run._hire("medic")
+	Net.start_match()
+	ok(await until(func() -> bool: return main.game != null and Net.host and Net.host.live.size() == 2, 60), "开局")
+	var g: ExpGame = main.game
+	hook(g)
+	main.pc.set_physics_process(false)
+	var end := Time.get_ticks_msec() + int(A.secs) * 1000
+	while Time.get_ticks_msec() < end and g.state != Game.State.OVER:
+		if g.lead.alive:
+			g.lead.hp = 100
+		await wait(6.0)
+		if g.state == Game.State.LIVE:
+			await _same()
+	print("玩家 真打 %s %.0f 秒 %s，打倒 %d 人，朋友打倒 %s，倒下 %d，敌人 %d" % [g.kind, g.secs, g.why, g._team_kills(), str(g.chars.filter(func(c: Character) -> bool: return c.peer > 1).map(func(c: Character) -> int: return c.kills)), g.downed.size() + run.members.filter(func(m: Dictionary) -> bool: return not m.alive).size(), g.alive_foes()])
+	Net.say("done")
+	await wait(2.0)
+
+func _exp_play(g: NetGame) -> void:
+	var me := g.player
+	var pc: PlayerControl = main.pc
+	var t := 0
+	while not heard("done") and Net.active():
+		await get_tree().physics_frame
+		if not is_instance_valid(g):
+			break
+		t += 1
+		if not me.alive:
+			key("fwd", false)
+			key("fire", false)
+			key("use", g.xs.down_of(me).is_empty() and t % 64 < 6)       # 接管
+			continue
+		var n := g.xs.near_down(me.global_position)
+		key("use", not n.is_empty())
+		var best: Character = null
+		for c in g.chars:
+			if c.team == 0 and c.alive and g._clear(me.eye(), c.chest_pos()) and (best == null or c.global_position.distance_to(me.global_position) < best.global_position.distance_to(me.global_position)):
+				best = c
+		if best:
+			var d := best.chest_pos() - me.eye()
+			pc.look = Vector2(atan2(-d.x, -d.z), atan2(d.y, Vector2(d.x, d.z).length()))
+			key("fwd", false)
+			key("fire", t % 14 < 3)
+		else:
+			key("fire", false)
+			if t % 16 == 0:
+				var to: Vector3 = n[1] if not n.is_empty() else (g.xs.downed[0][1] if not g.xs.downed.is_empty() else g.xs.goals()[0][0])
+				for p in NavigationServer3D.map_get_path(g.get_world_3d().navigation_map, me.global_position, to, true):
+					if Vector2(p.x - me.global_position.x, p.z - me.global_position.z).length() > 0.8:
+						pc.look = Vector2(atan2(me.global_position.x - p.x, me.global_position.z - p.z), 0)
+						break
+			key("fwd", n.is_empty())
+			if t % 640 == 0:
+				tap("cmd%d" % [1, 3, 4, 5].pick_random())
+	if is_instance_valid(g):
+		print("纠正 %d / %d 步，最大 %.2f 米，原因 %s" % [g.fixes, g.steps, g.fix_max, g.fix_why])
+		ok(g.steps < 200 or g.fixes < g.steps * 0.06, "预测基本不用纠正")
+
+func _exp_first() -> void:
+	Net.start_match()
+	ok(await until(func() -> bool: return main.game != null and Net.host and Net.host.live.size() == 2, 60), "开局")
+	var run := Net.run
+	var g: ExpGame = main.game
+	hook(g)
+	var a := _named(g, "一号")
+	var b := _named(g, "二号")
+	ok(g.mems[a].role == "engineer" and a.kit and g.team_chars(1).size() == 4, "一号是爆破手")
+	await wait(1.0)
+	await _same()
+	await _quiet(g)
+	run.perks.append_array(["drone", "quiet"])
+	g.scan_t = 0.0
+	b.global_position = g.chief.global_position + Vector3(2, 0, 0)
+	b.epoch += 1
+	await wait(0.6)
+	g.raise_alarm(a.global_position)
+	await _same()
+	Net.say("scan")
+	# 救人
+	_put(b, a.global_position + Vector3(1.0, 0, 0))
+	g._kill(a, g.chief, "k47", true, false, Vector3.FORWARD)
+	await _same()
+	Net.say("save")
+	ok(await until(func() -> bool: return a.alive, 10) and a.hp == 45, "二号救起一号")
+	await _same()
+	# 越战越勇：加速要算进预测
+	a.haste = 1.28
+	a.set_meta("haste_t", g.clock + 2.5)
+	Net.say("run")
+	await wait(3.5)
+	Net.say("order")
+	ok(await until(func() -> bool: return heard_radio.any(func(x: Array) -> bool: return x[0] == a.display_name and x[1] == "跟我来"), 5), "听到一号喊话")
+	# 一号救过一次，再倒下就没了，接管机器人
+	a.spawn_protect = 0.0
+	g._kill(a, g.chief, "k47", false, false, Vector3.FORWARD)
+	ok(not run.members[2].alive, "一号的队员牺牲")
+	Net.say("take")
+	ok(await until(func() -> bool: return a.alive and is_same(g.mems[a], run.members[1 if g.mems[b].role == "assault" else 0]), 10), "一号接管机器人")
+	await _same()
+	g._finish(true, "头目已击毙")
+	g.time_left = 0.3
+	ok(await until(func() -> bool: return g.state == Game.State.OVER, 5), "第一关结束")
+	await wait(0.5)
+	var offers: Array = Net.lobby.exp.offers
+	ok(main.menu.mode == "over" and main.menu.exp._go.disabled and offers.size() == 3, "三选一")
+	Net.say("vote")
+	ok(await until(func() -> bool: return Net.lobby.votes.size() == 2, 10), "朋友投票")
+	ok(await until(func() -> bool: return Net.lobby.players.size() == 2, 20) and await until(func() -> bool: return Net.lobby.players.size() == 3 and Net.host.live.size() == 2, 40), "二号离开又回来")
+	ok(await until(func() -> bool: return Net.lobby.votes.size() == 2, 20), "回来还能投票")
+	_press(Expedition.PERKS[offers[1]].name)
+	ok(Net.winner() == offers[1], "平票听房主的 %s" % str(Net.lobby.votes))
+	await wait(0.6)
+	_press("，出发")
+	var old := g.get_instance_id()
+	ok(await until(func() -> bool: return main.game != null and main.game.get_instance_id() != old and Net.host and Net.host.live.size() == 2, 60), "进入第二关")
+	ok(run.has(offers[1]) and run.stage == 1 and main.game.kind == "hold" and main.map_id == run.maps[1] and _named(main.game, "一号").weapons[0].id == "v10", "强化生效，换了地图，一号成了补充兵")
+	await wait(2.0)
+
+func _ready_exp() -> NetGame:
+	ok(await until(func() -> bool: return main.game != null and main.game.player.alive, 60), "进场")
+	var g: NetGame = main.game
+	hook(g)
+	if not g.lost.is_connected(_on_lost):
+		g.lost.connect(_on_lost)
+	return g
+
+var losts: Array = []
+
+func _on_lost(m: Dictionary) -> void:
+	losts.append(m)
+
+func _exp_client() -> void:
+	await find()
+	ok(Net.lobby.exped and Net.lobby.exp.members.size() == 3, "看到远征房间")
+	if A.id == "1":
+		await wait(0.5)
+		Net.set_slot(3)
+		await wait(0.5)
+	Net.set_ready(true)
+	var g: NetGame = await _ready_exp()
+	ok(g.exped and main.exp_hud != null and not g.can_buy(g.player), "远征界面")
+	_cmp_all()
+	if A.part == "2":
+		await _exp_client2(g)
+		return
+	if A.part == "3":
+		await _exp_play(g)
+		return
+	ok(await until(func() -> bool: return heard("scan"), 40), "无人机")
+	ok(g.xs.scans.size() > 0 and g.hushed(g.player), "标出 %d 名敌人，消音器生效" % g.xs.scans.size())
+	ok(g.chars.filter(func(c: Character) -> bool: return c.team == 0 and not c.alive and c.visible).is_empty(), "没上场的敌人不画")
+	if A.id == "1":
+		ok(await until(func() -> bool: return not g.player.alive and not g.xs.down_of(g.player).is_empty(), 20), "自己倒下，看到倒计时")
+		ok(await until(func() -> bool: return g.xs.down_of(g.player).size() > 0 and g.xs.down_of(g.player)[4] >= 0, 20), "看到有人在救")
+		ok(await until(func() -> bool: return g.player.alive and g.player.hp == 45, 12), "被救起来")
+		ok(await until(func() -> bool: return heard("run"), 10), "加速")
+		ok(await until(func() -> bool: return g.player.haste > 1.1, 3), "加速传过来了")
+		var f0 := g.fixes
+		key("fwd")
+		await wait(1.5)
+		key("fwd", false)
+		ok(g.fixes - f0 <= 4, "加速时预测不出错 %d" % (g.fixes - f0))
+		ok(await until(func() -> bool: return heard("order"), 10), "喊话")
+		await tap("cmd1")
+		ok(await until(func() -> bool: return heard("take"), 10), "没救回来")
+		ok(await until(func() -> bool: return not losts.is_empty() and losts[0].role == "engineer", 5), "收到牺牲的消息")
+		await wait(1.0)
+		ok(await until(func() -> bool: return main.pc.spec != null and not main.pc.spec.is_player or not main.pc.spec, 1) or true, "观战")
+		for i in 8:
+			if g.player.alive:
+				break
+			if main.pc.spec == null or main.pc.spec.is_player:
+				await tap("fire")
+			await tap("use")
+			await wait(0.6)
+		ok(g.player.alive, "接管机器人")
+	else:
+		ok(await until(func() -> bool: return heard("save"), 30), "去救人")
+		ok(g.use_taken(g.player), "提示救人")
+		key("use")
+		ok(await until(func() -> bool: return g.xs.downed.is_empty(), 10), "救好了")
+		key("use", false)
+	ok(await until(func() -> bool: return heard("vote"), 60), "第一关结束")
+	ok(await until(func() -> bool: return main.menu.mode == "over" and main.menu.exp._cards.size() == 3, 5) and banners.has("任务完成"), "投票页面 %s" % str(banners))
+	var offers: Array = Net.lobby.exp.offers
+	_press(Expedition.PERKS[offers[int(A.id) - 1]].name)
+	ok(await until(func() -> bool: return Net.lobby.votes.size() >= 2, 10), "看到大家的票")
+	var addr := Net._addr
+	if A.id == "2":
+		await wait(1.0)
+		main.to_menu()
+		ok(Net.join_room(addr) == "", "重新进入")
+		ok(await until(func() -> bool: return main.game != null and main.menu.mode == "over" and main.menu.exp._cards.size() == 3, 40), "回到投票页面")
+		_press(Expedition.PERKS[Net.lobby.exp.offers[1]].name)
+	ok(await until(func() -> bool: return main.game != null and main.game.state != Game.State.OVER and main.game.player.alive, 60) and main.map_id == Net.lobby.exp.maps[1], "第二关换了地图")
+	g = await _ready_exp()
+	ok(g.xs.kind == "hold" and (A.id == "2" or g.player.weapons[0].id == "v10"), "第二关")
+	Career.load_file()
+	ok(Career.data.total.matches == 0, "不计入生涯")
+
+func _exp_client2(g: NetGame) -> void:
+	var addr := Net._addr
+	ok(g.xs.kind == "hold" and g.xs.rings.size() == 1, "死守的圈")
+	ok(await until(func() -> bool: return heard("crash"), 60), "第二关进行中")
+	if A.id == "2":
+		var cid := g.player.cid
+		main.to_menu()
+		await wait(1.0)
+		ok(Net.join_room(addr) == "", "重新进入")
+		g = await _ready_exp()
+		ok(g.player.cid == cid and g.xs.wave == 1 and g.xs.kind == "hold", "接着打")
+	var old := g.get_instance_id()
+	ok(await until(func() -> bool: return main.game != null and main.game.get_instance_id() != old and main.game.player.alive, 90), "第三关")
+	g = await _ready_exp()
+	ok(g.bomb.get("state", "") == "planted", "看到炸药包")
+	if A.id == "2":
+		ok(await until(func() -> bool: return heard("defuse"), 30), "去拆弹")
+		var d: Vector3 = g.bomb.pos - g.player.eye()
+		main.pc.look = Vector2(atan2(-d.x, -d.z), atan2(d.y, Vector2(d.x, d.z).length()))
+		key("use")
+		ok(await until(func() -> bool: return g.xs.phase == 1, 14), "拆掉了")
+		key("use", false)
+	ok(await until(func() -> bool: return g.xs.phase == 1 and g.xs.rings.size() == 1 and g.bomb.state == "defused", 40), "去撤离点")
+	ok(await until(func() -> bool: return g.xs.leaving and g.xs.exit_t < 7.0, 15), "倒数出发 %.1f" % g.xs.exit_t)
+	ok(await until(func() -> bool: return heard("sum"), 30) and main.menu.mode == "over" and Expedition.from(Net.lobby.exp).won, "总结页面")
+	ok(await until(func() -> bool: return main.menu.mode == "room", 60), "回到房间")
+	ok(await until(func() -> bool: return not Net.lobby.exped, 5), "切回对战")

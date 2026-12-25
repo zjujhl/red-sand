@@ -1,5 +1,5 @@
 #!/bin/bash
-# 用法：tests/net.sh rules|dm 加入人数 [lag=50 jit=20 loss=0.03 secs=40 map=port …]
+# 用法：tests/net.sh rules|dm|exp|late|rejoin 加入人数 [lag=50 jit=20 loss=0.03 secs=40 map=port …]
 cd "$(dirname "$0")/.."
 kind=$1; n=$2; shift 2
 export NETLOG=${NETLOG:-$(mktemp -d)}; mkdir -p "$NETLOG"
@@ -15,4 +15,6 @@ wait $h $c
 [ -n "$px" ] && kill $px 2>/dev/null
 grep -hE "FAIL|ERROR|失败|^玩家|^延迟|^屏幕|^房主|^纠正" "$NETLOG"/*.log
 [ $kind = dm ] && python3 tests/net_cmp.py "$NETLOG"
-exit 0
+grep -qE "FAIL|SCRIPT ERROR" "$NETLOG"/*.log && exit 1
+# 每一端都要走到最后（over 会故意让房主崩溃，不算）
+[ $kind = over ] || [ $(cat "$NETLOG"/*.log | grep -cE "^net (host|client).*失败 0$") -gt $n ]

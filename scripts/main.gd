@@ -314,14 +314,12 @@ func start_exp(run: Expedition) -> void:
 	g.map_id = map_id
 	g.start_run(run)
 	_enter()
-	exp_hud = ExpHud.new()
-	exp_hud.theme = UiKit.theme()
-	exp_hud.process_mode = Node.PROCESS_MODE_PAUSABLE
-	ui.add_child(exp_hud)
-	exp_hud.setup(g, pc)
-	ui.move_child(menu, -1)
+	_ahead(run)
+
+## 网页版：趁打这一关先下载下一张地图
+func _ahead(run: Expedition) -> void:
 	if run.stage < run.maps.size() - 1:
-		Web.ahead(run.maps[run.stage + 1])        # 网页版：趁打这一关先下载下一张地图
+		Web.ahead(run.maps[run.stage + 1])
 
 ## 角色已就位：接上操作、界面
 func _enter() -> void:
@@ -342,6 +340,12 @@ func _enter() -> void:
 	buy.process_mode = Node.PROCESS_MODE_PAUSABLE
 	ui.add_child(buy)
 	buy.setup(game, pc)
+	if game.exped:
+		exp_hud = ExpHud.new()
+		exp_hud.theme = UiKit.theme()
+		exp_hud.process_mode = Node.PROCESS_MODE_PAUSABLE
+		ui.add_child(exp_hud)
+		exp_hud.setup(game, pc)
 	ui.move_child(menu, -1)
 	game.match_over.connect(_on_over)
 	if game.intro:
@@ -385,7 +389,7 @@ func _net_begin() -> void:
 			return
 	await get_tree().physics_frame
 	var lb := Net.lobby
-	game = Game.new()
+	game = ExpGame.new() if lb.exped else Game.new()
 	game.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(game)
 	game.setup(map)
@@ -394,8 +398,14 @@ func _net_begin() -> void:
 	h.game = game
 	game.add_child(h)
 	Net.host = h
-	game.set_length(lb.first_to)
-	game.start_net(lb.players, lb.per_team, lb.diff, lb.minutes if lb.dm else 0.0, lb.bots)
+	if lb.exped:
+		(game as ExpGame).start_party(Net.run, lb.players.map(func(p: Dictionary) -> Dictionary: return {peer = p.peer, name = p.name, token = Net.token(p.peer), slot = p.slot}))
+		Net.lobby.exp = Net.run.dump()           # 谁扮演谁已经定了
+		Net.push_lobby()
+		_ahead(Net.run)
+	else:
+		game.set_length(lb.first_to)
+		game.start_net(lb.players, lb.per_team, lb.diff, lb.minutes if lb.dm else 0.0, lb.bots)
 	for p: Dictionary in lb.players:
 		if p.peer != 1 and p.loaded:
 			h.on_loaded(p.peer)
@@ -415,6 +425,8 @@ func _net_init(d: Dictionary) -> void:
 	Net.client = g
 	_loading.visible = false
 	_enter()
+	if g.exped:
+		_ahead(Expedition.from(Net.lobby.exp))
 	if g.state == Game.State.OVER:          # 进来时比赛刚好结束
 		_on_over(d.winner, true)
 
@@ -504,7 +516,10 @@ func _on_over(winner_group: int, late := false) -> void:
 	_close_chat(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if game.exped:
-		menu.exp.show_result(game)
+		if Net.is_host():
+			Net.share_run([] if Net.run.over else Net.run.offers())
+			Net.push_lobby()
+		menu.exp.show_result(Net.run if Net.is_host() else (Expedition.from(Net.lobby.exp) if game.net else game.run), game.net)
 		return
 	var mine := game.group(pc.c)
 	if _hints and is_instance_valid(_hints):
@@ -598,6 +613,7 @@ func _web_net_smoke(role: String, limit: int) -> void:
 	get_viewport().disable_3d = true         # 没有显卡时太慢，这里只看联机
 	if role == "host":
 		print("NET open '%s'" % Net.open_room())
+		Net.set_exped(_args.has("exp"))
 		menu.show_room()
 		menu._show_invite()
 		while str(rtc.code) == "" and Time.get_ticks_msec() < limit:
@@ -628,6 +644,7 @@ func _net_smoke(role: String) -> void:
 		await _web_net_smoke(role, limit)
 	elif role == "host":
 		print("NET open '%s'" % Net.open_room())
+		Net.set_exped(_args.has("exp"))
 		while Net.lobby.players.size() < 2 and Time.get_ticks_msec() < limit:
 			await tm.process_frame
 		Net.start_match()
@@ -644,7 +661,7 @@ func _net_smoke(role: String) -> void:
 	if game:
 		if DisplayServer.get_name() != "headless":
 			get_viewport().get_texture().get_image().save_png("%s/net_%s.png" % [_args.smoke, role])
-		print("NET SMOKE OK %s state=%d round=%d chars=%d alive=%s name=%s" % [role, game.state, game.round_no, game.chars.size(), game.player.alive, game.player.display_name])
+		print("NET SMOKE OK %s state=%d round=%d chars=%d alive=%s name=%s%s" % [role, game.state, game.round_no, game.chars.size(), game.player.alive, game.player.display_name, " 远征 %s %d 人" % [game.xs.kind, game.xs.squad.size()] if game.exped else ""])
 	else:
 		print("NET SMOKE FAIL " + role)
 	await tm.create_timer(4.0 if role == "host" else 0.1).timeout
