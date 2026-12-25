@@ -4,7 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>赤砂行动</title>
-<meta name="description" content="免费的第一人称爆破射击游戏，打开网页就能玩。">
+<meta name="description" content="免费的第一人称爆破射击游戏，电脑打开网页就能玩，不用安装。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="赤砂行动 · 打开网页就能玩的 5 对 5 爆破射击">
+<meta property="og:description" content="用电脑上的 Chrome 或 Edge 打开，不用安装。可以单机打机器人，也可以约朋友联机。">
+<meta property="og:image" content="https://zjujhl.github.io/red-sand/og.jpg">
+<meta property="og:url" content="https://zjujhl.github.io/red-sand/">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/png;base64,%ICON%">
 <style>
 html,body{margin:0;height:100%;background:#0b0a09;overflow:hidden;color:#d8cfc2;font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC","Source Han Sans SC",sans-serif;user-select:none}
@@ -18,7 +24,8 @@ h1{font-size:clamp(40px,6vw,76px);font-weight:700;letter-spacing:.06em;margin:0 
 #bar{height:100%;background:#e0803a;transform:scaleX(0);transform-origin:0 50%;transition:transform .25s linear}
 #msg{margin-top:14px;font-size:15px;color:#b9ad9c;min-height:1.6em;line-height:1.6;font-variant-numeric:tabular-nums}
 #tip{margin-top:6px;font-size:14px;color:#7e7365;line-height:1.7}
-.err #track{display:none}.err #msg{font-size:18px;color:#f0b48a;user-select:text}
+.err #track,.err #tip{display:none}#ask{margin-top:18px;display:flex;gap:12px;flex-wrap:wrap}#ask button{font:inherit;font-size:16px;padding:10px 20px;border-radius:3px;border:1px solid #6b5a49;background:#241d17;color:#e6d9c6;cursor:pointer}#ask button.main{background:#e0803a;border-color:#e0803a;color:#1a120b}
+.err #msg{font-size:18px;color:#f0b48a;user-select:text}
 </style>
 </head>
 <body>
@@ -29,6 +36,7 @@ h1{font-size:clamp(40px,6vw,76px);font-weight:700;letter-spacing:.06em;margin:0 
 <div id="track"><div id="bar"></div></div>
 <div id="msg">准备中</div>
 <div id="tip">%TIP%</div>
+<div id="ask"></div>
 </div></div>
 <noscript>请开启 JavaScript 后刷新页面。</noscript>
 %PACKS%

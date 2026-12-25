@@ -44,6 +44,7 @@ var _find_t := 0.0
 var _ping_t := 0.0
 var _links := {}           # 当前连着的编号 -> 尚未报到的时长（秒）
 var _budget := {}          # 编号 -> 还能处理几条请求（每秒补充，防止刷消息拖慢房主）
+var _steps := {}           # 编号 -> 还能收几包操作（正常每秒 64 包）
 var _tokens := {}          # 房主：编号 -> 身份
 var _banned := {}          # 房主：被移出的身份，房间关闭前不能再进
 var _heard := {}           # 房主：编号 -> 最近收到消息的毫秒
@@ -168,7 +169,7 @@ func _join_code(text: String) -> String:
 	if why != "":
 		return why
 	peer = RtcPeer.make(int(js.myId()))
-	_begin_join(900.0)
+	_begin_join(1800.0)
 	return ""
 
 func _begin_join(wait: float) -> void:
@@ -209,6 +210,7 @@ func close() -> void:
 	_late.clear()
 	_links.clear()
 	_budget.clear()
+	_steps.clear()
 	_tokens.clear()
 	_banned.clear()
 	_heard.clear()
@@ -229,6 +231,7 @@ func _fail(why: String, again := "") -> void:
 func _on_link(id: int) -> void:
 	_links[id] = 0.0
 	_budget[id] = 60.0
+	_steps[id] = 256.0
 	if peer is not ENetMultiplayerPeer:
 		return
 	var q: ENetPacketPeer = peer.get_peer(id)
@@ -238,6 +241,7 @@ func _on_link(id: int) -> void:
 func _on_gone(id: int) -> void:
 	_links.erase(id)
 	_budget.erase(id)
+	_steps.erase(id)
 	_heard.erase(id)
 	if mode == Mode.CLIENT:
 		_fail.call_deferred("与房主的连接已断开", _addr if lobby.get("started", false) and not Web.on else "")
@@ -475,6 +479,9 @@ func _physics_process(dt: float) -> void:
 			_patience(1, false)
 			send(["id", Settings.net_token])      # 单独发，旧版房主会忽略它，仍能答复版本不一致
 			send(["hello", version, clean_name(Settings.player_name)])
+		if client and client.state != Game.State.OVER and Time.get_ticks_msec() - client.last_rx > 60000:      # 连接还在，但房主的程序已经卡死
+			_fail("房主很久没有响应，已离开房间")
+			return
 		if _waiting > 0.0:
 			_waiting -= dt
 			if _waiting <= 0.0 or st == MultiplayerPeer.CONNECTION_DISCONNECTED:
@@ -505,6 +512,7 @@ func _physics_process(dt: float) -> void:
 	if mode == Mode.HOST:
 		for id: int in _links.keys():
 			_budget[id] = minf(_budget[id] + 30.0 * dt, 60.0)
+			_steps[id] = minf(_steps.get(id, 256.0) + 160.0 * dt, 256.0)
 			if player(id).is_empty():
 				_links[id] += dt
 				if _links[id] > HELLO_TIME:       # 连上却不报到
@@ -526,6 +534,10 @@ func _allow(from: int, b: PackedByteArray) -> bool:
 		if _budget[from] < 1.0:
 			return false
 		_budget[from] -= 1.0
+	else:
+		if _steps.get(from, 0.0) < 1.0:
+			return false
+		_steps[from] -= 1.0
 	return true
 
 func _is(m: Array, types: Array) -> bool:

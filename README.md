@@ -2,14 +2,21 @@
 
 一款 5v5 爆破模式的第一人称射击游戏，可以单机打机器人，也可以和朋友在局域网里联机（最多 10 人）。用 Godot 4.6.1 制作，玩法致敬经典战术射击，地图、音效和名称为原创；人物、武器和场景材质基于公开授权素材制作，来源见 [CREDITS.md](CREDITS.md)。
 
+![赤砂小镇](docs/town.jpg)
+
+| 北辰港 | 霜岭镇 |
+|---|---|
+| ![北辰港](docs/port.jpg) | ![霜岭镇](docs/frost.jpg) |
+
 ## 网页版
 
 **直接玩：<https://zjujhl.github.io/red-sand/>**（电脑上的 Chrome 或 Edge）。
 
 - 内容和 Windows 版相同，画面与声音按 Windows 版逐处调齐。第一次打开要下载约 100 MB，以后从浏览器缓存读取；其他地图选到时才下载。
 - **单文件版**：在[发布页](https://github.com/zjujhl/red-sand/releases)下载 `RedSand-版本号.html`（约 200 MB），双击用浏览器打开。单机不需要联网。
-- 联机用邀请码：一人“联机对战 → 创建房间”，把邀请码发给朋友；朋友粘贴后把回应码发回来，房主填入即连上。两台电脑直接相连，不经过服务器；邀请码里有双方的网络地址，只发给认识的人。少数网络（如部分公司网、手机热点）之间连不上。网页版和 Windows 版不能一起玩。
-- 帧率低时在“设置 → 画面”里先降渲染分辨率，再降画质；并确认浏览器开着“图形加速”。
+- 联机用邀请码：一人“联机对战 → 创建房间 → 邀请朋友”，把邀请链接发给朋友；朋友打开后把回应码发回来，房主粘贴即连上。每位朋友用一张邀请，可以同时发出几张，慢慢传也没关系。两台电脑直接相连，不经过服务器；邀请码里有网络地址，请只发给认识的人。少数网络之间（部分公司网、手机热点）无法直连。只能和网页版一起玩，双方版本要相同。
+- 帧率低时在“设置 → 画面”里先降渲染分辨率，再降画质；并确认浏览器开着“图形加速”。还是卡的话，在同一页做一次“画面测试”，再点“复制性能报告”，贴到[问题反馈](https://github.com/zjujhl/red-sand/issues)里。
+- 需要键盘和鼠标，暂不支持手机和平板。
 
 ## Windows 版：下载与安装
 
@@ -84,7 +91,7 @@ sh tools/web/make.sh
 ## 发布新版本
 
 1. 改 `project.godot` 里的 `config/version`，并在 `CHANGELOG.md` 写上同名的一节。
-2. 推送到 `main`。GitHub Actions（`.github/workflows/release.yml`）会测试、导出、打包，自动发布 Release 并更新网页；版本已经发布过就不会重复发布。
+2. 推送到 `main`。GitHub Actions（`.github/workflows/release.yml`）会测试、导出、打包，自动发布 Release 并更新网页；版本已经发布过就不会重复发布，只改脚本时也会跑一遍测试。
 
 本地打包用 `tools/release/pack.sh`。
 
@@ -134,6 +141,8 @@ tests/net.sh rejoin 2                                              # 联机：�
 tests/net.sh dm 2 secs=45 map=port                                 # 联机：预测、插值、命中判定的准确度
 MAP=port tests/sims.sh /tmp/sims 10 "1 1" "1 2" "1 3"                       # 机器人对战统计（回合数、"难度 种子"）
 (cd tools/installer && go test ./...)                              # 安装程序：断线续传、校验、增量更新、回滚、卸载；REAL=1 时另查真实发布页
+node tools/web/smoke.js 网址 版本号 截图.png                        # 网页版：在浏览器里自动开一局（需要 Playwright 与 Chrome）
+node tools/web/netsmoke.js 网址 截图目录 30                         # 网页版：两个浏览器走一遍邀请流程，30 秒后才交回回应码
 tests/shots.sh /tmp/shots hold hud fight menu range                # 截图（Linux，需要 xvfb）
 ```
 

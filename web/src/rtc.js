@@ -3,14 +3,19 @@
 'use strict';
 const STUN = ['stun:stun.miwifi.com:3478', 'stun:stun.qq.com:3478', 'stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'];
 const PART = 16000;
+const REPUNCH = 5000;        // 没连上之前，每隔这么久重新试一次对方的全部地址
+const WAITING = 12;          // 房主最多同时等着这么多张邀请
 
 // ---------- 连接信息 <-> 短码 ----------
 const te = new TextEncoder(), td = new TextDecoder();
 const sum = (b, n) => { let a = 1, c = 0; for (let i = 0; i < n; i++) { a = (a + b[i]) % 251; c = (c + a) % 251; } return [a, c]; };
 
-function encode(sdp, answer, id) {
+const VER = () => String(RS.version || '0.0.0').split('.').map((x) => parseInt(x, 10) & 255).concat(0, 0, 0).slice(0, 3);
+
+// 格式 2：[2][是否回应 + 网络类型 * 2][编号 4][版本 3]…；格式 1 是 0.7.0 用的，没有版本号
+function encode(sdp, answer, id, net) {
 	const one = (r) => (sdp.match(r) || [])[1] || '';
-	const out = [1, answer ? 1 : 0, id >>> 24 & 255, id >>> 16 & 255, id >>> 8 & 255, id & 255];
+	const out = [2, (answer ? 1 : 0) | (net || 0) << 1, id >>> 24 & 255, id >>> 16 & 255, id >>> 8 & 255, id & 255, ...VER()];
 	for (const s of [one(/a=ice-ufrag:(\S+)/), one(/a=ice-pwd:(\S+)/)]) { const b = te.encode(s); out.push(b.length, ...b); }
 	out.push(...one(/a=fingerprint:sha-256 (\S+)/i).split(':').map((x) => parseInt(x, 16)));
 	const cands = [], seen = new Set();
@@ -42,8 +47,11 @@ function decode(text) {
 	let b;
 	try { b = Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)); } catch (e) { return null; }
 	const s = sum(b, b.length - 2);
-	if (b[0] !== 1 || s[0] !== b[b.length - 2] || s[1] !== b[b.length - 1]) return null;
-	let at = 6;
+	if (s[0] !== b[b.length - 2] || s[1] !== b[b.length - 1]) return null;
+	if (b[0] === 1) return { ver: '0.7.0', answer: b[1] === 1 };
+	if (b[0] !== 2) return { ver: '更新的版本', answer: false };
+	let at = 9;
+	const ver = Array.from(b.subarray(6, 9)).join('.');
 	const str = () => { const n = b[at++]; at += n; return td.decode(b.subarray(at - n, at)); };
 	const hex = (x) => x.toString(16).padStart(2, '0');
 	const ufrag = str(), pwd = str(), fp = Array.from(b.subarray(at, at += 32), hex).join(':').toUpperCase(), n = b[at++], c = [];
@@ -56,9 +64,19 @@ function decode(text) {
 		else ip = a.map(hex).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5') + '.local';
 		c.push((k & 4) ? `a=candidate:${i + 1} 1 udp ${1686052607 - i} ${ip} ${port} typ srflx raddr 0.0.0.0 rport 0` : `a=candidate:${i + 1} 1 udp ${2122260223 - i} ${ip} ${port} typ host`);
 	}
-	const answer = b[1] === 1;
-	return { answer, id: (b[2] << 24 | b[3] << 16 | b[4] << 8 | b[5]) >>> 0, sdp: ['v=0', 'o=- 1 1 IN IP4 127.0.0.1', 's=-', 't=0 0', 'a=group:BUNDLE 0', 'a=msid-semantic: WMS', 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0', ...c,
+	const answer = !!(b[1] & 1);
+	return { answer, ver, net: b[1] >> 1 & 3, cands: c.map((x) => x.slice(2)), id: (b[2] << 24 | b[3] << 16 | b[4] << 8 | b[5]) >>> 0, sdp: ['v=0', 'o=- 1 1 IN IP4 127.0.0.1', 's=-', 't=0 0', 'a=group:BUNDLE 0', 'a=msid-semantic: WMS', 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0', ...c,
 		'a=ice-ufrag:' + ufrag, 'a=ice-pwd:' + pwd, 'a=ice-options:trickle', 'a=fingerprint:sha-256 ' + fp, 'a=setup:' + (answer ? 'active' : 'actpass'), 'a=mid:0', 'a=sctp-port:5000', 'a=max-message-size:262144', ''].join('\r\n') };
+}
+
+const old = (v, who) => { const n = (x) => x.split('.').reduce((a, b) => a * 256 + (parseInt(b, 10) || 0), 0); return `版本不一致：${who}是 ${v}，你是 ${RS.version}。请${v === '更新的版本' || n(v) > n(RS.version) ? '你' : who}刷新网页（按 F5）更新后，再重新邀请`; };
+
+// 本机网络的类型：0 普通；1 查不到公网地址；2 对不同的服务器用不同的端口（对称型）
+function kind(sdp) {
+	const by = {};
+	for (const [, ip, port, ra, rp] of sdp.matchAll(/a=candidate:\S+ 1 udp \d+ ([\d.]+) (\d+) typ srflx raddr (\S+) rport (\d+)/gi)) (by[ip + ra + rp] = by[ip + ra + rp] || new Set()).add(port);
+	const l = Object.values(by), hosts = Math.max(1, (sdp.match(/typ host/g) || []).length);   // 本机地址被浏览器隐去时，几块网卡会混在一起
+	return l.length ? (l.some((x) => x.size > hosts) ? 2 : 0) : (/typ srflx/.test(sdp) ? 0 : 1);
 }
 
 // ---------- 一条连接 ----------
@@ -69,20 +87,36 @@ class Link {
 		this.main = this.pc.createDataChannel('m', { negotiated: true, id: 0, ordered: true });
 		this.fast = this.pc.createDataChannel('f', { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 });
 		this.main.binaryType = this.fast.binaryType = 'arraybuffer';
-		const up = () => { if (!this.open && this.main.readyState === 'open' && this.fast.readyState === 'open') { this.open = true; rtc.ev.push('c' + id); } };
+		const up = () => { if (!this.open && this.main.readyState === 'open' && this.fast.readyState === 'open') { this.open = true; this.took = ((performance.now() - (this.t0 || 0)) / 1000).toFixed(1); rtc.ev.push('c' + id); } };
 		this.main.onopen = this.fast.onopen = up;
 		this.main.onclose = () => this.gone();
+		// 只收二进制；一条消息拼起来不能无限长（房主只会收到很短的请求，加入者会收到整局现状）
+		const most = id === 1 ? 16 << 20 : 64 << 10;
+		let sum = 0;
 		this.main.onmessage = (e) => {
+			if (!(e.data instanceof ArrayBuffer) || !e.data.byteLength) return;
 			const b = new Uint8Array(e.data);
+			sum += b.length;
+			if (sum > most) { this.gone(); return; }
 			this.part.push(b.subarray(1));
 			if (b[0]) return;
-			rtc.push(id, this.part); this.part = [];
+			rtc.push(id, this.part); this.part = []; sum = 0;
 		};
-		this.fast.onmessage = (e) => rtc.push(id, [new Uint8Array(e.data)]);
+		this.fast.onmessage = (e) => { if (e.data instanceof ArrayBuffer) rtc.push(id, [new Uint8Array(e.data)]); };
 		this.pc.oniceconnectionstatechange = () => {
 			const s = this.pc.iceConnectionState;
 			this.quiet = s === 'disconnected' || s === 'failed' ? this.quiet || performance.now() : 0;
 		};
+	}
+	// 知道了对方的地址：从现在起一直试，直到连上。
+	// 浏览器自己只试约 15 秒，而两边用聊天软件来回传码往往更久；停下来之后路由器上的通道会关闭，后到的一方就连不进来
+	aim(d) { this.far = d; this.t0 = this.shot = performance.now(); }
+	punch(now) {
+		this.shot = now;
+		for (const c of this.far.cands) {
+			const w = c.split(' '); w[0] = 'candidate:' + Math.floor(Math.random() * 1e9);
+			this.pc.addIceCandidate({ candidate: w.join(' '), sdpMid: '0' }).catch(() => {});
+		}
 	}
 	async local(d) {
 		await this.pc.setLocalDescription(d);
@@ -105,6 +139,7 @@ class Link {
 		try { this.pc.close(); } catch (e) { /* 已关 */ }
 	}
 	tick(now) {
+		if (!this.open && this.far && !this.dead && now - this.shot > REPUNCH) this.punch(now);
 		if (this.open && this.quiet && now - this.quiet > this.limit) { this.gone(); return; }
 		if (this.open && now - (this.asked || 0) > 1000) {
 			this.asked = now;
@@ -125,25 +160,37 @@ class Link {
 }
 
 const R = window.RS_RTC = {
-	stun: STUN, links: new Map(), ev: [], inbox: [], size: 0, code: '', err: '', pend: null, encode, decode,
+	stun: STUN, links: new Map(), ev: [], inbox: [], size: 0, code: '', err: '', pend: null, used: new Set(), last: null, encode, decode,
 	push(id, parts) { const n = parts.reduce((s, p) => s + p.length, 0); this.inbox.push([id, n, parts]); this.size += 8 + n; },
-	// 房主：做一张新的邀请码；每张只能用一次
-	invite() {
-		this.code = ''; this.err = '';
-		if (this.pend) this.pend.gone();
+	// 房主：取得一张邀请码。上一张还没人用就继续用它；fresh 时另做一张，之前发出去的仍然有效
+	invite(fresh) {
+		this.err = '';
+		if (this.pend && !this.pend.dead && !fresh) return;
+		const wait = [...this.links.values()].filter((l) => !l.far && !l.open);
+		if (wait.length >= WAITING) wait[0].gone();
+		this.code = '';
 		const id = 2 + Math.floor(Math.random() * 2147483000), l = this.pend = new Link(this, id);
 		this.links.set(id, l);
-		l.pc.createOffer().then((d) => l.local(d)).then((s) => { if (this.pend === l) this.code = encode(s, false, id); }).catch((e) => { this.err = '无法生成邀请码：' + e.message; });
+		l.pc.createOffer().then((d) => l.local(d)).then((s) => { l.sdp = s; if (this.pend === l) this.code = encode(s, false, id, kind(s)); }).catch((e) => { this.err = '无法生成邀请码：' + e.message; if (this.pend === l) this.pend = null; l.gone(); });
 	},
+	// 还在等回应的邀请有几张
+	waiting() { return [...this.links.values()].filter((l) => !l.far && !l.open).length; },
 	link(code) { return RS.single || location.protocol === 'file:' ? code : location.origin + location.pathname + '#j=' + code; },
+	// 粘贴的内容是不是一段完整的回应码 / 邀请码
+	isAnswer(text) { const d = decode(text); return !!d && d.answer; },
+	isInvite(text) { const d = decode(text); return !!d && !d.answer; },
 	// 房主：填入朋友发回的回应码；返回空串或错误说明
 	accept(text) {
 		const d = decode(text);
 		if (!d) return '回应码不完整，请让朋友重新复制';
 		if (!d.answer) return '这是邀请码。请粘贴朋友发回来的回应码';
+		if (d.ver !== RS.version) return old(d.ver, '朋友');
+		if (this.used.has(d.id)) return '这个回应码已经用过了。每位朋友要各用一张邀请码';
 		const l = this.links.get(d.id);
-		if (!l || l !== this.pend) return '这个回应码对应的邀请已经失效，请重新邀请';
-		this.pend = null; this.code = '';
+		if (!l) return '这个回应码对应的邀请已经失效（关闭房间或刷新网页后，之前的邀请都不能再用），请重新邀请';
+		this.used.add(d.id);
+		if (l === this.pend) { this.pend = null; this.code = ''; }
+		this.last = l; l.aim(d);
 		l.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }).catch((e) => { this.err = '连接失败：' + e.message; l.gone(); });
 		return '';
 	},
@@ -153,11 +200,34 @@ const R = window.RS_RTC = {
 		const d = decode(text);
 		if (!d) return '邀请码不完整，请让房主重新复制';
 		if (d.answer) return '这是回应码，应当发给房主。请粘贴房主发来的邀请码';
+		if (d.ver !== RS.version) return old(d.ver, '房主');
 		this.me = d.id;
 		const l = new Link(this, 1);
-		this.links.set(1, l);
-		l.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp }).then(() => l.pc.createAnswer()).then((a) => l.local(a)).then((s) => { if (!l.dead) this.code = encode(s, true, d.id); }).catch((e) => { this.err = '无法使用这个邀请码：' + e.message; });
+		this.links.set(1, l); this.last = l; l.aim(d);
+		l.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp }).then(() => l.pc.createAnswer()).then((a) => l.local(a)).then((s) => { if (l.dead) return; l.sdp = s; this.code = encode(s, true, d.id, kind(s)); }).catch((e) => { this.err = '无法使用这个邀请码：' + e.message; });
 		return '';
+	},
+	// 正在连的这一条：连了多少秒（-1 为没有在连）
+	trying() { const l = this.last; return l && !l.open && !l.dead ? (performance.now() - l.t0) / 1000 : -1; },
+	joined() { return !!(this.last && this.last.open); },
+	give() { if (this.last && !this.last.open) this.last.gone(); this.last = null; },
+	// 没连上的可能原因，给玩家看
+	why() {
+		const l = this.last;
+		if (!l || !l.far) return '';
+		const a = l.sdp ? kind(l.sdp) : 0, b = l.far.net;
+		if (a === 1 || b === 1) return (a === 1 && b === 1 ? '你们两边' : a === 1 ? '你这边' : '朋友那边') + '的网络查不到自己的公网地址，可能拦截了这类连接（常见于公司网、校园网、VPN）。请换个网络，或关掉 VPN 再试。';
+		if (a === 2 && b === 2) return '你们两边的路由器都会不断更换端口，几乎无法直接相连。其中一边换个网络（例如改用手机热点）再试。';
+		if (a === 2 || b === 2) return (a === 2 ? '你这边' : '朋友那边') + '的路由器会不断更换端口，不容易直接相连。这一边换个网络（例如改用手机热点）再试。';
+		return '两边的网络可能不允许直接连接。可以其中一边换个网络（例如改用手机热点）再试。';
+	},
+	// 给性能报告用；不含地址
+	info() {
+		const l = this.last;
+		if (!l) return '';
+		const n = (s, t) => (s.match(new RegExp('typ ' + t, 'g')) || []).length, k = ['普通', '查不到公网地址', '端口会变', '未知'];
+		const mine = l.sdp || '', far = l.far ? l.far.cands.join('\n') : '';
+		return `网络 ${k[kind(mine)]} / 对方 ${l.far ? k[l.far.net] : '未知'}，地址 ${n(mine, 'host')}+${n(mine, 'srflx')} / ${n(far, 'host')}+${n(far, 'srflx')}，状态 ${l.open ? '已连上' : l.pc.iceConnectionState}${l.took ? '，用时 ' + l.took + ' 秒' : ''}`;
 	},
 	myId() { return this.me || 1; },
 	events() {
@@ -185,7 +255,7 @@ const R = window.RS_RTC = {
 	cut(id) { const l = this.links.get(id); if (l) l.gone(); },
 	close() {
 		for (const l of [...this.links.values()]) { l.open = false; const pc = l.pc; l.dead = true; setTimeout(() => pc.close(), 400); }   // 让告别消息送到
-		this.links.clear(); this.ev = []; this.inbox = []; this.size = 0; this.pend = null; this.code = ''; this.err = ''; this.me = 0;
+		this.links.clear(); this.ev = []; this.inbox = []; this.size = 0; this.pend = null; this.last = null; this.used.clear(); this.code = ''; this.err = ''; this.me = 0;
 	},
 };
 window.addEventListener('pagehide', () => { for (const l of R.links.values()) l.pc.close(); });

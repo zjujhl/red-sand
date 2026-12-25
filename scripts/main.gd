@@ -63,10 +63,11 @@ func _ready() -> void:
 func _web_ready() -> void:
 	for i in 2:
 		await RenderingServer.frame_post_draw
-	await _warm()
+	if not _args.has("net"):             # 联机自检不看画面
+		await _warm()
 	Web.js.hide()
-	if bool(Web.js.hasInvite()):          # 从邀请链接打开
-		menu.show_lan()
+	if bool(Web.js.hasInvite()):          # 从邀请链接打开：直接给出回应码
+		menu.join_code(str(Web.js.invited()))
 
 ## 网页版：浏览器第一次画某种材质时要现编译，会卡一下。趁画面还被遮着，
 ## 把整张地图、人物、武器、枪火、烟雾和火焰都先画一遍，对局里就不会卡
@@ -273,6 +274,7 @@ func start_match(kind := "") -> void:
 
 ## 角色已就位：接上操作、界面
 func _enter() -> void:
+	Perf.mark()
 	pc = PlayerControl.new()
 	pc.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(pc)
@@ -518,11 +520,42 @@ func _smoke() -> void:
 	print("SMOKE OK state=%d chars=%d" % [game.state, game.chars.size()])
 	get_tree().quit()
 
+## 网页联机自检：走一遍真正的界面。邀请码与回应码打印出来，由 tools/web/netsmoke.js 在两个页面之间传递
+func _web_net_smoke(role: String, limit: int) -> void:
+	var tm := get_tree()
+	var rtc := JavaScriptBridge.get_interface("RS_RTC")
+	get_viewport().disable_3d = true         # 没有显卡时太慢，这里只看联机
+	if role == "host":
+		print("NET open '%s'" % Net.open_room())
+		menu.show_room()
+		menu._show_invite()
+		while str(rtc.code) == "" and Time.get_ticks_msec() < limit:
+			await tm.process_frame
+		print("INVITE ", rtc.code)
+		menu.show_room()                     # 离开邀请页再回来，邀请仍然有效
+		await tm.process_frame
+		menu._show_invite()
+		while Net.lobby.players.size() < 2 and Time.get_ticks_msec() < limit:
+			var t := str(JavaScriptBridge.eval("var m=window.MAIL||'';window.MAIL='';m"))
+			if t != "":
+				for e: LineEdit in menu.find_children("*", "LineEdit", true, false):
+					if e.editable and e.is_visible_in_tree():
+						e.text = t
+						e.text_changed.emit(t)
+			await tm.process_frame
+		Net.start_match()
+	else:
+		while str(rtc.code) == "" and Time.get_ticks_msec() < limit:
+			await tm.process_frame
+		print("ANSWER ", rtc.code)
+
 ## 联机自检：两个进程，一个 --net=host，另一个 --net=find（经由局域网搜索加入）
 func _net_smoke(role: String) -> void:
 	var tm := get_tree()
-	var limit := Time.get_ticks_msec() + 100000
-	if role == "host":
+	var limit := Time.get_ticks_msec() + (240000 if Web.on else 100000)
+	if Web.on:
+		await _web_net_smoke(role, limit)
+	elif role == "host":
 		print("NET open '%s'" % Net.open_room())
 		while Net.lobby.players.size() < 2 and Time.get_ticks_msec() < limit:
 			await tm.process_frame

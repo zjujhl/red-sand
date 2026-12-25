@@ -19,9 +19,11 @@ def main():
     name = 'engine-%s.bin' % hashlib.sha256(wasm).hexdigest()[:10]
     cfg = dict(version=version, engine={'f': name, 'n': len(wasm)}, packs=index['packs'], maps=index['maps'],
                worker=read(SRC, 'worker.js'), bc=base64.b64encode(raw(SRC, 'bc.wasm')).decode())
+    whole = lambda p: p['n'] + p.get('x', {'n': 0})['n']
+    files = [y['f'] for x in index['packs'].values() for y in (x, x.get('x')) if y]
     safe = lambda s: s.replace('</script', '<\\/script').replace('<!--', '<\\!--')
     shell = read(SRC, 'shell.html')
-    total = {m: (sum(index['packs'][g]['n'] for g in ['base'] + l) + len(wasm)) / 1048576 for m, l in index['maps'].items()}
+    total = {m: (sum(whole(index['packs'][g]) for g in ['base'] + l) + len(wasm)) / 1048576 for m, l in index['maps'].items()}
 
     def page(f, **kv):
         config = 'window.RS_CONFIG=' + json.dumps(dict(cfg, **kv), ensure_ascii=False, separators=(',', ':')) + ';'
@@ -37,7 +39,7 @@ def main():
                 f.write(s.encode())
             elif s == 'PACKS':
                 if kv.get('single'):
-                    for n, b in [(name, wasm)] + [(x['f'], raw(packs, x['f'])) for x in index['packs'].values()]:
+                    for n, b in [(name, wasm)] + [(x, raw(packs, x)) for x in files]:
                         f.write(b'<script type="text/plain" data-pack="%s">' % n.encode() + base64.b64encode(b) + b'</script>\n')
             else:
                 f.write(parts[s].encode())
@@ -46,8 +48,9 @@ def main():
     with open(os.path.join(out, 'index.html'), 'wb') as f:
         page(f, root='data/')
     open(os.path.join(out, 'data', name), 'wb').write(wasm)
-    for x in index['packs'].values():
-        shutil.copyfile(os.path.join(packs, x['f']), os.path.join(out, 'data', x['f']))
+    for x in files:
+        shutil.copyfile(os.path.join(packs, x), os.path.join(out, 'data', x))
+    shutil.copyfile(os.path.join(ROOT, 'web', 'og.jpg'), os.path.join(out, 'og.jpg'))
     print('网址版 %.1f MB' % (sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs) / 1e6))
     if single:
         with open(single, 'wb') as f:

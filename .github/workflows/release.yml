@@ -1,5 +1,6 @@
 # 推送到 main 后：如果 project.godot 里的版本还没有发布过，就测试、导出 Windows 版与网页版，发布 Release 并更新网页。
-# 版本已发布过时只跑一次很快的检查；改了打包配置或手动运行时会完整打包，但不发布。
+# 版本已发布过时：改了游戏脚本就跑一遍测试；改了打包配置或手动运行时会完整打包，但不发布。
+# 发布过、但网页没有更新成功的，下一次推送会自动补上。
 name: 打包发布
 
 on:
@@ -25,6 +26,8 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       publish: ${{ steps.v.outputs.publish }}
       build: ${{ steps.v.outputs.build }}
+      deploy: ${{ steps.v.outputs.deploy }}
+      test: ${{ steps.v.outputs.test }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -36,15 +39,19 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           v=$(sh tools/release/version.sh)
-          publish=false; build=false
-          if [ -z "$(git tag -l "v$v")" ]; then publish=true; build=true; sh tools/release/notes.sh "$v" > /dev/null; fi
+          publish=false; build=false; deploy=false; test=false
+          if [ -z "$(git tag -l "v$v")" ]; then publish=true; build=true; deploy=true; sh tools/release/notes.sh "$v" > /dev/null
+          elif curl -fsSL --retry 3 --max-time 60 "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" -o live.html && ! grep -q "网页版 $v<" live.html && git diff --quiet "v$v" HEAD -- project.godot; then
+            echo "网页还不是 $v，这次补上"; build=true; deploy=true
+          fi
           if [ "$EVENT" = workflow_dispatch ]; then build=true; fi
           if git cat-file -e "$BEFORE" 2>/dev/null && ! git diff --quiet "$BEFORE" HEAD -- .github tools/release tools/installer tools/web web export_presets.cfg; then build=true; fi
-          { echo "version=$v"; echo "publish=$publish"; echo "build=$build"; } | tee -a "$GITHUB_OUTPUT"
+          if [ $build = false ] && git cat-file -e "$BEFORE" 2>/dev/null && ! git diff --quiet "$BEFORE" HEAD -- scripts scenes tests assets project.godot; then test=true; fi
+          { echo "version=$v"; echo "publish=$publish"; echo "build=$build"; echo "deploy=$deploy"; echo "test=$test"; } | tee -a "$GITHUB_OUTPUT"
 
   build:
     needs: check
-    if: needs.check.outputs.build == 'true'
+    if: needs.check.outputs.build == 'true' || needs.check.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -90,15 +97,18 @@ jobs:
           godot --headless --path . res://tests/audio.tscn
           godot --headless --fixed-fps 64 --path . res://tests/play.tscn
       - name: 导出与打包
+        if: needs.check.outputs.build == 'true'
         run: |
           tools/release/pack.sh
           sh tools/web/make.sh
       - name: 发布说明
+        if: needs.check.outputs.build == 'true'
         run: |
           sh tools/release/notes.sh "${{ needs.check.outputs.version }}" > build/notes.md
           cat build/notes.md >> "$GITHUB_STEP_SUMMARY"
           (cd build && sha256sum RedSand-*.zip RedSand-*.html RedSand-Setup.exe) | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: needs.check.outputs.build == 'true'
         with:
           name: RedSand
           path: |
@@ -110,7 +120,12 @@ jobs:
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
+      - name: 保留上一版的素材文件
+        # 更新时正开着旧网页的人，换地图还能取到旧文件
+        if: needs.check.outputs.deploy == 'true'
+        run: python3 tools/web/keep.py "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" build/web
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: needs.check.outputs.build == 'true'
         with:
           path: build/web
           retention-days: 3
@@ -118,6 +133,7 @@ jobs:
   windows:
     # 在真正的 Windows 上解压、启动，并让两个进程经局域网搜索进入同一局
     needs: [check, build]
+    if: needs.check.outputs.build == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -158,6 +174,7 @@ jobs:
   web:
     # 在 Chrome 里打开网址版与单文件版，各自自动打一局
     needs: [check, build]
+    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -183,6 +200,8 @@ jobs:
           sleep 1
           for m in town port frost; do node tools/web/smoke.js "http://localhost:8000/red-sand/?map=$m" "$V" "shots/$m.png"; done
           node tools/web/smoke.js "file://$PWD/build/RedSand-$V.html" "$V" shots/file.png
+      - name: 网页联机自检
+        run: node tools/web/netsmoke.js "http://localhost:8000/red-sand/" shots
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
@@ -214,7 +233,9 @@ jobs:
             "RedSand-$V-windows.zip" "RedSand-$V.html" RedSand-Setup.exe RedSand-Setup.zip "RedSand-$V-index.json.gz"
 
   pages:
-    needs: [check, publish]
+    needs: [check, build, windows, web, publish]
+    # 补部署时 publish 会跳过
+    if: always() && needs.check.outputs.deploy == 'true' && needs.web.result == 'success' && needs.windows.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.publish.result)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

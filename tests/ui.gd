@@ -91,6 +91,9 @@ func _ready() -> void:
 	Settings.player_name = "张三丰"
 	var rep := Perf.report()
 	ok("平均 100 帧" in rep and "张三丰" not in rep, "性能报告")
+	var said := [""]
+	await Perf.bench(func(t: String) -> void: said[0] = t, 0.2)
+	ok(Perf.test.size() == 2 and Settings.render_scale == was and get_tree().root.scaling_3d_scale == was / 100.0 and "画面测试" in said[0] and said[0] in Perf.report(), "画面测试，结束后恢复原设置")
 	print(rep)
 	main.menu._show_dm()
 	await frames()

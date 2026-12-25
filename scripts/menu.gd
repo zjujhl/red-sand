@@ -292,13 +292,14 @@ func _slider(mn: float, mx: float, st: float, cur: float, fmt: String, cb: Calla
 	h.add_child(l)
 	return h
 
-func _start_button(v: VBoxContainer, text: String, cb: Callable) -> void:
+func _start_button(v: VBoxContainer, text: String, cb: Callable) -> Button:
 	v.add_child(_spacer(6))
 	var b := UiKit.button(text, cb, 25)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.add_theme_stylebox_override("normal", UiKit.box(Color(UiKit.ACC, 0.85), UiKit.ACC, 1, 3, 18))
 	b.add_theme_stylebox_override("hover", UiKit.box(UiKit.ACC.lightened(0.12), Color.WHITE, 1, 3, 18))
 	v.add_child(b)
+	return b
 
 func _map_row(v: VBoxContainer) -> void:
 	var ids := GameMap.LIST.map(func(m: Dictionary) -> String: return m.id)
@@ -336,17 +337,14 @@ func _show_web_net(msg: String, bad: bool) -> void:
 	_row(v, "你的名字", _edit(Settings.player_name, "最多 12 个字", 12, func(t: String) -> void: Settings.player_name = t))
 	v.add_child(_para("开房间的人把邀请码发给朋友，朋友把回应码发回来，两台电脑就直接连上了，不经过服务器。" , 17))
 	v.add_child(UiKit.label("我有朋友发来的邀请码", 18, UiKit.ACC))
-	var e := _edit(str(JavaScriptBridge.get_interface("RS").invited()), "在这里粘贴邀请码或邀请链接（Ctrl+V）", 4000, func(_t: String) -> void: pass)
+	var rtc := JavaScriptBridge.get_interface("RS_RTC")
+	var e := _edit("", "在这里粘贴邀请码或邀请链接（Ctrl+V）", 4000, func(_t: String) -> void: pass)
 	v.add_child(e)
-	var go := func() -> void:
-		Settings.save()
-		var why := Net.join_room(e.text)
-		if why != "":
-			_show_web_net.call_deferred(why, true)
-		else:
-			_show_answer.call_deferred()
-	e.text_submitted.connect(func(_t: String) -> void: go.call())
-	v.add_child(UiKit.button("加入朋友的房间", go, 20))
+	e.text_submitted.connect(func(t: String) -> void: join_code.call_deferred(t))
+	e.text_changed.connect(func(t: String) -> void:       # 粘贴了完整的邀请码就直接进入下一步
+		if bool(rtc.isInvite(t)):
+			join_code.call_deferred(t))
+	v.add_child(UiKit.button("加入朋友的房间", func() -> void: join_code.call_deferred(e.text), 20))
 	if msg != "":
 		v.add_child(_para(msg, 17, UiKit.BAD if bad else UiKit.DIM))
 	_start_button(v, "创建房间", func() -> void:
@@ -359,6 +357,15 @@ func _show_web_net(msg: String, bad: bool) -> void:
 			show_room.call_deferred())
 	v.add_child(_para("网页版只能和网页版一起玩。邀请码里有你的网络地址，请只发给认识的人。少数网络（如部分公司网、手机热点）之间无法直接连接。", 16))
 
+## 用邀请码加入：直接给出要发回去的回应码
+func join_code(text: String) -> void:
+	Settings.save()
+	var why := Net.join_room(text)
+	if why != "":
+		show_lan(why, true)
+	else:
+		_show_answer()
+
 func _para(t: String, size: int, col := UiKit.DIM) -> Label:
 	var l := UiKit.label(t, size, col)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -367,19 +374,23 @@ func _para(t: String, size: int, col := UiKit.DIM) -> Label:
 
 ## 加入者：显示回应码，等房主填入
 func _show_answer() -> void:
-	var v := _panel("把回应码发给房主")
+	var v := _panel("加入朋友的房间")
 	var rtc := JavaScriptBridge.get_interface("RS_RTC")
+	_row(v, "你的名字", _edit(Settings.player_name, "最多 12 个字", 12, func(t: String) -> void: Settings.player_name = t))
+	v.add_child(UiKit.label("只差一步：把下面的回应码发回给房主", 18, UiKit.ACC))
 	var st := _para("正在生成回应码…", 19, UiKit.ACC)
 	v.add_child(st)
 	var code := _edit("", "", 4000, func(_t: String) -> void: pass)
 	code.editable = false
 	v.add_child(code)
-	var b := UiKit.button("复制回应码", func() -> void:
+	var b := _start_button(v, "复制回应码", func() -> void:
 		Web.copy(code.text)
-		st.text = "已复制。用微信、QQ 等发给房主，他填入后会自动进入房间。", 22)
+		Settings.save()
+		st.text = "已复制。用微信、QQ 等发给房主，他填入后你会自动进入房间。")
 	b.disabled = true
-	v.add_child(b)
-	v.add_child(_para("请不要关闭或刷新这个网页，房主填入之前一直停在这里就行。", 17))
+	v.add_child(_para("不用着急，但在进入房间之前，请不要关闭或刷新这个网页。", 17))
+	var tip := _para("", 17)
+	v.add_child(tip)
 	v.add_child(UiKit.button("取消", func() -> void:
 		Net.close()
 		show_lan.call_deferred(), 20))
@@ -393,7 +404,9 @@ func _show_answer() -> void:
 		if code.text == "" and str(rtc.code) != "":
 			code.text = str(rtc.code)
 			b.disabled = false
-			st.text = "把下面的回应码复制给房主："
+			st.text = "回应码已经生成："
+		if tip.text == "" and float(rtc.trying()) > 60.0:
+			tip.text = "如果房主填入后你一直没有进去：" + str(rtc.why())
 		await get_tree().process_frame
 
 ## 房主：邀请一位朋友
@@ -402,31 +415,51 @@ func _show_invite() -> void:
 	_right.custom_minimum_size.x = 860
 	var back := show_pause.bind(true) if mode == "pause" else show_room
 	var rtc := JavaScriptBridge.get_interface("RS_RTC")
-	rtc.invite()
-	var st := _para("正在生成邀请码…", 19, UiKit.ACC)
-	v.add_child(st)
-	var code := _edit("", "", 4000, func(_t: String) -> void: pass)
+	var had := int(rtc.waiting())
+	rtc.invite(false)
+	var st := _para("", 19, UiKit.ACC)
+	var say := func(t: String, bad := false) -> void:
+		st.text = t
+		st.add_theme_color_override("font_color", UiKit.BAD if bad else UiKit.ACC)
+	v.add_child(UiKit.label("第一步：把邀请发给一位朋友", 18, UiKit.ACC))
+	var code := _edit("", "正在生成邀请码…", 4000, func(_t: String) -> void: pass)
 	code.editable = false
 	v.add_child(code)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 12)
+	v.add_child(h)
 	var b := UiKit.button("复制邀请", func() -> void:
 		Web.copy(code.text)
-		st.text = "已复制，发给朋友吧。对方会得到一段回应码，请他发回给你。", 22)
+		say.call("已复制，发给朋友吧。对方打开后会得到一段回应码，请他发回给你。"), 22)
 	b.disabled = true
-	v.add_child(b)
+	h.add_child(b)
+	h.add_child(UiKit.button("再邀请一位（换一张新的）", func() -> void:
+		code.text = ""
+		b.disabled = true
+		rtc.invite(true)
+		say.call("新的邀请给另一位朋友用。之前发出去的邀请仍然有效。"), 22))
 	v.add_child(_spacer(6))
-	v.add_child(UiKit.label("朋友发回的回应码", 18, UiKit.ACC))
-	var e := _edit("", "在这里粘贴回应码（Ctrl+V）", 4000, func(_t: String) -> void: pass)
+	v.add_child(UiKit.label("第二步：填入朋友发回的回应码", 18, UiKit.ACC))
+	var e := _edit("", "在这里粘贴回应码（Ctrl+V），会自动连接", 4000, func(_t: String) -> void: pass)
 	v.add_child(e)
 	var n0: int = Net.lobby.players.size()
+	var busy := [false]
 	var go := func() -> void:
 		var why := str(rtc.accept(e.text))
-		st.text = why if why != "" else "正在连接…"
-		st.add_theme_color_override("font_color", UiKit.BAD if why != "" else UiKit.ACC)
+		busy[0] = why == ""
+		say.call(why if why != "" else "正在连接…", why != "")
+		if why == "":
+			e.clear.call_deferred()
 	e.text_submitted.connect(func(_t: String) -> void: go.call())
+	e.text_changed.connect(func(t: String) -> void:
+		if bool(rtc.isAnswer(t)):
+			go.call())
 	v.add_child(UiKit.button("连接", go, 22))
-	v.add_child(_para("每张邀请码只能给一个人用。再邀请别人时，回到这里重新生成。", 17))
+	v.add_child(st)
+	v.add_child(_para("每张邀请给一位朋友用，可以同时发出好几张，谁先回应都行。离开这一页也不会作废；关闭房间或刷新网页后才会失效。", 17))
 	v.add_child(UiKit.button("返回" if mode == "pause" else "回到房间", back, 20))
-	var t0 := 0
+	if had > 0:
+		say.call("还有 %d 张邀请在等回应，收到回应码后直接粘贴就行。" % had)
 	while is_instance_valid(st) and Net.is_host():
 		if Net.lobby.players.size() > n0:
 			if visible:
@@ -434,19 +467,20 @@ func _show_invite() -> void:
 			return
 		n0 = Net.lobby.players.size()       # 等待时有人离开，就从新的人数算起
 		if str(rtc.err) != "":
-			st.text = str(rtc.err)
-			return
+			say.call(str(rtc.err), true)
+			rtc.err = ""
+			busy[0] = false
 		if code.text == "" and str(rtc.code) != "":
 			code.text = str(rtc.link(rtc.code))
 			b.disabled = false
-			st.text = "把下面的邀请复制给朋友："
-		if st.text == "正在连接…":
-			t0 = t0 if t0 > 0 else Time.get_ticks_msec()
-			if Time.get_ticks_msec() - t0 > 25000:
-				st.text = "没能连上。两边的网络可能不允许直接连接，可以换个网络，或重新邀请一次再试。"
-				st.add_theme_color_override("font_color", UiKit.BAD)
-		else:
-			t0 = 0
+		if busy[0]:
+			var t := float(rtc.trying())
+			if t >= 40.0:
+				busy[0] = false
+				say.call("没能连上。" + str(rtc.why()) + "换好以后，请重新发一张邀请。", true)
+				rtc.give()
+			elif t >= 1.0:
+				say.call("正在连接… %d 秒" % int(t))
 		await get_tree().process_frame
 
 func show_lan(msg := "", bad := false) -> void:
@@ -841,12 +875,20 @@ func _show_video() -> void:
 		_row(v, "垂直同步", _choice(["关", "开"], int(Settings.vsync), func(i: int) -> void:
 			Settings.vsync = i == 1
 			Settings.apply()))
-	var tip := UiKit.label("帧率低时，先把渲染分辨率降到 75%，再降画质。", 17, UiKit.DIM)
+	var tip := _para("帧率低时，先把渲染分辨率降到 75%，再降画质。", 17)
 	v.add_child(tip)
 	v.add_child(_spacer(4))
-	v.add_child(UiKit.button("复制性能报告", func() -> void:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 12)
+	v.add_child(h)
+	if mode != "pause":
+		h.add_child(UiKit.button("画面测试（15 秒）", func() -> void:
+			Perf.bench(func(t: String) -> void:
+				if is_instance_valid(tip):
+					tip.text = t), 20))
+	h.add_child(UiKit.button("复制性能报告", func() -> void:
 		Web.copy(Perf.report())
-		tip.text = "已复制，可以直接粘贴发给别人。里面没有名字和 IP。" if Perf.enough() else "已复制，但还没有对局数据。先玩一分钟再复制更有用。", 20))
+		tip.text = "已复制，可以直接粘贴发给别人。里面没有名字和 IP。" if Perf.enough() or not Perf.test.is_empty() else "已复制，但还没有对局数据。先玩一分钟再复制更有用。", 20))
 
 func _show_credits() -> void:
 	var v := _panel("素材致谢")

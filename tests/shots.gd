@@ -25,6 +25,7 @@ func _ready() -> void:
 	seed(5)
 	Settings.team = 0
 	Settings.quality = 1
+	Settings.show_fps = false
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await frames(3)

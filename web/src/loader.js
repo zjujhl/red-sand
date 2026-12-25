@@ -6,6 +6,14 @@ const CFG = window.RS_CONFIG;                    // 由 tools/web/build.py 写�
 const MB = (n) => (n / 1048576).toFixed(n < 1e7 ? 1 : 0);
 const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式 */ } } };
 
+// ---------- 最近的错误，放进体检报告 ----------
+const errs = [];
+const note = (t) => { t = String(t).replace(/\s+/g, ' ').slice(0, 180); if (t && !errs.includes(t)) { errs.push(t); if (errs.length > 6) errs.shift(); } };
+window.addEventListener('error', (e) => note(e.message));
+window.addEventListener('unhandledrejection', (e) => note(e.reason && e.reason.message || e.reason));
+const cerr = console.error.bind(console);
+console.error = (...a) => { note(a.join(' ')); cerr(...a); };
+
 // ---------- 取文件：网址版走网络并存进浏览器缓存，单文件版从页面里取 ----------
 const inline = {};
 document.querySelectorAll('script[data-pack]').forEach((s) => { inline[s.dataset.pack] = s; });
@@ -24,38 +32,48 @@ async function fromPage(f, got) {
 	return out;
 }
 
+const STALL = 20000;                             // 这么久没有收到任何数据，就断开重连
 async function fromNet(f, size, got) {
 	let cache = null;
-	try { cache = await caches.open('red-sand'); const r = await cache.match(f); if (r) { const b = new Uint8Array(await r.arrayBuffer()); if (b.length === size) { got(size); return b; } } } catch (e) { cache = null; }
+	try { cache = await caches.open('red-sand'); const r = await cache.match(f); if (r) { const b = new Uint8Array(await r.arrayBuffer()); if (b.length === size) { got(size); return b; } } } catch (e) { /* 没有缓存功能 */ }
 	const out = new Uint8Array(size);
 	let at = 0;
 	for (let tries = 0; ; tries++) {
+		const ctl = new AbortController();
+		let t = 0;
+		const alive = () => { clearTimeout(t); t = setTimeout(() => ctl.abort(), STALL); };
+		alive();
 		try {
-			const r = await fetch(CFG.root + f, at ? { headers: { Range: 'bytes=' + at + '-' } } : {});   // 断了从断点接着下
+			const r = await fetch(CFG.root + f, { signal: ctl.signal, headers: at ? { Range: 'bytes=' + at + '-' } : {} });   // 断了从断点接着下
+			if (r.status === 404 || r.status === 410) throw Object.assign(new Error('游戏已经更新到新版本，请刷新页面（按 F5）'), { stale: true });
 			if (!r.ok) throw new Error('服务器返回 ' + r.status);
 			if (at && r.status !== 206) at = 0;
 			const rd = r.body.getReader();
 			for (;;) {
 				const { done, value } = await rd.read();
 				if (done) break;
-				if (at + value.length > size) throw new Error('文件大小不对');
-				out.set(value, at); at += value.length; got(at); tries = 0;
+				if (at + value.length > size) { at = 0; throw new Error('文件大小不对'); }
+				out.set(value, at); at += value.length; got(at); tries = 0; RS.slow = ''; alive();
 			}
 			if (at === size) break;
 			throw new Error('连接中断');
 		} catch (e) {
-			if (tries >= 5) throw new Error('下载失败（' + e.message + '），请检查网络后刷新页面重试');
+			if (e.stale) throw e;
+			const why = ctl.signal.aborted ? '网络长时间没有数据' : e.message;
+			if (tries >= 5) throw new Error('下载失败（' + why + '）。请检查网络后重试，已经下载的部分不会白费');
+			RS.slow = '网络不稳，正在重新连接…';
 			await new Promise((r) => setTimeout(r, 600 * (tries + 1)));
-		}
+		} finally { clearTimeout(t); }
 	}
 	if (cache) cache.put(f, new Response(out.slice())).catch(() => {});
 	return out;
 }
+const forget = async (f) => { try { await (await caches.open('red-sand')).delete(f); } catch (e) { /* 没有缓存功能 */ } };
 const get = (f, size, got) => (inline[f] ? fromPage(f, got) : fromNet(f, size, got));
 
 async function tidy() {                          // 清掉旧版本留下的缓存
 	try {
-		const keep = new Set([CFG.engine.f, ...Object.values(CFG.packs).map((p) => p.f)]), c = await caches.open('red-sand');
+		const keep = new Set([CFG.engine.f, ...Object.values(CFG.packs).flatMap((p) => p.x ? [p.f, p.x.f] : [p.f])]), c = await caches.open('red-sand');
 		for (const r of await c.keys()) if (!keep.has(r.url.split('/').pop())) c.delete(r);
 	} catch (e) { /* 没有缓存功能 */ }
 }
@@ -96,11 +114,12 @@ async function gunzip(b, sink) {
 	for (;;) { const { done, value } = await rd.read(); if (done) return; sink(value); }
 }
 
-async function unpack(b, pool, got) {
+// tail：末尾多留一段，给每版都变的那部分
+async function unpack(b, pool, got, tail) {
 	const dv = new DataView(b.buffer, b.byteOffset);
 	if (dv.getUint32(0, true) !== 0x31575352) throw new Error('素材包已损坏，请刷新页面重试');
 	const n = dv.getUint32(4, true), meta = JSON.parse(new TextDecoder().decode(b.subarray(8, 8 + n)));
-	const out = new Uint8Array(meta.size), wavs = {};
+	const out = new Uint8Array(meta.size + (tail || 0)), wavs = {};
 	let at = 8 + n;
 	// 其余部分按顺序填进贴图之间的空隙，后面接着声音
 	const spans = [];
@@ -129,49 +148,68 @@ async function unpack(b, pool, got) {
 
 // ---------- 对外：游戏里换地图时也用这一套 ----------
 const RS = window.RS = {
-	version: CFG.version, single: !!CFG.single, engine: null, done: {}, busy: {}, fail: {}, prog: {},
-	// 一组素材包：并行下载、还原；prog 为 [已下载, 总量, 已还原, 总量]
-	async bring(names, p) {
-		const todo = names.filter((n) => !this.done[n]);
-		const have = {};
-		p[1] += todo.reduce((s, n) => s + CFG.packs[n].n, 0);
-		const pool = todo.length ? new Pool(Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1))) : null;
+	version: CFG.version, single: !!CFG.single, engine: null, done: {}, fail: {}, slow: '', times: {},
+	// 每个素材包的进度：[已下载, 总量, 已还原, 总量]；正在进行的任务，几张地图共用的包只做一次
+	prog: {}, job: {}, _pool: null, _using: 0,
+	bring(names) { return Promise.all(names.filter((n) => !this.done[n]).map((n) => this.job[n] || (this.job[n] = this.one(n).finally(() => { delete this.job[n]; })))); },
+	async one(n) {
+		const c = CFG.packs[n], x = c.x, p = this.prog[n] = [0, c.n + (x ? x.n : 0), 0, c.t], got = [0, 0];
+		const load = (k, d) => get(d.f, d.n, (v) => { got[k] = v; p[0] = got[0] + got[1]; });
+		this._using++;
+		const pool = this._pool = this._pool || new Pool(Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1)));
 		try {
-			await Promise.all(todo.map(async (n) => {
-				let was = 0;
-				const b = await get(CFG.packs[n].f, CFG.packs[n].n, (v) => { p[0] += v - was; was = v; });
-				p[3] += CFG.packs[n].t;
-				have[n] = await unpack(b, pool, (z) => { p[2] += z; });
-			}));
-		} finally { if (pool) pool.close(); }
-		return have;
+			let have;
+			for (let again = 0; ; again++) {
+				const [a, b] = await Promise.all([load(0, c), x ? load(1, x) : null]);
+				p[2] = 0;
+				try {
+					have = await unpack(a, pool, (z) => { p[2] += z; }, x ? x.t : 0);
+					if (x) {                             // 文件头和末尾一段来自另一个小文件
+						const m = (await unpack(b, pool, () => {})).pck;
+						have.pck.set(m.subarray(0, m.length - x.t)); have.pck.set(m.subarray(m.length - x.t), have.pck.length - x.t);
+					}
+					break;
+				} catch (e) {                            // 多半是浏览器缓存坏了：删掉重下一次
+					if (again || this.single) throw e;
+					await forget(c.f); if (x) await forget(x.f);
+				}
+			}
+			await this.ready;
+			this.engine.copyToFS('/packs/' + n + '.pck', have.pck);
+			have.pck = null;
+			await RS_AUDIO.load(have.wavs);
+			this.done[n] = 1;
+		} finally { if (!--this._using) { this._pool.close(); this._pool = null; } }
 	},
 	need(map) {
-		if (this.busy[map]) return;
-		const names = (CFG.maps[map] || []).filter((n) => !this.done[n]);
+		const names = (CFG.maps[map] || []).filter((n) => !this.done[n] && !this.job[n]);
 		if (!names.length) return;
 		delete this.fail[map];
-		this.busy[map] = 1;
-		const p = this.prog[map] = [0, 0, 0, 0];
-		this.bring(names, p).then((have) => this.mount(have)).catch((e) => { this.fail[map] = e.message; }).finally(() => { delete this.busy[map]; });
+		this.bring(CFG.maps[map]).catch((e) => { this.fail[map] = e.message; note(e.message); });
 	},
 	// 供游戏查询："" 就绪；"!" 开头为出错；其余为进度文字
 	status(map) {
+		const l = (CFG.maps[map] || []).filter((n) => !this.done[n]);
+		if (!l.length) return '';
 		if (this.fail[map]) return '!' + this.fail[map];
-		if ((CFG.maps[map] || []).every((n) => this.done[n])) return '';
-		return this.text(this.prog[map] || [0, 0, 0, 0]);
+		return this.text(this.sum(l));
 	},
 	packs(map) { return (CFG.maps[map] || []).join(','); },
+	sum(names) { return names.map((n) => this.prog[n] || [0, 0, 0, 0]).reduce((a, b) => a.map((v, i) => v + b[i]), [0, 0, 0, 0]); },
 	text(p) {
-		if (p[0] < p[1] || !p[1]) return this.single ? '读取素材 ' + Math.floor(p[0] / Math.max(1, p[1]) * 100) + '%' : '下载素材 ' + MB(p[0]) + ' / ' + MB(p[1]) + ' MB';
+		if (p[0] < p[1] || !p[1]) return (this.single ? '读取素材 ' + Math.floor(p[0] / Math.max(1, p[1]) * 100) + '%' : '下载素材 ' + MB(p[0]) + ' / ' + MB(p[1]) + ' MB') + (this.slow ? '　' + this.slow : '');
 		return '处理贴图 ' + Math.floor(p[2] / Math.max(1, p[3]) * 100) + '%';
 	},
-	async mount(have) {
-		for (const n of Object.keys(have)) {
-			this.engine.copyToFS('/packs/' + n + '.pck', have[n].pck);
-			await RS_AUDIO.load(have[n].wavs);
-			this.done[n] = 1;
-		}
+	// 体检报告里网页独有的部分；不含地址、名字
+	diag() {
+		const u = navigator.userAgentData, b = u && u.brands && u.brands.find((x) => /Chrome|Edge|Opera/.test(x.brand)) || null, t = this.times, s = (v) => v === undefined ? '?' : (v / 1000).toFixed(1);
+		const m = performance.memory, l = ['浏览器 ' + (b ? b.brand + ' ' + b.version + '（' + u.platform + '）' : navigator.userAgent.slice(0, 160)) + (this.single ? '   单文件版' : ''),
+			'显卡 ' + (this.gpu || '未知'),
+			`载入：下载并还原 ${s(t.packs)} 秒   启动引擎 ${s(t.start - t.packs)} 秒   准备画面 ${s(t.ready - t.start)} 秒   ${t.cached ? '来自缓存' : '首次下载'}`,
+			`设备内存 ${navigator.deviceMemory || '?'} GB 以上   网页占用 ${m ? Math.round(m.usedJSHeapSize / 1048576) + ' / ' + Math.round(m.jsHeapSizeLimit / 1048576) + ' MB' : '未知'}   像素比 ${devicePixelRatio}`];
+		const r = window.RS_RTC && RS_RTC.info(); if (r) l.push('联机：' + r);
+		for (const e of errs) l.push('错误 ' + e);
+		return l.join('\n');
 	},
 	setMap(m) { store.set('rs_map', m); },
 
@@ -216,18 +254,36 @@ const RS = window.RS = {
 	takePaste() { const t = this.pasted || ''; this.pasted = ''; return t; },
 	setPlaying(on) { this.playing = on; },
 	copy(t) { const f = () => { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); }; if (navigator.clipboard) navigator.clipboard.writeText(t).catch(f); else f(); },
-	hide() { store.set('rs_ran', '1'); const l = $('load'); if (l) { l.classList.add('gone'); setTimeout(() => l.remove(), 700); } },
+	hide() { store.set('rs_ran', '1'); this.times.ready = performance.now() - this.times.t0; const l = $('load'); if (l) { l.classList.add('gone'); setTimeout(() => l.remove(), 700); } },
 	die(msg) {
 		if (!$('load')) document.body.appendChild(this.cover);
 		$('load').classList.remove('gone'); $('load').classList.add('err');
 		$('msg').textContent = msg;
+		this.ask([['重新载入', () => location.reload(), true]]);
 	},
+	ask(l) { const b = $('ask'); b.textContent = ''; for (const [t, f, main] of l) { const e = document.createElement('button'); e.textContent = t; if (main) e.className = 'main'; e.onclick = () => f(e); b.appendChild(e); } },
 };
+
+// 手机、平板和微信自带的浏览器：先说明，不浪费流量
+function wrong() {
+	const ua = navigator.userAgent, mq = (q) => window.matchMedia(q).matches;
+	const phone = (navigator.userAgentData && navigator.userAgentData.mobile) || /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua) || (navigator.maxTouchPoints > 1 && !mq('(any-pointer: fine)'));
+	if (phone) return '这个游戏要用键盘和鼠标玩，目前不支持手机和平板。请把链接发到电脑上，用 Chrome 或 Edge 打开。';
+	if (/MicroMessenger|QQBrowser\/|QQ\//i.test(ua)) return '建议复制链接，用 Chrome 或 Edge 打开。聊天软件自带的浏览器可能锁不住鼠标，或者画面不正常。';
+	return '';
+}
+const consent = (msg) => new Promise((go) => {
+	const link = location.href, l = $('load');
+	l.classList.add('err'); $('msg').textContent = msg;
+	RS.ask([['复制链接', (b) => { RS.copy(link); b.textContent = '已复制'; }, true], ['仍要在这里打开', () => { l.classList.remove('err'); RS.ask([]); go(); }]]);
+});
 
 function unfit() {
 	if (!window.WebAssembly || !window.DecompressionStream || !window.OffscreenCanvas || !window.Worker) return '浏览器版本太旧，请用最新版的 Chrome 或 Edge 打开';
 	const gl = document.createElement('canvas').getContext('webgl2');
 	if (!gl) return '这个浏览器没有开启 WebGL 2（硬件加速）。请在浏览器设置里打开“使用图形加速”，或换用最新版的 Chrome / Edge';
+	const info = gl.getExtension('WEBGL_debug_renderer_info');
+	RS.gpu = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
 	if (!gl.getExtension('WEBGL_compressed_texture_s3tc')) return '这台设备的显卡不支持游戏所用的贴图格式。网页版面向电脑浏览器，手机和平板无法运行';
 	const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext();
 	return '';
@@ -235,32 +291,38 @@ function unfit() {
 
 async function boot() {
 	const cover = RS.cover = $('load');
+	const ask = CFG.single ? '' : wrong();
+	if (ask) await consent(ask);
 	const bad = unfit();
 	if (bad) { RS.die(bad); return; }
 	const q = new URLSearchParams(location.search);
 	let map = q.get('map') || store.get('rs_map');
 	if (!CFG.maps[map]) map = Object.keys(CFG.maps).includes('town') ? 'town' : Object.keys(CFG.maps)[0];
-	const p = [0, CFG.engine.n, 0, 0];
+	const names = ['base', ...CFG.maps[map]], t0 = RS.times.t0 = performance.now();
+	const eng = RS.prog.engine = [0, CFG.engine.n, 0, 0];
 	const bar = $('bar'), msg = $('msg');
 	const tick = setInterval(() => {
 		if (!$('load') || cover.classList.contains('err')) { clearInterval(tick); return; }
-		bar.style.transform = 'scaleX(' + (0.7 * p[0] / p[1] + 0.27 * (p[3] && p[0] >= p[1] ? p[2] / p[3] : 0)) + ')';
+		const p = RS.sum(['engine', ...names]);
+		bar.style.transform = 'scaleX(' + (0.7 * p[0] / Math.max(1, p[1]) + 0.27 * (p[3] ? p[2] / p[3] : 0)) + ')';
 		msg.textContent = p[0] >= p[1] && p[2] >= p[3] && p[3] ? (store.get('rs_ran') ? '启动引擎' : '准备画面，第一次会久一点，请稍等') : RS.text(p);
 	}, 100);
+	try { RS.times.cached = !!(await (await caches.open('red-sand')).match(CFG.packs.base.f)); } catch (e) { /* 没有缓存功能 */ }
 	RS_AUDIO.create();
 	const real = window.fetch.bind(window);
-	let was = 0;
-	const wasm = get(CFG.engine.f, CFG.engine.n, (v) => { p[0] += v - was; was = v; });
+	const wasm = get(CFG.engine.f, CFG.engine.n, (v) => { eng[0] = v; });
 	// 引擎只会按文件名去取 wasm：把已经拿到的数据给它
 	window.fetch = (u, o) => (u === 'red-sand.wasm' ? wasm.then((b) => new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip')), { headers: { 'content-type': 'application/wasm' } })) : real(u, o));
 	const args = ['--main-pack', '/packs/base.pck', '--audio-driver', 'Dummy', ...(q.get('eargs') || '').split(' ').filter(Boolean), '--'].concat((q.get('args') || '').split(' ').filter(Boolean), ['webmap=' + map]);
 	const engine = RS.engine = new Engine({ args, canvas: $('canvas'), canvasResizePolicy: 2, executable: 'red-sand', focusCanvas: true, persistentPaths: ['/userfs'], unloadAfterInit: true, onExit() { RS.exit(); } });
-	const [have] = await Promise.all([RS.bring(['base', ...CFG.maps[map]], p), engine.init('red-sand')]);
+	RS.ready = engine.init('red-sand');
+	await Promise.all([RS.ready, RS.bring(names)]);
 	window.fetch = real;
-	await RS.mount(have);
+	RS.times.packs = performance.now() - t0;
 	bar.style.transform = 'scaleX(1)';
 	await new Promise((r) => setTimeout(r, 60));
 	await engine.start({});
+	RS.times.start = performance.now() - t0;
 	tidy();
 }
 RS.exit = () => { if (document.exitPointerLock) document.exitPointerLock(); location.reload(); };

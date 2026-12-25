@@ -15,6 +15,7 @@ from PIL import Image
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 BLOCK = {17: 8, 21: 16, 22: 16}                 # Image.Format -> 每 4x4 块的字节数
 KIND = {17: 1, 21: 5, 22: 7}
+HEAD = 128
 QUALITY = {'color': 85, 'normal': 82, 'packed': 78}
 
 
@@ -91,6 +92,21 @@ def webp(src, w, h, fmt, cache):
     return planes, open(f, 'rb').read()
 
 
+def steady(name):
+    """很少变动的素材。脚本、场景、工程设置等每版都变的另存一个小文件，更新时只需重下它"""
+    return name.startswith(('.godot/imported/', 'assets/')) and not name.endswith(('.import', '.remap'))
+
+
+def whole(p):
+    return p['n'] + p.get('x', {'n': 0})['n']
+
+
+def seal(meta, body, bodies):
+    m = json.dumps(dict(meta, gz=len(body)), separators=(',', ':')).encode()
+    m = m.ljust((len(m) + 3) & ~3)
+    return struct.pack('<4sI', b'RSW1', len(m)) + m + body + b''.join(bodies)
+
+
 def main():
     pck, trace, out = sys.argv[1:4]
     cache = sys.argv[4] if len(sys.argv) > 4 else os.path.join(ROOT, 'build', 'webp')
@@ -122,6 +138,7 @@ def main():
     with ThreadPoolExecutor(os.cpu_count()) as ex:
         for g, l in groups.items():
             keep = [(n, d, s) for n, d, s in l if not n.endswith('.sample') and not n.endswith('.wav.import')]
+            keep.sort(key=lambda x: (not steady(x[0]), x[0]))
             tex = []
             for n, d, s in keep:
                 t = ctex(d) if n.endswith('.ctex') else None
@@ -138,31 +155,41 @@ def main():
                 bodies.append(b)
             order = sorted(range(len(holes)), key=lambda i: holes[i]['o'])
             holes, bodies = [holes[i] for i in order], [bodies[i] for i in order]
+            # 前段是素材，后段是每版都变的文件和目录；开头 128 字节的文件头也算后段
+            cut = min([where[n] for n, _, _ in keep if not steady(n)] or [len(blob)])
+            tail = blob[:HEAD] + blob[cut:] if cut < len(blob) else b''
+            front = bytes(HEAD) + blob[HEAD:cut] if tail else blob
+            assert not holes or holes[-1]['o'] + holes[-1]['z'] <= cut
             rest, last = [], 0
             for x in holes:
-                rest.append(blob[last:x['o']])
+                rest.append(front[last:x['o']])
                 last = x['o'] + x['z']
-            rest.append(blob[last:])
+            rest.append(front[last:])
             wavs = {}
             for wav, imp in sounds:
                 s = used.get(wav, set())
                 if ('-'.join(sorted(s)) if s and len(s) < len(maps) else 'base') == g:
                     wavs[os.path.basename(wav)[:-4]] = open(os.path.join(ROOT, wav), 'rb').read()
             body = gzip.compress(b''.join(rest) + b''.join(wavs.values()), 9, mtime=0)
-            meta = json.dumps({'size': len(blob), 'gz': len(body), 'tex': holes, 'wav': [[k, len(v)] for k, v in wavs.items()]}, separators=(',', ':')).encode()
-            meta = meta.ljust((len(meta) + 3) & ~3)
-            data = struct.pack('<4sI', b'RSW1', len(meta)) + meta + body + b''.join(bodies)
-            f = '%s-%s.bin' % (g, hashlib.sha256(data).hexdigest()[:10])
-            open(os.path.join(out, f), 'wb').write(data)
-            index['packs'][g] = {'f': f, 'n': len(data), 't': sum(x['z'] for x in holes)}
+            data = seal({'size': len(front), 'tex': holes, 'wav': [[k, len(v)] for k, v in wavs.items()]}, body, bodies)
+
+            def save(name, b):
+                f = '%s-%s.bin' % (name, hashlib.sha256(b).hexdigest()[:10])
+                open(os.path.join(out, f), 'wb').write(b)
+                return f
+            index['packs'][g] = {'f': save(g, data), 'n': len(data), 't': sum(x['z'] for x in holes)}
+            if tail:
+                more = seal({'size': len(tail), 'tex': [], 'wav': []}, gzip.compress(tail, 9, mtime=0), [])
+                index['packs'][g]['x'] = {'f': save(g + '-code', more), 'n': len(more), 't': len(tail) - HEAD}
+                print('%-12s 每版都变的部分 %.2f MB' % (g, len(more) / 1e6))
             print('%-12s 解开 %6.1f MB  下载 %5.1f MB（贴图 %.1f，其余 %.1f）' % (g, len(blob) / 1e6, len(data) / 1e6, sum(map(len, bodies)) / 1e6, len(body) / 1e6))
             if g != 'base':
                 for m in g.split('-'):
                     index['maps'][m].append(g)
     json.dump(index, open(os.path.join(out, 'index.json'), 'w'), separators=(',', ':'))
     for m, l in index['maps'].items():
-        print('首次进入 %s：%.1f MB' % (m, sum(index['packs'][g]['n'] for g in ['base'] + l) / 1e6))
-    print('全部：%.1f MB' % (sum(x['n'] for x in index['packs'].values()) / 1e6))
+        print('首次进入 %s：%.1f MB' % (m, sum(whole(index['packs'][g]) for g in ['base'] + l) / 1e6))
+    print('全部：%.1f MB' % (sum(map(whole, index['packs'].values())) / 1e6))
 
 
 main()
