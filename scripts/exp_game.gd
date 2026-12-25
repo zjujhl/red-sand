@@ -16,7 +16,7 @@ const SAVE_R := 1.9
 const PARTY := 4                 # 联机最多几名真人
 const DOWN_TIME := 25.0
 const HURT_HP := 75              # 带伤的人最多这么多血
-const TOUGH := [0.42, 0.59, 0.59]      # 小队受到的伤害
+const TOUGH := [0.42, 0.55, 0.66]      # 小队受到的伤害
 
 var run: Expedition
 var kind := "raid"
@@ -353,7 +353,7 @@ func _foe(pos: Vector3, todo: Dictionary, tier := -1) -> Character:
 			c.helmet = tier >= 2 or intel == "armor" or randf() < 0.4
 		if randf() < (1.0 if intel == "nades" else 0.3):
 			c.nades.append(["he", "flash", "molly"].pick_random())
-		c.controller.lvl = [0, 0 if randf() < 0.5 - run.heat() * 0.1 else 1, [0, 0, 1, 1, 1, 1, 2][clampi(int(randf() * 6.0 + run.heat() * 0.6), 0, 6)]][difficulty]
+		c.controller.lvl = [0, 0 if randf() < 0.5 - run.heat() * 0.1 else 1, [0, 1, 1, 1, 1, 2, 2][clampi(int(randf() * 6.0 + run.heat() * 0.6), 0, 6)]][difficulty]
 		var nav := get_world_3d().navigation_map
 		var p := NavigationServer3D.map_get_closest_point(nav, pos)
 		brain[0].jobs[c] = todo
