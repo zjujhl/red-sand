@@ -200,6 +200,13 @@ func animate(c: Character, dt: float) -> void:
 	elif gun and gun.mag:
 		gun.mag.visible = true
 	_hand(1, gx, lp, lf, ln)
+	if gun and gun.visible == c.bound:
+		gun.visible = not c.bound
+	if c.bound:                      # 双手绑在背后
+		var hip: Vector3 = rig.pose[rig.ix["pelvis"]].origin
+		for i in 2:
+			var q := 1.0 if i == 0 else -1.0
+			rig.arm(i, _shoulder(i), hip + rc * Vector3(q * 0.045, 0.10 + q * 0.02, 0.235), rig.hand_turn(i, rc * Vector3(-q * 0.7, -0.7, 0.05), rc * Vector3(0, 0, 1)), rc * Vector3(q * 0.9, -0.2, 0.7))
 	pack_bomb.visible = c.has_bomb and c.cur != "bomb"
 	if pack_bomb.visible:
 		var sx := rig.pose[rig.ix["spine_03"]].origin

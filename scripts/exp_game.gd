@@ -15,7 +15,8 @@ const SAVE_TIME := 3.0
 const SAVE_R := 1.9
 const PARTY := 4                 # 联机最多几名真人
 const DOWN_TIME := 25.0
-const TOUGH := [0.42, 0.55, 0.65]      # 小队受到的伤害
+const HURT_HP := 75              # 带伤的人最多这么多血
+const TOUGH := [0.42, 0.59, 0.59]      # 小队受到的伤害
 
 var run: Expedition
 var kind := "raid"
@@ -34,15 +35,18 @@ var exit_t := 8.0
 var leaving := false
 var wave := 0                    # 死守：第几波
 var waves: Array = []
-var next_wave := 12.0
+var next_wave := SETUP
+var doors: Array = []            # 下一波从哪来
+const SETUP := 25.0              # 第一波之前的布置时间
 var last_t := 0.0                # 最后一波打了多久
 const LAST_CALL := 60.0
 var cap := 0.0                   # 死守：敌人占住据点多久
 var downed: Array = []           # 还能救回来的人 {c, mem, pos, yaw, t, k, info, gear}
-var scans := {}                  # 无人机标出的敌人 Character -> 截止时刻
-var scan_t := 5.0
-var shells := 0                  # 迫击炮还能叫几次
-var _rounds: Array = []          # 飞在路上的炮弹 [剩余秒数, 落点, 谁叫的]
+var gear: ExpGear                # 主动道具
+var job: ExpJobs                 # 伏击、搜刮、营救、指挥部
+var things: Array = []           # 摆在地上、大家都看得见的东西 [种类, 位置, 朝向, 状态]
+var loud_t := -99.0              # 小队最近一次暴露自己的时刻
+var intel := ""
 var _more := 0.0                 # 下一批增援
 var _queue := 0                  # 等着进场的人数
 var _queue_t := 0.0
@@ -82,6 +86,10 @@ func _begin_run(r: Expedition, party: Array) -> void:
 	xs = ExpState.new(self)
 	kind = r.kind()
 	difficulty = r.diff
+	r.cards = []
+	intel = r.now.intel
+	gear = ExpGear.new(self)
+	job = ExpJobs.new(self)
 	brain = [ExpBrain.new(), ExpBrain.new()]
 	for t in 2:
 		brain[t].game = self
@@ -91,7 +99,6 @@ func _begin_run(r: Expedition, party: Array) -> void:
 	zone = randi() % 2
 	point = map.site_center(zone)
 	_dm_points()
-	shells = 2 if r.has("mortar") else 0
 	# 小队：队长、还活着的队员、补充兵
 	var fell: bool = not r.captain.alive       # 联机时队长上一关没救回来，这一关只有基本的枪
 	r.captain.alive = true
@@ -112,7 +119,7 @@ func _begin_run(r: Expedition, party: Array) -> void:
 			c.is_player = true
 			c.display_name = by[0].name
 			player = c
-		_gear(c, r.gun if ro.gun == "" else ro.gun, ro.nades)
+		_gear(c, r.gun if ro.gun == "" else ro.gun, ro.nades + (["he"] if r.stock else []) + (["inc", "inc"] if r.has("fire") else []))
 		c.kit = m.role == "engineer"
 		m.saved = false
 		mems[c] = m
@@ -135,12 +142,22 @@ func _begin_run(r: Expedition, party: Array) -> void:
 			_setup_hold()
 		"bomb":
 			_setup_bomb()
+		_:
+			job.setup()
+	if intel == "snipe":                     # 几名敌人换成狙击枪，守得远远的
+		var l := team_chars(0).filter(func(c: Character) -> bool: return c != chief and brain[0].jobs[c].k == "guard")
+		for c in l.slice(0, _n(2)):
+			_snipe(c)
+	for c in team_chars(1):
+		if mems.has(c) and mems[c].hurt:
+			c.hp = HURT_HP
 	brain[1]._brief()
 	state = State.FREEZE
 	time_left = PREP
 	buy_left = 0.0
 	xs.pull(self)
 	xs.draw_rings()
+	xs.draw_things()
 	round_began.emit()
 
 ## 机器人扮演这名队员
@@ -240,7 +257,7 @@ func _place_squad() -> void:
 
 ## 数量按难度增减
 func _n(x: float) -> int:
-	return maxi(1, roundi(x * [0.75, 1.0, 1.2][difficulty] * [1.0, 1.0, 1.0, 1.15, 1.3][clampi(run.humans, 0, 4)]))
+	return maxi(1, roundi((x + (1 if intel == "crowd" and x >= 2.0 else 0)) * [0.75, 1.0, 1.0][difficulty] * [1.0, 1.0, 1.0, 1.15, 1.3][clampi(run.humans, 0, 4)]))
 
 func _setup_raid() -> void:
 	var from: Vector3 = map.spawns(0)[0]
@@ -267,15 +284,24 @@ func _setup_bomb() -> void:
 	bomb = {state = "planted", node = _bomb_node(at + Vector3.UP * 0.035, randf() * TAU), pos = at, t = FUSE, beep = 0.0, site = zone}
 	bomb_at = at
 	point = at
-	exit_pos = map.spawns(1)[0]
-	if _way(at, exit_pos) < 30.0:
-		exit_pos = map.spawns(0)[0]
+	set_exit([at])
 	_guards(zone, _n(4), [])
 	_patrols(_n(2))
 
+## 撤离点：离这些地方都别太近
+func set_exit(from: Array) -> void:
+	var near := func(e: Vector3) -> float: return from.map(func(p: Vector3) -> float: return _way(p, e)).min()
+	exit_pos = map.spawns(1)[0]
+	if near.call(exit_pos) < 30.0:
+		exit_pos = map.spawns(0)[0]
+
+func _snipe(c: Character) -> void:
+	c.weapons[0] = Weapons.Inst.new("n96")
+	c.select("n96", true)
+
 func _setup_hold() -> void:
 	_ring(point, CAP_R, UiKit.ACC)
-	waves = [_n(3), _n(3), _n(4), _n(5)]
+	waves = [_n(3), _n(3), _n(4), _n(5)] if run.heat() < 1.0 else [_n(3), _n(4), _n(4), _n(5)]
 
 func _ring(at: Vector3, r: float, col: Color) -> void:
 	_rings.append([at, r, col])
@@ -304,7 +330,7 @@ func _patrols(n: int) -> void:
 		_foe(pts[0] + Vector3(randf_range(-0.8, 0.8), 0, randf_range(-0.8, 0.8)), {k = "patrol", pts = pts, i = 1 % pts.size()})
 
 ## 让一个替补上场。tier 越高装备越好
-func _foe(pos: Vector3, job: Dictionary, tier := -1) -> Character:
+func _foe(pos: Vector3, todo: Dictionary, tier := -1) -> Character:
 	for c in chars:
 		if c.team != 0 or c.alive or c.death_t < 5.0 or c == chief:
 			continue
@@ -315,25 +341,27 @@ func _foe(pos: Vector3, job: Dictionary, tier := -1) -> Character:
 		c.visible = true
 		c.process_mode = Node.PROCESS_MODE_INHERIT
 		c.reset_gear()
-		var r := randf() + run.stage * 0.05 + (difficulty - 1) * 0.1
+		var r := randf() + run.heat() * 0.05 + (difficulty - 1) * 0.1
 		if tier >= 2 or r > 0.62:
 			c.weapons[0] = Weapons.Inst.new("k47")
 		elif r > 0.50:
 			c.weapons[0] = Weapons.Inst.new("s12")
 		elif r > 0.22:
 			c.weapons[0] = Weapons.Inst.new("v10")
-		if tier >= 2 or randf() < 0.25 + 0.15 * run.stage:
+		if tier >= 2 or intel == "armor" or randf() < 0.25 + 0.15 * run.heat():
 			c.armor = 100
-			c.helmet = tier >= 2 or randf() < 0.4
-		if randf() < 0.3:
+			c.helmet = tier >= 2 or intel == "armor" or randf() < 0.4
+		if randf() < (1.0 if intel == "nades" else 0.3):
 			c.nades.append(["he", "flash", "molly"].pick_random())
-		c.controller.lvl = [0, 0 if randf() < 0.5 - run.stage * 0.1 else 1, [0, 1, 1, 1, 1, 1, 2][clampi(int(randf() * 6.0 + run.stage * 0.6), 0, 6)]][difficulty]
+		c.controller.lvl = [0, 0 if randf() < 0.5 - run.heat() * 0.1 else 1, [0, 0, 1, 1, 1, 1, 2][clampi(int(randf() * 6.0 + run.heat() * 0.6), 0, 6)]][difficulty]
 		var nav := get_world_3d().navigation_map
 		var p := NavigationServer3D.map_get_closest_point(nav, pos)
-		brain[0].jobs[c] = job
-		var look: Vector3 = job.spot.look if job.has("spot") else point
+		brain[0].jobs[c] = todo
+		var look: Vector3 = todo.spot.look if todo.has("spot") else point
 		var to := look - p
 		c.spawn(Vector3(p.x, map.floor_height(p), p.z), atan2(-to.x, -to.z))
+		if intel == "snipe" and kind == "hold" and randf() < 0.25:
+			_snipe(c)
 		_tell_name(c)
 		return c
 	return null
@@ -383,7 +411,7 @@ func _physics_process(dt: float) -> void:
 		State.FREEZE:
 			if time_left <= 0.0:
 				state = State.LIVE
-				time_left = {"raid": RAID_TIME, "hold": 0.0, "bomb": FUSE}[kind]
+				time_left = {"raid": RAID_TIME, "hold": 0.0, "bomb": FUSE}.get(kind, 0.0) if kind in ["raid", "hold", "bomb"] else job.time()
 				Sfx.ui("round_start", -8.0)
 		State.LIVE:
 			secs += dt
@@ -393,7 +421,7 @@ func _physics_process(dt: float) -> void:
 				state = State.OVER
 				xs.pull(self)
 				xs.sync()
-				run.finish(win, why, secs, _team_kills(), dead_now)
+				run.finish(win, why, secs, _team_kills(), dead_now, maxi(1, job.got))
 				match_over.emit(1 if win else 0)
 				return
 	if state == State.LIVE:
@@ -402,6 +430,7 @@ func _physics_process(dt: float) -> void:
 		brain[t].tick(dt)
 	xs.pull(self)
 	xs.draw_rings()
+	xs.draw_things()
 	if _tick % 8 == 0:
 		xs.sync()
 
@@ -415,16 +444,7 @@ func _live(dt: float) -> void:
 	_care(dt)
 	if state != State.LIVE:
 		return
-	if run.has("drone"):
-		scan_t -= dt
-		if scan_t <= 0.0:
-			scan_t = 14.0
-			_scan()
-	for r: Array in _rounds.duplicate():
-		r[0] -= dt
-		if r[0] <= 0.0:
-			_rounds.erase(r)
-			_shell(r[1], r[2])
+	gear.tick(dt)
 	if alarm >= 0.0:
 		alarm += dt
 	if _queue > 0:
@@ -440,6 +460,8 @@ func _live(dt: float) -> void:
 			_hold_tick(dt)
 		"bomb":
 			_leave(dt)
+		_:
+			job.tick(dt)
 	if state == State.LIVE and alive_count(1) == 0:
 		_finish(false, "全队覆没")
 
@@ -470,12 +492,17 @@ func _raid(dt: float) -> void:
 	if time_left <= 0.0:
 		_finish(false, "头目跑了")
 		return
-	if alarm >= 0.0:
-		_more -= dt
-		if _more <= 0.0:
-			_more = 40.0
-			_queue += _n(2)
-			tell("敌人的增援到了")
+	trickle(dt, 40.0, 2.0)
+
+## 被发现之后，隔一阵来一批增援
+func trickle(dt: float, gap: float, n: float) -> void:
+	if alarm < 0.0:
+		return
+	_more -= dt
+	if _more <= 0.0:
+		_more = gap * (0.55 if intel == "fast" else 1.0)
+		_queue += _n(n)
+		tell("敌人的增援到了")
 
 func _hold_tick(dt: float) -> void:
 	var foes := alive_foes()
@@ -495,8 +522,15 @@ func _hold_tick(dt: float) -> void:
 		if wave > 0 and foes <= 1:
 			next_wave = minf(next_wave, 14.0)
 		next_wave -= dt
+		if next_wave < 12.0 and doors.is_empty():
+			doors = [_entry(point), _entry(point)]
+			var at := [brain[1]._place(doors[0]).strip_edges(), brain[1]._place(doors[1]).strip_edges()]
+			tell("%s从%s来" % ["最后一波" if wave == waves.size() - 1 else "下一波", at[0] if at[0] == at[1] else at[0] + "和" + at[1]])
 		if next_wave <= 0.0:
+			if doors.is_empty():
+				doors = [_entry(point), _entry(point)]
 			_send(waves[wave])
+			doors = []
 			wave += 1
 			next_wave = 50.0
 			tell("第 %d 波，共 %d 波" % [wave, waves.size()])
@@ -504,6 +538,11 @@ func _hold_tick(dt: float) -> void:
 				for w: Weapons.Inst in c.weapons:
 					if w and w.id != "knife":
 						w.reserve = w.data().reserve
+				if mems.has(c):                    # 再补一颗用掉的投掷物
+					for q: String in Expedition.ROLES[mems[c].role].nades:
+						if not q in c.nades:
+							c.nades.append(q)
+							break
 	time_left = next_wave if wave < waves.size() else 0.0
 	# 据点里只剩敌人才算被占
 	var inside := [0, 0]
@@ -518,7 +557,6 @@ func _hold_tick(dt: float) -> void:
 		cap = maxf(0.0, cap - dt * 0.5)
 
 func _send(n: int) -> void:
-	var doors := [_entry(point), _entry(point)]
 	var spots: Array = map.plant_spots(zone)
 	for i in n:
 		var from: Vector3 = doors[i % 2]
@@ -535,17 +573,17 @@ func _send(n: int) -> void:
 func _leave(dt: float) -> void:
 	if phase == 0:
 		time_left = bomb.get("t", 0.0)
-		if alarm >= 0.0:
-			_more -= dt
-			if _more <= 0.0:
-				_more = 40.0
-				_queue += _n(1.5)
+		trickle(dt, 40.0, 1.5)
 		return
+	pull_out(dt, 13.0, 3.0)
+
+## 撤离：追兵一批批来，人够了就倒数
+func pull_out(dt: float, gap: float, n: float) -> void:
 	_more -= dt
 	if _more <= 0.0 and time_left > 6.0:
-		_more = 13.0
+		_more = gap * (0.7 if intel == "fast" else 1.0)
 		if alive_foes() < 9:
-			_queue += _n(3)
+			_queue += _n(n)
 	leaving = _enough()
 	if leaving:
 		exit_t -= dt
@@ -561,6 +599,10 @@ func _enough() -> bool:
 	if l.is_empty():
 		l = team_chars(1).slice(0, 1)
 	var n := l.filter(func(c: Character) -> bool: return c.global_position.distance_to(exit_pos) < EXIT_R).size()
+	if kind == "rescue":                     # 得带着救出来的人一起走
+		var c := job.rescued()
+		if c == null or not c.alive or c.global_position.distance_to(exit_pos) >= EXIT_R:
+			return false
 	return n > 0 and n * 2 >= l.size()
 
 ## 上车：圈里的人走，其他人留下
@@ -571,7 +613,7 @@ func _go_home() -> void:
 	for c in team_chars(1):
 		if c.global_position.distance_to(exit_pos) >= EXIT_R + 2.0 and mems.has(c):
 			_gone(mems[c], {left = true})
-	_finish(true, "撤离成功")
+	_finish(true, "撤离成功" if kind != "loot" else "带着 %d 箱补给撤离" % job.got)
 
 func exit_spot(c: Character) -> Vector3:
 	var a := c.bot_index * 1.5
@@ -608,40 +650,45 @@ func defused(c: Character) -> void:
 	c.rec.defuses += 1
 	Sfx.at("bomb_defused", bomb.pos, 60.0)
 	bomb_event.emit("defused")
-	phase = 1
-	time_left = LEAVE_TIME
-	_ring(exit_pos, EXIT_R, UiKit.GOOD)
 	_more = 6.0
 	raise_alarm(bomb.pos)
-	brain[1].order = {kind = "follow"} if chars.any(func(o: Character) -> bool: return o.team == 1 and o.is_player) else {}
-	brain[1].defuser = null
-	brain[1]._later(brain[1]._talker(), "leave", "拆掉了，撤！去%s" % brain[1]._place(exit_pos), 0.4, 5.0)
-	banner.emit("炸药包已拆除", "赶到撤离点", 1)
-	if Net.host:
-		Net.host.ev(["title", "炸药包已拆除", "赶到撤离点", 1])
+	open_exit("炸药包已拆除", "赶到撤离点", LEAVE_TIME)
 	Net.skip = sk
+
+## 目标到手，撤离点开放
+func open_exit(title: String, sub: String, secs_: float) -> void:
+	phase = 1
+	time_left = secs_
+	_ring(exit_pos, EXIT_R, UiKit.GOOD)
+	if kind != "loot":
+		brain[1].order = {kind = "follow"} if chars.any(func(o: Character) -> bool: return o.team == 1 and o.is_player) else {}
+	brain[1].defuser = null
+	brain[1]._later(brain[1]._talker(), "leave", "%s，撤！去%s" % [{"bomb": "拆掉了", "hq": "他死了", "loot": "东西拿到了"}.get(kind, "人救到了"), brain[1]._place(exit_pos)], 0.4, 5.0)
+	banner.emit(title, sub, 1)
+	if Net.host:
+		Net.host.ev(["title", title, sub, 1])
 
 # ---------- 队员的生死 ----------
 
 func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, dir: Vector3) -> void:
-	var gear := {}
+	var kept := {}
 	var info := {}
 	if v.team == 1:
-		gear = {weapons = v.weapons.duplicate(), nades = v.nades.duplicate(), armor = v.armor, helmet = v.helmet, kit = v.kit}
+		kept = {weapons = v.weapons.duplicate(), nades = v.nades.duplicate(), armor = v.armor, helmet = v.helmet, kit = v.kit}
 		info = {by = a.display_name if a and a != v else "", w = id, head = head, place = map.area_name(v.global_position), dist = a.global_position.distance_to(v.global_position) if a else 0.0}
 	super(v, a, id, head, wallbang, dir)
 	if v.team == 0:
 		if a and a.team == 1:
 			if mems.has(a):
 				mems[a].kills += 1
-			if a.is_player and run.has("rush"):
-				a.hp = mini(100, a.hp + 20)
+			if run.has("rush"):
+				a.hp = mini(max_hp(a), a.hp + 20)
 				a.haste = 1.28
 				a.set_meta("haste_t", clock + 4.0)
 		return
 	var mem: Dictionary = mems.get(v, {})
 	if not mem.is_empty() and not mem.saved and state == State.LIVE:
-		downed.append({c = v, mem = mem, pos = v.global_position, yaw = v.yaw, t = DOWN_TIME, k = 0.0, info = info, gear = gear, by = null})
+		downed.append({c = v, mem = mem, pos = v.global_position, yaw = v.yaw, t = DOWN_TIME, k = 0.0, info = info, gear = kept, by = null})
 		for c in chars:
 			if c.is_player and c != v:
 				tell("%s 倒下了，%d 秒内还能救" % [call_name(v), int(DOWN_TIME)], c)
@@ -661,6 +708,9 @@ func _gone(m: Dictionary, info: Dictionary) -> void:
 	lost.emit(m)
 	if Net.host:
 		Net.host.ev(["lost", {name = m.name, role = m.role, by = m.by, alive = false, died = m.died}])
+
+func max_hp(c: Character) -> int:
+	return HURT_HP if mems.has(c) and mems[c].hurt else 100
 
 func can_save(c: Character) -> bool:
 	return downed.any(func(d: Dictionary) -> bool: return d.c == c)
@@ -707,10 +757,10 @@ func _care(dt: float) -> void:
 		var last: float = -99.0
 		for h: Array in c.hits_from.values():
 			last = maxf(last, h[1])
-		if clock - last < 5.0 or c.hp >= 100:
+		if clock - last < 5.0 or c.hp >= max_hp(c):
 			continue
 		if medic and medic.global_position.distance_to(c.global_position) < 12.0:
-			c.hp = mini(100, c.hp + 2)
+			c.hp = mini(max_hp(c), c.hp + 2)
 		elif c.hp < 70:                     # 自己包扎好不全
 			c.hp += 1
 
@@ -762,11 +812,16 @@ func take_over(p: Character, b: Character) -> bool:
 	return true
 
 ## 打完之后谁也不会再受伤
+func c_is_freed(v: Character) -> bool:
+	return kind == "rescue" and not v.is_player and mems.has(v) and is_same(mems[v], job.person)
+
 func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vector3, wallbang := false) -> void:
-	if state == State.POST or state == State.FREEZE:
+	if state == State.POST or state == State.FREEZE or v.bound:
 		return
 	if v.team == 1 and a and a.team == 0:       # 特勤的防护更好：以少打多，不至于一枪就没
-		dmg = maxi(1, roundi(dmg * TOUGH[difficulty]))
+		dmg = maxi(1, roundi(dmg * TOUGH[difficulty] * (0.78 + 0.07 * minf(run.stage, 4.0)) * (0.8 if run.has("armor") else 1.0) * (0.7 if c_is_freed(v) else 1.0)))
+	if v.team == 1 and a and a.team == 0:
+		loud_t = clock
 	super(v, a, dmg, id, grp, dir, wallbang)
 
 # ---------- 声音、强化、指令 ----------
@@ -775,29 +830,18 @@ func noise(pos: Vector3, radius: float, src: Character) -> void:
 	var shot := radius >= 50.0
 	if shot and hushed(src):
 		radius = 18.0
+	if src.team == 1 and shot and src.is_player:
+		loud_t = clock
 	super(pos, radius, src)
+	if shot and src == gear.mark_by:
+		gear.shot(src)
 	if shot and src.team == 1 and alarm < 0.0 and state == State.LIVE:
 		for c in team_chars(0):
 			if c.global_position.distance_to(pos) < radius * 0.9 and not brain[0].alert.has(c):
 				brain[0].seen_pos = pos
 				brain[0].seen_t = clock
-				brain[0].alert[c] = clock + (1.2 if radius > 30.0 else 2.2)
+				brain[0].alert[c] = clock + (1.2 if radius > 30.0 else 2.2) + (2.0 if intel == "calm" else 0.0)
 				return
-
-func _scan() -> void:
-	var ids := []
-	var from := people()
-	if from.is_empty():
-		from = team_chars(1)
-	for e in team_chars(0):
-		if from.any(func(c: Character) -> bool: return e.global_position.distance_to(c.global_position) < 50.0):
-			ids.append(e.cid)
-			spotted[e] = clock + 4.0
-			if e == chief:
-				chief_known = true
-	xs.scan(ids, 4.0)
-	if not ids.is_empty() and player:
-		Sfx.ui("ui_click", -10.0)
 
 func can_buy(_c: Character) -> bool:
 	return false
@@ -805,8 +849,10 @@ func can_buy(_c: Character) -> bool:
 func order(c: Character, i: int) -> void:
 	if not c.alive or state not in [State.LIVE, State.FREEZE] or clock < c.get_meta("order_cd", 0.0):
 		return
+	if i >= 10:
+		gear.use(c, i - 10)
+		return
 	if i == 2:
-		_call_mortar(c)
 		return
 	c.set_meta("order_cd", clock + 0.6)
 	if brain[1]._bots().is_empty():             # 只剩真人：喊给他们听
@@ -837,24 +883,8 @@ func _aim_floor(c: Character) -> Vector3:
 	var q := NavigationServer3D.map_get_closest_point(get_world_3d().navigation_map, p)
 	return q if q.distance_to(p) < 3.5 else Vector3.INF
 
-func _call_mortar(c: Character) -> void:
-	if shells <= 0:
-		tell("没有炮火支援" if not run.has("mortar") else "炮弹用完了", c)
-		return
-	if state != State.LIVE:
-		return
-	var p := _aim_floor(c)
-	if p == Vector3.INF or not _world_ray(p + Vector3.UP * 40.0, p + Vector3.UP * 0.5).is_empty() or map.is_roofed(int(p.x / GameMap.CELL), int(p.z / GameMap.CELL)):
-		tell("那里有遮挡，炮弹打不进去", c)
-		return
-	c.set_meta("order_cd", clock + 1.0)
-	shells -= 1
-	say_radio(c, "请求炮火，%s" % brain[1]._place(p).strip_edges())
-	for i in 6:
-		var a := randf() * TAU
-		_rounds.append([3.0 + i * 0.35, p + Vector3(cos(a), 0, sin(a)) * sqrt(randf()) * 4.5, c])
-
-func _shell(p: Vector3, by: Character = null) -> void:
+## 炮弹、遥控炸药
+func blast(p: Vector3, by: Character = null, power := 130.0, reach := 7.0) -> void:
 	p = floor_at(p + Vector3.UP * 0.5)
 	_fx("explosion", [p + Vector3.UP * 0.3, false])
 	Sfx.at("he_explode", p, 180.0, 6.0)
@@ -863,11 +893,18 @@ func _shell(p: Vector3, by: Character = null) -> void:
 		if not c.alive:
 			continue
 		var d := c.chest_pos().distance_to(p + Vector3.UP * 0.5)
-		if d < 7.0 and _clear(p + Vector3.UP * 0.5, c.chest_pos()):
-			var n := int(130.0 * exp(-d * d / 16.0))
+		if d < reach and _clear(p + Vector3.UP * 0.5, c.chest_pos()):
+			var n := int(power * exp(-d * d / (reach * reach / 3.0)))
 			if c.team == 1:                             # 自己人听见喊话会卧倒：会疼，但不会死
 				n = mini(int(n * 0.45), c.hp - 1)
 			if n > 0:
 				damage(c, by if c.team == 0 else null, n, "he", 1, (c.chest_pos() - p).normalized())
 	if alarm < 0.0:
 		raise_alarm(p)
+
+## 火攻：自己人不怕火
+func _burns(f: Dictionary, c: Character) -> bool:
+	return not c.bound and not (c.team == 1 and run.has("fire")) and super(f, c)
+
+func can_take_over(p: Character, b: Character) -> bool:
+	return not b.bound and super(p, b)

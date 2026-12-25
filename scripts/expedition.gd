@@ -10,26 +10,57 @@ const ROLES := {
 	"recruit": {name = "补充兵", gun = "v10", nades = [], text = "顶替阵亡队员的人，只有一把冲锋枪"},
 	"medic": {name = "医护兵", gun = "v10", nades = ["smoke", "flash"], text = "身边的人会一直回血到满"},
 }
+## 三种打法，每种三样。带 key 的是道具：按键使用，每关有次数
+const STYLES := {"sneak": "潜入", "trap": "陷阱", "storm": "强攻"}
 const PERKS := {
-	"drone": {name = "侦察无人机", text = "每 14 秒扫描一次，50 米内的敌人隔着墙也标出来，持续 4 秒。"},
-	"quiet": {name = "消音器", text = "全队的枪声只传 18 米。动作快一点，整个据点都不知道你们来了。"},
-	"mortar": {name = "迫击炮", text = "每关两次：把准星指向露天的地方，按 %s，三秒后炮弹落下。", key = "cmd3"},
-	"medic": {name = "医护兵加入", text = "多一名队员。他在身边时，所有人会一直回血到满。"},
-	"rush": {name = "越战越勇", text = "你每打倒一人回 20 点生命，之后 4 秒跑得更快。"},
+	"quiet": {name = "消音器", style = "sneak", text = "全队的枪声只传 18 米。动作快一点，整个据点都不知道你们来了。"},
+	"sync": {name = "同步开火", style = "sneak", uses = 3, text = "每关三次：按 %s 标出最多三个敌人，队员各瞄一个，你一开枪同时动手。"},
+	"decoy": {name = "诱饵", style = "sneak", uses = 2, text = "每关两次：按 %s 在准星处放假枪声，引开附近的守军，不会拉响警报。"},
+	"mortar": {name = "迫击炮", style = "trap", uses = 2, text = "每关两次：把准星指向露天的地方，按 %s，三秒后炮弹落下。"},
+	"charge": {name = "遥控炸药", style = "trap", uses = 3, text = "每关三包：按 %s 放在面前，再按一次引爆。守路口、断追兵都好用。"},
+	"drone": {name = "侦察无人机", style = "trap", uses = 2, text = "每关两次：按 %s 扫描 60 米，隔着墙也标出敌人，持续 10 秒。"},
+	"fire": {name = "火攻", style = "storm", text = "全队每人多带两颗燃烧弹，而且自己不怕火。"},
+	"rush": {name = "越战越勇", style = "storm", text = "队里的人每打倒一个敌人就回 20 点生命，之后 4 秒跑得更快。"},
+	"armor": {name = "重甲", style = "storm", text = "全队受到的伤害减少五分之一。"},
 }
+const TOOLS := ["sync", "decoy", "mortar", "charge", "drone"]
 const KINDS := {
 	"raid": {name = "突袭", goal = "找到并击毙头目", text = "头目躲在 A 点或 B 点，身边有护卫。枪一响，附近的人都会围过来，拖久了还有增援。"},
-	"hold": {name = "死守", goal = "守住据点", text = "敌人会一波一波压上来。别让他们占住据点，撑过所有进攻。"},
+	"hold": {name = "死守", goal = "守住据点", text = "先有 25 秒布置，之后敌人一波一波压上来，每波来之前会说从哪边来。别让他们占住据点。"},
 	"bomb": {name = "拆弹与撤离", goal = "拆掉炸药包，然后撤离", text = "先杀进包点拆弹，再赶到撤离点。追兵会越来越多，没上车的人就留下了。"},
+	"ambush": {name = "伏击", goal = "截住通讯员", text = "一名通讯员带着护卫穿过镇子。到他会经过的地方埋伏好。惊动了他，他会先躲一阵，再抄近路跑向终点等车。"},
+	"loot": {name = "搜刮", goal = "抢补给，然后撤离", text = "镇上有三箱补给。拿到一箱就能走，每多拿一箱多一样奖励，但每拿一箱来的敌人也更多。"},
+	"rescue": {name = "营救", goal = "救出被俘的人", text = "先解开他的绳子，再护着他走到撤离点。他要是死了，任务就失败。"},
+	"hq": {name = "端掉指挥部", goal = "击毙指挥官，然后撤离", text = "最后一关。指挥官身边全是好手，得手之后整个镇子都会来追你们。"},
 }
-const STAGES := ["raid", "hold", "bomb"]
+const LENGTH := 5
+## 情报：改变敌人的打法和装备。risk 为 1 的奖励多一样
+const INTEL := {
+	"": {name = "没有异常", text = "", risk = 0},
+	"calm": {name = "守军松懈", text = "敌人发现你们之后，要过一会儿才来得及喊人。", risk = 0},
+	"armor": {name = "重甲守军", text = "每个敌人都有护甲和头盔。", risk = 1},
+	"snipe": {name = "有神枪手", text = "几名敌人带着 N96，小心长通道。", risk = 1},
+	"nades": {name = "弹药充足", text = "敌人人人带着投掷物。", risk = 1},
+	"fast": {name = "增援很近", text = "敌人的增援来得更快。", risk = 1},
+	"crowd": {name = "加派人手", text = "比平时多几名敌人。", risk = 1},
+}
+const GIFTS := {
+	"perk": {name = "强化", text = "三选一"},
+	"recruit": {name = "新队员", text = "多一个人"},
+	"supply": {name = "补给", text = "治好所有的伤，下一关每人多带一颗手雷"},
+	"person": {name = "救出的人", text = "加入小队"},
+}
+const MATES := 4                 # 队员最多几名（不算队长）
 const GUNS := ["r4", "c9", "s12", "n96"]
 const DIFFS := ["简单", "普通", "困难"]
 
 var diff := 1
 var gun := "r4"
 var stage := 0
-var maps: Array = []
+var now := {}                    # 这一关 {kind, map, intel, gifts, who}
+var cards: Array = []            # 下一关可以选的路线，格式同上
+var due := false                 # 还有一样强化没挑
+var stock := false               # 补给：下一关每人多一颗手雷
 var captain := {}                # 队长的资料，格式同队员；队长每关都会回来
 var members: Array = []          # {name, role, alive, kills, rank, died, who, by}：who 是哪位真人（身份），by 是他的名字
 var recruits: Array = []         # 联机：自己的队员没了的人，之后以补充兵上场
@@ -42,22 +73,39 @@ var _names := Game.NAMES.duplicate()
 
 func _init(first_map := "town") -> void:
 	_names.shuffle()
-	var rest: Array = GameMap.LIST.map(func(m: Dictionary) -> String: return m.id).filter(func(id: String) -> bool: return id != first_map)
-	rest.shuffle()
-	maps = [first_map] + rest
 	captain = _new("队长", "lead")
 	for r: String in ["assault", "sniper", "engineer"]:
 		_hire(r)
+	deal(first_map)
+	choose(0 if INTEL[cards[0].intel].risk == 0 else 1, true)      # 默认走稳的那条
 
 static func _new(who: String, role: String) -> Dictionary:
-	return {name = who, role = role, alive = true, kills = 0, rank = 0, died = {}, who = "", by = ""}
+	return {name = who, role = role, alive = true, kills = 0, rank = 0, died = {}, who = "", by = "", hurt = false, saved = false}
 
-func _hire(role: String) -> void:
-	members.append(_new(_names.pop_back(), role))
+func _hire(role: String) -> Dictionary:
+	members.append(_new(_name(), role))
+	return members[-1]
+
+func _name() -> String:
+	var used := members.map(func(m: Dictionary) -> String: return m.name)
+	_names = _names.filter(func(n: String) -> bool: return not n in used)
+	return _names.pop_back() if not _names.is_empty() else "新兵"
+
+## 关在敌人那里的陌生人，救出来就跟着你们干
+func stranger() -> Dictionary:
+	return _new(_name(), _missing())
+
+## 队里缺什么人就来什么人
+func _missing() -> String:
+	var have := alive().map(func(m: Dictionary) -> String: return m.role)
+	for r: String in ["medic", "engineer", "assault", "sniper"]:
+		if not r in have:
+			return r
+	return "assault"
 
 # ---------- 联机：真人与队员 ----------
 
-const SENT := ["diff", "gun", "stage", "maps", "captain", "members", "recruits", "humans", "perks", "log", "over", "won"]
+const SENT := ["diff", "gun", "stage", "now", "cards", "due", "stock", "captain", "members", "recruits", "humans", "perks", "log", "over", "won"]
 
 ## 发给其他人看的一份（不含身份）
 func dump() -> Dictionary:
@@ -110,40 +158,127 @@ static func label(m: Dictionary) -> String:
 	return m.name + ("（%s）" % m.by if m.by != "" else "")
 
 func kind() -> String:
-	return STAGES[stage]
+	return now.kind
 
 func map_id() -> String:
-	return maps[stage]
+	return now.map
 
 func alive() -> Array:
 	return members.filter(func(m: Dictionary) -> bool: return m.alive)
 
+## 没赶上撤离、落在敌人手里的人
+func captives() -> Array:
+	return members.filter(func(m: Dictionary) -> bool: return not m.alive and m.died.get("left", false))
+
 func has(p: String) -> bool:
 	return p in perks
 
-## 三个没拿过的强化
+## 越往后敌人越强：第一关 0，最后一关 2
+func heat() -> float:
+	return stage * 0.5
+
+# ---------- 路线 ----------
+
+## 发下一关的路线卡：一张稳，一张险。only_map 不为空时两张都在这张图（第一关用已经载入的）
+func deal(only_map := "") -> void:
+	var maps: Array = GameMap.LIST.map(func(m: Dictionary) -> String: return m.id)
+	maps.shuffle()
+	if not now.is_empty():                   # 尽量换个地方
+		maps.erase(now.map)
+		maps.append(now.map)
+	if stage >= LENGTH - 1:
+		cards = [{kind = "hq", map = maps[0], intel = "", gifts = []}]
+		return
+	var pool := ["raid", "hold", "bomb", "ambush", "loot", "rescue"]
+	if alive().size() >= MATES:
+		pool.erase("rescue")
+	pool.erase(now.get("kind", ""))
+	pool.shuffle()
+	if not captives().is_empty() and "rescue" in pool:       # 有自己人在他们手里，总有一张是去救他
+		pool.erase("rescue")
+		pool.insert(randi() % 2, "rescue")
+	cards = []
+	for i in 2:
+		var k: String = pool[i]
+		var c := {kind = k, map = only_map if only_map != "" else maps[i], intel = "", gifts = ["person" if k == "rescue" else "perk"]}
+		if i == 1:
+			var l: Array = INTEL.keys().filter(func(x: String) -> bool: return INTEL[x].risk == 1 and not (x == "fast" and k in ["hold", "ambush"]))
+			c.intel = l.pick_random()
+			c.gifts.append(_gift(c.gifts))
+		elif k not in ["hold", "ambush"] and randf() < 0.5:
+			c.intel = "calm"
+		if k == "rescue":
+			var cap := captives()
+			c.who = cap[0].name if not cap.is_empty() else ""
+		cards.append(c)
+	cards.shuffle()
+
+## 再加一样什么奖励
+func _gift(have: Array) -> String:
+	var l := []
+	if not "perk" in have and not offers().is_empty():
+		l.append("perk")
+	if not "supply" in have:
+		l.append("supply")
+	if not "recruit" in have and alive().size() + int("person" in have) < MATES:
+		l.append("recruit")
+	return l.pick_random() if not l.is_empty() else ""
+
+## 走哪条路。peek 只是先看着（还能改），牌留着
+func choose(i: int, peek := false) -> void:
+	now = cards[clampi(i, 0, cards.size() - 1)].duplicate(true)
+	if not peek:
+		cards = []
+
+## 三个没拿过的强化。已经走了某种打法，就至少有一样是同一路的
 func offers() -> Array:
 	var l: Array = PERKS.keys().filter(func(p: String) -> bool: return not p in perks)
 	l.shuffle()
-	return l.slice(0, 3)
+	var out := l.slice(0, 3)
+	if not perks.is_empty():
+		var mine: Array = perks.map(func(p: String) -> String: return PERKS[p].style)
+		var same := l.filter(func(p: String) -> bool: return PERKS[p].style in mine)
+		if not same.is_empty() and not out.any(func(p: String) -> bool: return p in same):
+			out[0] = same[0]
+	return out
 
 func take(p: String) -> void:
-	if p in perks:
-		return
-	perks.append(p)
-	if p == "medic":
-		_hire("medic")
+	due = false
+	if p != "" and not p in perks:
+		perks.append(p)
 
-## 一关打完：活下来的人升一级，枪法更好
-func finish(win: bool, why: String, secs: float, kills: int, lost: Array) -> void:
-	log.append({kind = kind(), map = map_id(), win = win, why = why, secs = secs, kills = kills, lost = lost})
-	if not win or stage == STAGES.size() - 1:
+## 一关打完：活下来的人升一级，发奖励，亮出下一关的路线。got 是搜刮到几箱
+func finish(win: bool, why: String, secs: float, kills: int, lost: Array, got := 1) -> void:
+	var e := {kind = kind(), map = map_id(), win = win, why = why, secs = secs, kills = kills, lost = lost, gifts = []}
+	log.append(e)
+	stock = false
+	if not win or stage >= LENGTH - 1:
 		over = true
 		won = win
 		return
-	for m: Dictionary in alive():
-		m.rank += 1
+	var medic := alive().any(func(m: Dictionary) -> bool: return m.role == "medic")
+	for m: Dictionary in alive() + [captain]:
+		if not is_same(m, captain):
+			m.rank += 1
+		m.hurt = m.saved and not medic            # 这一关被救起来过，下一关带着伤
+		m.saved = false
+	var gifts: Array = now.gifts.duplicate()
+	for i in got - 1:
+		gifts.append(_gift(gifts))
+	for p: String in gifts:
+		match p:
+			"perk":
+				due = not offers().is_empty()
+			"supply":
+				stock = true
+				for m: Dictionary in alive() + [captain]:
+					m.hurt = false
+			"recruit":
+				if alive().size() < MATES:
+					e.new = _hire(_missing()).name
+	e.gifts = gifts.filter(func(p: String) -> bool: return p != "")
 	stage += 1
+	deal()
 
 static func map_name(id: String) -> String:
 	for m: Dictionary in GameMap.LIST:
@@ -153,7 +288,10 @@ static func map_name(id: String) -> String:
 
 static func perk_text(p: String) -> String:
 	var d: Dictionary = PERKS[p]
-	return d.text % ("[" + Settings.key(d.key) + "]") if d.has("key") else d.text
+	return d.text % ("[" + Settings.key("cmd3") + "]") if d.has("uses") else d.text
+
+static func gift_text(l: Array) -> String:
+	return " + ".join(l.filter(func(p: String) -> bool: return p != "").map(func(p: String) -> String: return GIFTS[p].name))
 
 ## 地图上“出生点”这种叫法只适合对战
 static func place(n: String) -> String:
@@ -168,7 +306,7 @@ static func fate(m: Dictionary) -> String:
 	var d: Dictionary = m.died
 	var at := "第 %d 关" % (int(d.get("stage", 0)) + 1)
 	if d.get("left", false):
-		return at + "没赶上撤离，留在了" + Expedition.map_name(d.map)
+		return at + "没赶上撤离，在%s被俘" % Expedition.map_name(d.map)
 	var s := at + ("在" + place(d.place) if str(d.get("place", "")) != "" else "")
 	if str(d.get("by", "")) != "":
 		var how: String = Weapons.d(d.w).name if Weapons.DATA.has(d.w) else "爆炸"

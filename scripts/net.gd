@@ -357,26 +357,37 @@ func _set_slot(id: int, i: int) -> void:
 	p.slot = i
 	push_lobby()
 
-func vote(perk: String) -> void:
+## 投票。what 是强化的名字，或 "road0" / "road1"
+func vote(what: String) -> void:
 	if mode == Mode.HOST:
-		_vote(1, perk)
+		_vote(1, what)
 	else:
-		send(["vote", perk])
+		send(["vote", what])
 
-func _vote(id: int, perk: String) -> void:
-	if lobby.exped and lobby.started and perk in lobby.exp.get("offers", []):
-		lobby.votes[id] = perk
+func _vote(id: int, what: String) -> void:
+	if not lobby.exped or not lobby.started:
+		return
+	var road := what.begins_with("road")
+	if road and what.trim_prefix("road") in range(lobby.exp.get("cards", []).size()).map(func(i: int) -> String: return str(i)) or not road and what in lobby.exp.get("offers", []):
+		var v: Dictionary = lobby.votes.get_or_add(id, {})
+		v["road" if road else "perk"] = what
 		push_lobby()
 
-## 票数最多的强化；平票听房主的
-func winner() -> String:
+## 还差谁没投完
+func voted(id: int) -> bool:
+	var v: Dictionary = lobby.votes.get(id, {})
+	return (lobby.exp.get("offers", []).is_empty() or v.has("perk")) and (lobby.exp.get("cards", []).size() < 2 or v.has("road"))
+
+## 票数最多的；平票听房主的。kind 是 "perk" 或 "road"
+func winner(kind := "perk") -> String:
 	var n := {}
 	for id: int in lobby.votes:
-		n[lobby.votes[id]] = n.get(lobby.votes[id], 0) + 1
+		if lobby.votes[id].has(kind):
+			n[lobby.votes[id][kind]] = n.get(lobby.votes[id][kind], 0) + 1
 	if n.is_empty():
 		return ""
 	var top: int = n.values().max()
-	var mine: String = lobby.votes.get(1, "")
+	var mine: String = lobby.votes.get(1, {}).get(kind, "")
 	if n.get(mine, 0) == top:
 		return mine
 	return n.find_key(top)

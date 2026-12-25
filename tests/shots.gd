@@ -37,6 +37,9 @@ func frames(n: int) -> void:
 		await get_tree().process_frame
 
 func snap(n: String) -> void:
+	if DisplayServer.get_name() == "headless":      # 没有画面时只走一遍流程
+		print("skip ", n)
+		return
 	await RenderingServer.frame_post_draw
 	var im := get_viewport().get_texture().get_image()
 	if OS.has_feature("web"):           # 浏览器里没有磁盘：交给网页，由测试脚本取走
@@ -574,23 +577,39 @@ func set_career() -> void:
 	await frames(3)
 	await snap("c_over")
 
-## 小队远征：出发页、简报、战斗中的标记、救人、撤离、三选一、总结
+## 小队远征：出发页、每种任务的简报与局内、救人、撤离、挑强化和路线、总结
+func _freeze(g: ExpGame) -> void:         # 只看画面，别真打起来
+	for c in g.chars:
+		if c.controller is Bot:
+			c.set_process_mode(Node.PROCESS_MODE_DISABLED)
+
+func _face(c: Character, p: Vector3) -> void:
+	c.yaw = atan2(c.global_position.x - p.x, c.global_position.z - p.z)
+	c.cmd.yaw = c.yaw
+	main.pc.look = Vector2(c.yaw, -0.25)
+
 func set_exp() -> void:
+	if not only.is_empty():               # only=ambush,loot 只拍这几种任务
+		main.menu.exp.show_start()
+		await _exp_kinds(main.menu.exp.run, only)
+		return
 	main.menu.exp.show_start()
 	await frames(2)
 	await snap("exp_start")
 	var run: Expedition = main.menu.exp.run
-	run.perks = ["drone", "mortar"]
+	run.perks = ["drone", "mortar", "charge"]
+	run.captain.hurt = true
+	run.members[1].hurt = true
+	run.now = {kind = "raid", map = main.map_id, intel = "snipe", gifts = ["perk"]}
 	await main.start_exp(run)
 	var g: ExpGame = main.game
 	await frames(3)
 	await snap("exp_brief")
 	g.time_left = 0.0
 	await frames(12)
-	for c in g.chars:                 # 只看画面，别真打起来
-		if c.controller is Bot:
-			c.controller.set_script(null) if false else c.set_process_mode(Node.PROCESS_MODE_DISABLED)
-	g.scan_t = 0.0
+	_freeze(g)
+	g.gear.use(g.player, Expedition.TOOLS.find("drone"))
+	g.gear.use(g.player, Expedition.TOOLS.find("charge"))
 	await frames(6)
 	await snap("exp_raid")
 	var c: Character = g.roster[2][0]
@@ -608,17 +627,59 @@ func set_exp() -> void:
 	g.time_left = 0.0
 	await frames(6)
 	await snap("exp_pick")
-	run.take("quiet")
-	run.stage = 2
-	run.maps[2] = main.map_id
+
+func _exp_kinds(run: Expedition, kinds: Array) -> void:
+	run.perks = ["sync", "decoy", "armor"]
+	var g: ExpGame
+	for k: String in kinds:
+		if k == "hq":
+			await _exp_hq(run)
+			continue
+		run.due = false
+		run.stage = 2
+		run.now = {kind = k, map = main.map_id, intel = "" if k != "loot" else "nades", gifts = ["perk"]}
+		run.members[0].died = {left = true, map = main.map_id, stage = 0}
+		await main.start_exp(run)
+		g = main.game
+		await frames(3)
+		await snap("exp_%s_brief" % k)
+		g.time_left = 0.0
+		await frames(12)
+		_freeze(g)
+		if k == "rescue":
+			g.job.captive.yaw = atan2(-1.0, -0.6)
+			g.job.captive.cmd.yaw = g.job.captive.yaw
+		if not g.job.uses.is_empty():
+			var p: Vector3 = g.job.uses[0].pos
+			for d: Vector3 in [Vector3(1.9, 0, 0), Vector3(-1.9, 0, 0), Vector3(0, 0, 1.9), Vector3(0, 0, -1.9)]:
+				if g._clear(p + Vector3.UP, p + d + Vector3.UP):
+					g.player.global_position = p + d + Vector3.UP * 0.05
+					break
+			g.player.reset_physics_interpolation()
+			_face(g.player, p)
+			for f in g.team_chars(0):             # 别让守军挡住镜头
+				if f.global_position.distance_to(p) < 6.0:
+					f.global_position.y -= 30.0
+			Input.action_press("use")
+		elif k == "ambush":
+			g.job.gone = true
+			g.chief.global_position = g.player.global_position + g.player.aim_dir() * Vector3(1, 0, 1) * 7.0
+		await frames(10)
+		await snap("exp_%s" % k)
+		Input.action_release("use")
+
+func _exp_hq(run: Expedition) -> void:
+	run.stage = 4
+	run.now = {kind = "hq", map = main.map_id, intel = "", gifts = []}
+	run.cards = []
 	await main.start_exp(run)
-	g = main.game
+	var g: ExpGame = main.game
+	await frames(3)
+	await snap("exp_hq_brief")
 	g.time_left = 0.0
 	await frames(4)
-	g.defused(g.player)
-	for x in g.chars:
-		if x.controller is Bot:
-			x.set_process_mode(Node.PROCESS_MODE_DISABLED)
+	_freeze(g)
+	g._kill(g.chief, g.player, "r4", false, false, Vector3.FORWARD)
 	g.player.global_position = g.exit_pos
 	await frames(12)
 	await snap("exp_leave")
@@ -673,10 +734,13 @@ func set_party() -> void:
 	g.time_left = 0.0
 	await frames(6)
 	Net._vote(2, Net.lobby.exp.offers[1])
+	Net._vote(2, "road1")
 	await frames(3)
 	await snap("party_vote")
 	Net._vote(1, Net.lobby.exp.offers[1])
 	Net._vote(3, Net.lobby.exp.offers[0])
+	Net._vote(1, "road1")
+	Net._vote(3, "road0")
 	await frames(3)
 	await snap("party_vote2")
 	run.over = true

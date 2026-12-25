@@ -38,7 +38,7 @@
 - 双耳立体声：戴耳机可以听出前后、左右和上下，隔墙变闷、室内有回声、远处枪声音色不同；用音箱时可在设置里切换。
 - 打中、爆头、击杀有提示音和准星标记（可在设置里关闭）；阵亡后显示对手、武器、距离和互相造成的伤害。
 - 第一次玩可以点主菜单的“新手试玩”：一场简单的短局，边玩边提示操作。
-- “小队远征”（测试中）：四人小队连打三关，以少打多，每关之后从三样强化里挑一样。倒下的人 25 秒内能救，救不回来就不再回来。可以一个人带三名机器人，也可以 2–4 个朋友一起打。
+- “小队远征”（测试中）：四人小队连打五关，以少打多。每关之前从两条路里挑一条（突袭、死守、拆弹、伏击、搜刮、营救），每关之后挑强化，最后端掉指挥部。倒下的人 25 秒内能救，救不回来就不再回来，没赶上撤离的会被俘、以后还有机会救。可以一个人带三名机器人，也可以 2–4 个朋友一起打。
 - 每回合开始可在出生点按 `B` 购买武器、护甲、投掷物；菜单里按 `R` 重复上次购买。
 - 三张地图：沙漠小镇“赤砂小镇”，晨雾货运码头“北辰港”，夕阳下的雪山小镇“霜岭镇”。
 - 投掷物：闪光弹、烟雾弹、高爆手雷，以及能封路的燃烧瓶（进攻方）和燃烧弹（防守方）；烟雾可以把火压灭。
@@ -53,7 +53,7 @@
 1. 一人点“局域网联机 → 创建房间”，选地图、模式和机器人。第一次会弹出 Windows 防火墙提示，请允许。
 2. 同一网络的其他人打开“局域网联机”，点列表里的房间加入；搜不到时手动输入房主页面上显示的 IP。
 3. 选边、准备，房主点“开始对局”。比赛开始后仍可加入；有人离开时由机器人接替。
-4. 想一起打远征，把模式选成“小队远征”（最多 4 人），各自挑一个位置再出发；每关之后大家投票选强化。
+4. 想一起打远征，把模式选成“小队远征”（最多 4 人），各自挑一个位置再出发；每关之后大家投票选强化和下一条路。
 
 所有人的游戏版本必须一致。房主电脑运行全部规则，关闭房间后比赛结束。按 `Y` 聊天。用到的端口：UDP 24680–24684（对局）、24690–24692（搜索房间）。
 
@@ -74,8 +74,8 @@
 | Tab | 计分板 | Esc | 暂停 |
 | F1 | 队友跟我来 | F2 / F3 | 队友去 A / B 点 |
 | F4 | 队友原地防守 | F5 | 队友自由行动 |
-| 远征中 F2 | 队员去守准星指的地方 | 远征中 F3 | 呼叫迫击炮 |
-| 远征中靠近倒下的人按住 E | 救人 | | |
+| 远征中 F2 | 队员去守准星指的地方 | 远征中 F3 / B | 使用道具 / 换道具 |
+| 远征中按住 E | 救人、开补给箱、松绑 | | |
 | 阵亡后 E | 接管正在观看的机器人队友 | Y | 联机聊天 |
 
 ## 从源码运行
@@ -116,7 +116,7 @@ sh tools/web/make.sh
 | `scripts/dummy.gd` | 训练场靶子 |
 | `scripts/settings.gd` | 设置存档与按键绑定 |
 | `scripts/stats.gd`、`stats_view.gd` | 个人数据统计与赛后页面 |
-| `scripts/expedition.gd`、`exp_game.gd`、`exp_brain.gd`、`exp_state.gd`、`exp_hud.gd`、`exp_page.gd` | 小队远征：队伍与强化、关卡规则、双方行动、各台机器共用的状态、局内界面、菜单页 |
+| `scripts/expedition.gd`、`exp_game.gd`、`exp_jobs.gd`、`exp_gear.gd`、`exp_brain.gd`、`exp_state.gd`、`exp_hud.gd`、`exp_page.gd` | 小队远征：队伍与路线、关卡规则、各种任务、道具、双方行动、各台机器共用的状态、局内界面、菜单页 |
 | `scripts/career.gd`、`career_view.gd` | 生涯存档、挑战、存档码 |
 | `scripts/hints.gd` | 新手试玩的操作提示 |
 | `scripts/net.gd` | 联机：搜索房间、连接、房间状态、收发 |
@@ -144,11 +144,11 @@ godot --headless --fixed-fps 64 --path . res://tests/dm.tscn -- map=port secs=60
 godot --headless --path . res://tests/audio.tscn                   # 空间音频：录下混音结果，测量方位、遮挡、混响
 godot --headless --path . res://tests/ui.tscn                      # 菜单、改键、结算流程
 godot --headless --fixed-fps 64 --path . res://tests/squad.tscn -- map=port   # 队友沟通、跟随、回防、保枪、守包
-godot --headless --fixed-fps 64 --path . res://tests/exped.tscn                 # 小队远征的规则；加 -- flow 走一遍界面，加 -- sim=10 diff=1 让机器人自己打
+godot --headless --fixed-fps 64 --path . res://tests/exped.tscn                 # 小队远征的规则；加 -- flow 走一遍界面，加 -- sim=10 diff=1 让机器人自己打，再加 kind=ambush at=2 只打某一种任务
 godot --headless --path . res://tests/career.tscn                  # 生涯存档与挑战、新手试玩、一键重买
 godot --headless --path . res://tests/hitbox.tscn                  # 命中盒与模型是否对齐
 tests/net.sh rules 2 lag=30 jit=15 loss=0.03                       # 联机：1 房主 + 2 加入者走完整流程（可模拟延迟、抖动、丢包）
-tests/net.sh exp 2 part=1 lag=40                                   # 联机：一起打远征（part=1 救人、接管、投票、重连；part=2 后两关与总结；part=3 真打）
+tests/net.sh exp 2 part=1 lag=40                                   # 联机：一起打远征（part=1 救人、接管、投票、重连；part=2 后三关与总结；part=3 真打；part=4 营救、搜刮和道具）
 tests/net.sh late 2                                                # 联机：比赛开始后加入
 tests/net.sh rejoin 2                                              # 联机：掉线重连回原位、快速重进、移出玩家
 tests/net.sh dm 2 secs=45 map=port                                 # 联机：预测、插值、命中判定的准确度

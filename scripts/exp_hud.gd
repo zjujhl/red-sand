@@ -79,16 +79,30 @@ func _top() -> void:
 			hot = t < 40.0
 		"hold":
 			goal = "守住据点"
-			sub = "第 %d / %d 波" % [x.wave, x.waves] if x.wave > 0 else "敌人马上就到"
+			sub = "第 %d / %d 波" % [x.wave, x.waves] if x.wave > 0 else "趁现在布置"
 			if x.wave >= x.waves:
 				sub = "最后一波，还剩 %d 人" % g.alive_count(0)
 		"bomb":
 			goal = "拆掉 %s 点的炸药包" % "AB"[x.zone]
 			sub = "爆炸前拆完"
 			hot = t < 45.0
+		"ambush":
+			sub = "他马上就出发" if not x.gone else ("他在跑，快追" if x.alarmed else "他正在路上")
+			hot = x.gone and t < 12.0
+		"loot":
+			sub = "拿到一箱就能走"
+			hot = t < 40.0
+		"rescue":
+			goal = "救出 %s" % _who(x.captive) if x.captive >= 0 else goal
+			sub = "人关在 %s 点" % "AB"[x.zone]
+			hot = t < 40.0
+		"hq":
+			goal = "击毙指挥官"
+			sub = "指挥官在 A 点或 B 点" if not x.chief_known else "指挥官在 %s 点一带" % "AB"[x.zone]
+			hot = t < 40.0
 	if x.phase == 1:
 		goal = "赶到撤离点"
-		sub = "到时间就不等了"
+		sub = "到时间就不等了" if x.kind != "loot" else ("已拿 %d 箱，还能再拿" % x.got if x.got < 3 else "三箱都到手了")
 		hot = t < 30.0
 	if g.state == Game.State.FREEZE:
 		hot = false
@@ -120,7 +134,7 @@ func _squad() -> void:
 		var nm := _fit(q[4] if human and not mine else q[0], 18, 118.0)
 		var w := _text(Vector2(36, y + 21), nm, 18, col if not human or mine else Color(UiKit.ACC, col.a))
 		if w < 84.0:
-			_text(Vector2(42 + w, y + 21), "（你）" if mine else Expedition.ROLES[q[1]].name, 14, Color(col, col.a * 0.6))
+			_text(Vector2(42 + w, y + 21), "（你）" if mine else Expedition.ROLES[q[1]].name + (" 带伤" if q[5] else ""), 14, Color(UiKit.BAD if q[5] else col, col.a * (0.9 if q[5] else 0.6)))
 		if up:
 			_text(Vector2(224, y + 21), str(hp), 17, UiKit.TEXT if hp > 35 else UiKit.BAD, 2)
 			draw_rect(Rect2(36, y + 29, 188, 4), Color(1, 1, 1, 0.12))
@@ -135,8 +149,21 @@ func _squad() -> void:
 		else:
 			_text(Vector2(224, y + 21), "牺牲" if q[1] not in ["lead", "recruit"] else "倒下", 15, UiKit.BAD, 2)
 		y += 44
-	if x.has("mortar"):
-		_text(Vector2(28, y + 18), "[%s] 迫击炮  还有 %d 次" % [Settings.key("cmd3"), x.shells], 16, UiKit.TEXT if x.shells > 0 else UiKit.DIM)
+	for i in x.tools.size():
+		var t: Array = x.tools[i]
+		var on: bool = i == pc.tool_i % x.tools.size()
+		var s := "%s  ×%d" % [Expedition.PERKS[t[0]].name, t[1]]
+		if t[2] > 0:
+			s += "  已放 %d" % t[2]
+		draw_rect(Rect2(24, y, 208, 26), Color(0.05, 0.05, 0.05, 0.62 if on else 0.35))
+		if on:
+			draw_rect(Rect2(24, y, 3, 26), UiKit.ACC)
+		_text(Vector2(36, y + 19), s, 16, (UiKit.TEXT if on else UiKit.DIM) if t[1] > 0 or t[2] > 0 else Color(UiKit.TEXT, 0.3))
+		if on:
+			_text(Vector2(224, y + 19), "[%s]" % Settings.key("cmd3"), 15, UiKit.ACC, 2)
+		y += 29
+	if x.tools.size() > 1:
+		_text(Vector2(36, y + 16), "[%s] 换道具" % Settings.key("buy"), 14, UiKit.DIM)
 
 ## 名字太长就截短
 func _fit(s: String, sz: int, w: float) -> String:
@@ -158,9 +185,9 @@ func _marks() -> void:
 			var a := clampf(x.scanned(e), 0.0, 1.0) * 0.9
 			draw_colored_polygon(PackedVector2Array([p + Vector2(0, -8), p + Vector2(7, 0), p + Vector2(0, 8), p + Vector2(-7, 0)]), Color(1.0, 0.25, 0.15, a * 0.8))
 			if e == ch:
-				_text(p + Vector2(0, -14), "头目", 16, Color(UiKit.BAD, a), 1)
+				_text(p + Vector2(0, -14), ch.display_name, 16, Color(UiKit.BAD, a), 1)
 	if ch and ch.alive and x.chief_known and g.spotted.get(ch, 0.0) > g.clock and not smoke and x.scanned(ch) < 0.0:
-		_mark(ch.head_pos() + Vector3.UP * 0.35, "头目", UiKit.BAD, false)
+		_mark(ch.head_pos() + Vector3.UP * 0.35, ch.display_name, UiKit.BAD, false)
 	for q: Array in x.goals():
 		_mark(q[0] + Vector3.UP * q[3], q[1], q[2])
 	for d: Array in x.downed:
@@ -220,18 +247,34 @@ func _use() -> void:
 		_text(Vector2(cx, y), "按住 [%s] 救 %s" % [Settings.key("use"), _who(n[0])], 21, UiKit.TEXT, 1)
 		_bar(Vector2(cx - 150, y + 12), 300, 9, n[3] / ExpGame.SAVE_TIME, UiKit.GOOD)
 		return
+	var q := x.near_use(c.global_position)
+	if not q.is_empty():
+		_text(Vector2(cx, y), "按住 [%s] %s" % [Settings.key("use"), q[1]], 21, UiKit.TEXT, 1)
+		_bar(Vector2(cx - 150, y + 12), 300, 9, q[3] / q[2], UiKit.GOOD)
+		return
+	if x.sync_t > 0.0:
+		_text(Vector2(cx, y), "都瞄好了，你一开枪大家同时动手  %d" % ceili(x.sync_t), 21, UiKit.ACC, 1)
+		return
 	if x.phase == 1 and c.global_position.distance_to(x.exit_pos) < ExpGame.EXIT_R:
 		var far := g.team_chars(1).filter(func(o: Character) -> bool: return o.global_position.distance_to(x.exit_pos) >= ExpGame.EXIT_R + 2.0).size()
-		_text(Vector2(cx, y), "%.1f 秒后出发" % x.exit_t if x.leaving else "等更多人到了再出发", 25, UiKit.GOOD, 1)
+		_text(Vector2(cx, y), "%.1f 秒后出发" % x.exit_t if x.leaving else ("等更多人到了再出发" if x.kind != "rescue" else "人到齐了再出发"), 25, UiKit.GOOD, 1)
 		_text(Vector2(cx, y + 28), "还有 %d 人没到。走出圈子可以等他们" % far if far > 0 else "人齐了，守住", 18, UiKit.BAD if far > 0 else UiKit.TEXT, 1)
 
 func _brief() -> void:
 	var d: Dictionary = Expedition.KINDS[x.kind]
 	var w := 760.0
 	var o := Vector2(size.x * 0.5 - w * 0.5, size.y * 0.20)
-	draw_rect(Rect2(o, Vector2(w, 158)), Color(0.05, 0.05, 0.05, 0.82))
+	var tip: Dictionary = Expedition.INTEL[x.intel]
+	var lines := []
+	if tip.text != "":
+		lines.append(["情报：%s。%s" % [tip.name, tip.text], UiKit.BAD if tip.risk else UiKit.GOOD])
+	if x.kind != "hold":
+		lines.append(["没被发现时队员不会先开枪，等你开第一枪；叫他们自由行动就不等了。", UiKit.DIM])
+	draw_rect(Rect2(o, Vector2(w, 158 + lines.size() * 28)), Color(0.05, 0.05, 0.05, 0.82))
 	draw_rect(Rect2(o, Vector2(w, 4)), UiKit.ACC)
-	_text(o + Vector2(24, 44), "第 %d 关  %s" % [x.stage + 1, d.name], 29, UiKit.TEXT)
+	_text(o + Vector2(24, 44), "第 %d / %d 关  %s" % [x.stage + 1, Expedition.LENGTH, d.name], 29, UiKit.TEXT)
 	draw_multiline_string(font, o + Vector2(24, 76), d.text, HORIZONTAL_ALIGNMENT_LEFT, w - 48, 18, 2, UiKit.DIM)
 	var k := func(a: String) -> String: return "[" + Settings.key(a) + "]"
-	_text(o + Vector2(24, 140), "指挥：%s 跟我来   %s 守准星指的地方   %s 原地防守   %s 自由行动" % [k.call("cmd1"), k.call("cmd2"), k.call("cmd4"), k.call("cmd5")], 17, UiKit.TEXT)
+	for i in lines.size():
+		_text(o + Vector2(24, 140 + i * 28), lines[i][0], 17, lines[i][1])
+	_text(o + Vector2(24, 140 + lines.size() * 28), "指挥：%s 跟我来   %s 守准星指的地方   %s 原地防守   %s 自由行动" % [k.call("cmd1"), k.call("cmd2"), k.call("cmd4"), k.call("cmd5")], 17, UiKit.TEXT)

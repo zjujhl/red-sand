@@ -33,6 +33,7 @@ r=$?
 xargs -P 2 -L 1 sh tools/release/test.sh <<'L' || r=1
 net exp 2 part=1 tag=1 lag=40 jit=15 loss=0.02
 net exp 2 part=2 tag=2 lag=40 jit=15 loss=0.02
+net exp 2 part=4 tag=4 lag=40 jit=15 loss=0.02
 L
 rm -rf "$T"
 exit $r

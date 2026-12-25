@@ -3,7 +3,7 @@ extends RefCounted
 ## 远征一关里界面与预测需要知道的一切。单机和房主从 ExpGame 取（pull），变了就发给其他人；
 ## 加入者收到后（unpack）自己接着倒计时。HUD、雷达只读这里，所以各台机器看到的一样。
 
-const SEND := ["kind", "stage", "zone", "point", "exit_pos", "phase", "alarmed", "chief_known", "chief", "wave", "waves", "cap", "exit_t", "leaving", "shells", "perks", "squad", "downed", "rings", "ready"]
+const SEND := ["kind", "stage", "zone", "point", "exit_pos", "phase", "alarmed", "chief_known", "chief", "wave", "waves", "cap", "exit_t", "leaving", "tools", "perks", "squad", "downed", "rings", "ready", "intel", "things", "uses", "got", "ends", "gone", "captive", "sync_t"]
 
 var g: Game
 var ready := false
@@ -21,13 +21,22 @@ var waves := 0
 var cap := 0.0
 var exit_t := 0.0
 var leaving := false             # 人够了，正在倒数出发
-var shells := 0
+var tools: Array = []            # 主动道具 [[名字, 还剩几次, 放好等着引爆的几个]]
+var intel := ""
+var things: Array = []           # 地上的东西 [种类, 位置, 朝向, 状态]
+var uses: Array = []             # 要按住使用键的 [位置, 说明, 要按几秒, 已按几秒, 谁在按（没有为 -1）]
+var got := 0                     # 搜到几箱
+var ends: Array = []             # 死守：下一波从哪来；伏击：通讯员要去的地方
+var gone := false                # 通讯员出发了
+var captive := -1                # 还绑着的人
+var sync_t := 0.0                # 同步开火：还等几秒
 var perks: Array = []
 var squad: Array = []            # [代号, 兵种, 角色编号（没有为 -1）, 0 在场 1 倒下 2 没了, 玩家名（机器人为空）]
 var downed: Array = []           # [角色编号, 位置, 还剩几秒, 已救几秒, 正在救他的角色编号（没有为 -1）]
 var rings: Array = []            # [位置, 半径, 颜色]
 var scans := {}                  # 无人机标出的敌人：角色编号 -> 截止时刻
 var _drawn := 0
+var _nodes := {}
 var _last: Array = []
 
 func _init(game: Game) -> void:
@@ -54,7 +63,15 @@ func pull(e: ExpGame) -> void:
 	cap = e.cap
 	exit_t = e.exit_t
 	leaving = e.leaving
-	shells = e.shells
+	tools = Expedition.TOOLS.filter(func(t: String) -> bool: return e.gear.left.has(t)).map(func(t: String) -> Array: return [t, e.gear.left[t], e.gear.charges.size() if t == "charge" else 0])
+	intel = e.intel
+	things = e.things
+	got = e.job.got
+	gone = e.job.gone
+	captive = e.job.captive.cid if e.job.captive and e.job.captive.bound else -1
+	sync_t = e.gear.mark_t
+	ends = [e.job.path[-1]] if e.kind == "ambush" else e.doors
+	uses = e.job.uses.map(func(u: Dictionary) -> Array: return [u.pos, u.text, u.need, u.k, u.by.cid if u.by else -1])
 	perks = e.run.perks
 	rings = e._rings
 	downed.clear()
@@ -68,7 +85,7 @@ func pull(e: ExpGame) -> void:
 			if is_same(e.mems[c], m):
 				at = c.cid
 		var st := 0 if at >= 0 and e.chars[at].alive else (1 if e.downed.any(func(d: Dictionary) -> bool: return is_same(d.mem, m)) else 2)
-		squad.append([m.name, m.role, at, st, e.chars[at].display_name if at >= 0 and e.chars[at].is_player else ""])
+		squad.append([m.name, m.role, at, st, e.chars[at].display_name if at >= 0 and e.chars[at].is_player else "", m.hurt])
 
 ## 变了才发。倒计时取整，免得每次都算变了
 func sync() -> void:
@@ -87,8 +104,10 @@ func pack() -> Array:
 			v = snappedf(v, 0.5)
 		elif k == "downed":
 			v = v.map(func(d: Array) -> Array: return [d[0], d[1], ceilf(d[2]), snappedf(d[3], 0.5), d[4]])
+		elif k == "uses":
+			v = v.map(func(d: Array) -> Array: return [d[0], d[1], d[2], snappedf(d[3], 0.5), d[4]])
 		elif v is Array:
-			v = v.duplicate()
+			v = v.duplicate(true)
 		out.append(v)
 	return out
 
@@ -104,6 +123,7 @@ func unpack(a: Array) -> void:
 	var was := alarmed
 	var first := not ready
 	var hold := downed
+	var held := uses
 	var c := cap
 	for i in SEND.size():
 		set(SEND[i], a[i])
@@ -117,6 +137,12 @@ func unpack(a: Array) -> void:
 					d[2] = o[2]
 				if absf(o[3] - d[3]) < 0.6:
 					d[3] = o[3]
+	for u: Array in uses:
+		for o: Array in held:
+			if o[0] == u[0] and absf(o[3] - u[3]) < 0.6:
+				u[3] = o[3]
+	for c2 in g.chars:
+		c2.bound = c2.cid == captive
 	if not first and alarmed and not was and kind != "hold" and phase == 0:
 		Sfx.ui("round_start", -12.0)
 
@@ -127,6 +153,9 @@ func tick(dt: float) -> void:
 		else:
 			d[2] = maxf(d[2] - dt, 0.0)
 			d[3] = maxf(d[3] - dt, 0.0)
+	for u: Array in uses:
+		u[3] = clampf(u[3] + (dt if u[4] >= 0 else -dt), 0.0, u[2])
+	sync_t = maxf(sync_t - dt, 0.0)
 	if leaving:
 		exit_t = maxf(exit_t - dt, 0.0)
 
@@ -157,6 +186,69 @@ func draw_rings() -> void:
 		g.add_child(m)
 		m.global_position = g.floor_at(r[0]) + Vector3.UP * 0.05
 
+## 地上的东西：补给箱、炸药、诱饵
+func draw_things() -> void:
+	var seen := {}
+	for t: Array in things:
+		var key := "%s%s" % [t[0], t[1]]
+		seen[key] = true
+		if not _nodes.has(key):
+			_nodes[key] = _thing(t)
+		if t[0] == "crate":
+			_nodes[key].get_node("lid").visible = t[3] == 0
+			_nodes[key].get_node("glow").visible = t[3] == 0
+	for key: String in _nodes.keys():
+		if not seen.has(key):
+			_nodes[key].queue_free()
+			_nodes.erase(key)
+
+func _thing(t: Array) -> Node3D:
+	var n := Node3D.new()
+	g.add_child(n)
+	n.global_position = t[1]
+	n.rotation.y = t[2]
+	match t[0]:
+		"crate":
+			_box(n, "body", Vector3(0.95, 0.44, 0.6), 0.22, Color(0.20, 0.25, 0.16))
+			_box(n, "lid", Vector3(1.0, 0.12, 0.65), 0.5, Color(0.27, 0.33, 0.20))
+			for x: float in [-0.3, 0.3]:
+				_box(n, "band", Vector3(0.07, 0.58, 0.68), 0.29, Color(0.10, 0.10, 0.09), 0.6).position.x = x
+			_box(n, "glow", Vector3(0.22, 0.13, 0.67), 0.34, UiKit.ACC, 0.0, true)
+		"charge":
+			var w := WeaponModel.create("bomb")
+			w.scale = Vector3.ONE * 0.8
+			n.add_child(w)
+			w.position.y = 0.04
+		"decoy":
+			_box(n, "body", Vector3(0.24, 0.16, 0.16), 0.08, Color(0.12, 0.13, 0.12), 0.4)
+			_box(n, "glow", Vector3(0.06, 0.05, 0.17), 0.1, UiKit.BAD, 0.0, true)
+	n.reset_physics_interpolation()
+	return n
+
+func _box(n: Node3D, id: String, size: Vector3, y: float, col: Color, metal := 0.0, glow := false) -> MeshInstance3D:
+	var m := MeshInstance3D.new()
+	m.name = id
+	m.mesh = MeshKit.bevel_box(size, 0.015)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.roughness = 0.7
+	mat.metallic = metal
+	if glow:
+		mat.emission_enabled = true
+		mat.emission = col
+		mat.emission_energy_multiplier = 1.6
+	m.material_override = mat
+	m.position.y = y
+	n.add_child(m)
+	return m
+
+## 还绑着的人，没有就是 null
+func the_captive() -> Character:
+	for c in g.chars:
+		if c.cid == captive:
+			return c
+	return null
+
 func who(cid: int) -> Character:
 	return g.chars[cid] if cid >= 0 and cid < g.chars.size() else null
 
@@ -169,6 +261,14 @@ func near_down(p: Vector3) -> Array:
 	for d: Array in downed:
 		if d[1].distance_to(p) < ExpGame.SAVE_R and (best.is_empty() or d[1].distance_to(p) < best[1].distance_to(p)):
 			best = d
+	return best
+
+## 身边有没有要按住使用键的东西
+func near_use(p: Vector3) -> Array:
+	var best := []
+	for u: Array in uses:
+		if u[0].distance_to(p) < ExpGame.SAVE_R and (best.is_empty() or u[0].distance_to(p) < best[0].distance_to(p)):
+			best = u
 	return best
 
 func down_of(c: Character) -> Array:
@@ -184,14 +284,29 @@ func scanned(c: Character) -> float:
 func goals() -> Array:
 	var out := []
 	match kind:
-		"raid":
-			if not chief_known:
+		"raid", "hq":
+			if phase == 1:
+				pass
+			elif not chief_known:
 				for z in 2:
 					out.append([g.map.site_center(z), "AB"[z], UiKit.ACC, 2.0])
 			else:
 				out.append([point, "AB"[zone], UiKit.ACC, 2.0])
 		"hold":
 			out.append([point, "据点", UiKit.BAD if cap > 0.0 else UiKit.ACC, 2.0])
+			for p: Vector3 in ends:
+				out.append([p, "来路", UiKit.BAD, 1.8])
+		"ambush":
+			if not alarmed:
+				out.append([point, "他会经过", UiKit.ACC, 1.8])
+			if not ends.is_empty():
+				out.append([ends[0], "他的终点", UiKit.BAD, 1.8])
+		"loot":
+			for u: Array in uses:
+				out.append([u[0], "补给", UiKit.ACC, 1.0])
+		"rescue":
+			for u: Array in uses:
+				out.append([u[0], "被俘的人", UiKit.ACC, 1.7])
 		"bomb":
 			if phase == 0:
 				out.append([g.bomb.get("pos", point), "炸药包", UiKit.ACC, 1.0])
@@ -199,13 +314,13 @@ func goals() -> Array:
 		out.append([exit_pos, "撤离点", UiKit.GOOD, 1.6])
 	return out
 
-const SHORT := {"据点": "守", "炸药包": "包", "撤离点": "撤"}
+const SHORT := {"据点": "守", "炸药包": "包", "撤离点": "撤", "来路": "来", "他会经过": "过", "他的终点": "终", "补给": "箱", "被俘的人": "人"}
 
 func radar() -> Array:
 	var out := goals().map(func(q: Array) -> Array: return [q[0], SHORT.get(q[1], q[1]), q[2]])
 	var ch := the_chief()
 	if chief_known and ch and ch.alive and g.spotted.get(ch, 0.0) > g.clock:
-		out.append([ch.global_position, "头目", UiKit.BAD])
+		out.append([ch.global_position, ch.display_name, UiKit.BAD])
 	for d: Array in downed:
 		out.append([d[1], "救", UiKit.BAD])
 	return out

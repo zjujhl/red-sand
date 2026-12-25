@@ -413,6 +413,7 @@ func _event(e: Array) -> void:
 		"exp":
 			xs.unpack(e[1])
 			xs.draw_rings()
+			xs.draw_things()
 		"scan":
 			for i: int in e[1]:
 				xs.scans[i] = clock + e[2]

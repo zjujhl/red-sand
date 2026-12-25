@@ -479,14 +479,14 @@ func is_frozen() -> bool:
 func team_chars(t: int, only_alive := true) -> Array[Character]:
 	var out: Array[Character] = []
 	for c in chars:
-		if c.team == t and (c.alive or not only_alive):
+		if c.team == t and not c.bound and (c.alive or not only_alive):
 			out.append(c)
 	return out
 
 func alive_count(t: int) -> int:
 	var n := 0
 	for c in chars:
-		if c.team == t and c.alive:
+		if c.team == t and c.alive and not c.bound:
 			n += 1
 	return n
 
@@ -1419,7 +1419,7 @@ func hushed(c: Character) -> bool:
 
 ## 使用键现在另有用处，不去捡地上的枪
 func use_taken(c: Character) -> bool:
-	return can_defuse(c) or xs != null and not xs.near_down(c.global_position).is_empty()
+	return can_defuse(c) or xs != null and not (xs.near_down(c.global_position).is_empty() and xs.near_use(c.global_position).is_empty())
 
 func radar_marks() -> Array:
 	return xs.radar() if xs else []

@@ -7,6 +7,8 @@ var run: Expedition
 var _pick := ""
 var _go: Button
 var _cards := {}
+var _roads: Array = []            # 路线卡的按钮
+var _road := 0
 
 func _init(menu: Menu) -> void:
 	m = menu
@@ -39,30 +41,75 @@ func _member(v: Container, x: Dictionary, text: String) -> void:
 
 func show_start(keep := false) -> void:
 	var old := run
-	if not keep or run == null:
+	if not keep or run == null or run.stage > 0 or run.cards.size() < 2:     # 打过的那一队不能接着用
 		run = Expedition.new(m.exp_map.call())
 		run.diff = old.diff if old else Settings.difficulty
 		run.gun = old.gun if old else "r4"
 	net = false
 	var v := m._panel("小队远征（测试中）")
-	_line(v, "你带三名队员，连打三关，以少打多。倒下的人 25 秒内能救，没救回来就不会再回来。每打完一关，从三样强化里挑一样。中途退出不保存。")
+	v.add_theme_constant_override("separation", 9)
+	_line(v, "你带三名队员，连打五关，以少打多，最后端掉指挥部。每关之前挑一条路：险的那条奖励多一样。倒下的人 25 秒内能救，没救回来就不会再回来。中途退出不保存。")
 	v.add_child(m._spacer(2))
 	for x: Dictionary in run.members:
 		_member(v, x, Expedition.ROLES[x.role].text)
 	v.add_child(m._spacer(2))
 	_gun_row(v)
 	m._row(v, "难度", m._choice(Expedition.DIFFS, run.diff, func(i: int) -> void: run.diff = i))
-	_next(v)
+	_line(v, "第 1 关  挑一条路", 21, UiKit.TEXT)
+	v.add_child(_road_row(run.cards, func(i: int) -> void: run.choose(i, true), run.cards.find(run.cards.filter(func(c: Dictionary) -> bool: return c.kind == run.now.kind)[0])))
 	m._start_button(v, "出发", func() -> void: m.exp_requested.emit(run))
 	v.add_child(UiKit.button("换一队人", func() -> void: show_start.call_deferred(), 17))
 
 func _gun_row(v: VBoxContainer) -> void:
 	m._row(v, "你的武器" if not Net.active() else "队长的武器", m._choice(Expedition.GUNS.map(func(g: String) -> String: return Weapons.d(g).name.get_slice(" ", 0)), Expedition.GUNS.find(run.gun), func(i: int) -> void: run.gun = Expedition.GUNS[i]))
 
-func _next(v: Container) -> void:
-	var k: Dictionary = Expedition.KINDS[run.kind()]
-	_line(v, "第 %d 关  %s  ·  %s" % [run.stage + 1, k.name, Expedition.map_name(run.map_id())], 21, UiKit.TEXT)
-	_line(v, k.text)
+## 路线卡，左右两张
+func _road_row(cards: Array, picked: Callable, cur := 0) -> Control:
+	_roads = []
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	for i in cards.size():
+		var c: Dictionary = cards[i]
+		var k: Dictionary = Expedition.KINDS[c.kind]
+		var tip: Dictionary = Expedition.INTEL[c.intel]
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_pressed = i == cur
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(0, (168 if net and Net.lobby.get("started", false) else 142) if cards.size() > 1 else 96)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.clip_contents = true
+		var box := VBoxContainer.new()
+		box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_theme_constant_override("separation", 3)
+		b.add_child(box)
+		var top := HBoxContainer.new()
+		top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_child(top)
+		var nm := UiKit.label(k.name, 21, UiKit.ACC)
+		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(nm)
+		top.add_child(UiKit.label(Expedition.map_name(c.map), 16, UiKit.TEXT))
+		var goal: String = k.goal if c.get("who", "") == "" else "把 %s 救回来" % c.who
+		for l: Array in [[goal, UiKit.TEXT], [("情报：" + tip.name + ("。" + tip.text if cards.size() < 2 else "")) if c.intel != "" else "情报：没有异常", UiKit.BAD if tip.risk else (UiKit.GOOD if c.intel != "" else UiKit.DIM)], ["奖励：" + Expedition.gift_text(c.gifts) if not c.gifts.is_empty() else k.text, UiKit.GOOD if not c.gifts.is_empty() else UiKit.DIM]]:
+			var t := UiKit.label(l[0], 16, l[1])
+			t.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+			box.add_child(t)
+		var who := UiKit.label("", 15, UiKit.GOOD)
+		who.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		box.add_child(who)
+		b.set_meta("who", who)
+		b.tooltip_text = k.text + ("\n" + tip.text if tip.text != "" else "")
+		b.pressed.connect(func() -> void:
+			Sfx.ui("ui_click", -8.0)
+			for q: Button in _roads:
+				q.button_pressed = q == b
+			picked.call(i))
+		_roads.append(b)
+		h.add_child(b)
+	return h
 
 # ---------- 联机房间 ----------
 
@@ -74,12 +121,16 @@ func room_rows(v: VBoxContainer) -> void:
 		Net.share_run()
 		Net.push_lobby.call_deferred()))
 	_gun_row(v)
+	m._row(v, "第一关", m._choice(run.cards.map(func(c: Dictionary) -> String: return "%s（%s）" % [Expedition.KINDS[c.kind].name, "稳" if Expedition.INTEL[c.intel].risk == 0 else "险，奖励多一样"]), maxi(run.cards.map(func(c: Dictionary) -> String: return c.kind).find(run.now.kind), 0), func(i: int) -> void:
+		Net.run.choose(i, true)
+		Net.share_run()
+		Net.push_lobby.call_deferred()))
 
 ## 四个位置：队长是房主，其余由朋友或机器人扮演
 func room_slots(v: VBoxContainer) -> void:
 	var lb := Net.lobby
 	var r := Expedition.from(lb.exp)
-	_line(v, "一起连打三关，没人的位置由机器人补上。倒下的人 25 秒内能救；队员死了就不会再回来，下一关只能当补充兵。", 17)
+	_line(v, "第一关 %s：%s。%s一共五关，没人的位置由机器人补上；倒下的人 25 秒内能救，救不回来下一关只能当补充兵。" % [Expedition.KINDS[r.kind()].name, Expedition.KINDS[r.kind()].goal, "情报：%s，%s" % [Expedition.INTEL[r.now.intel].name, Expedition.INTEL[r.now.intel].text] if r.now.intel != "" else ""], 17)
 	for i in 4:
 		var x: Dictionary = r.captain if i == 0 else r.members[i - 1]
 		var l: Array = lb.players.filter(func(p: Dictionary) -> bool: return p.get("slot", 0) == i)
@@ -136,16 +187,24 @@ func show_result(r: Expedition, online := false) -> void:
 	m._left.add_child(m._spacer(16))
 	var all := 0
 	for l: Dictionary in run.log:
-		m._left.add_child(UiKit.label("第 %d 关  %s" % [run.log.find(l) + 1, Expedition.KINDS[l.kind].name], 19, UiKit.TEXT))
-		var lost: String = "没有损失" if l.lost.is_empty() else "失去 " + "、".join(l.lost)
-		m._left.add_child(UiKit.label("%d 分 %02d 秒，打倒 %d 人，%s" % [int(l.secs) / 60, int(l.secs) % 60, l.kills, lost], 16, UiKit.DIM))
 		all += l.kills
+	_progress()
+	var lost: String = "没有损失" if last.lost.is_empty() else "失去 " + "、".join(last.lost)
+	var sl := m._para("%d 分 %02d 秒，打倒 %d 人，%s" % [int(last.secs) / 60, int(last.secs) % 60, last.kills, lost], 16)
+	sl.custom_minimum_size.x = 330
+	m._left.add_child(sl)
+	if not run.over and not last.gifts.is_empty():
+		var gl := m._para("得到：%s%s" % [Expedition.gift_text(last.gifts), "（%s 加入）" % last.new if last.has("new") else ""], 17, UiKit.GOOD)
+		gl.custom_minimum_size.x = 330
+		m._left.add_child(gl)
 	if not run.over:
 		for x: Dictionary in run.members:
 			if Expedition.label(x) in last.lost:
 				var fl := m._para(x.name + " " + Expedition.fate(x) + ("。下一关%s以补充兵上场。" % x.by if x.by != "" else "。"), 16, UiKit.BAD)
 				fl.custom_minimum_size.x = 330
 				m._left.add_child(fl)
+			elif x.alive and x.hurt:
+				m._left.add_child(UiKit.label("%s 带伤，下一关最多 %d 点生命" % [x.name, ExpGame.HURT_HP], 16, UiKit.ACC))
 		if net and not run.captain.alive:
 			var cl := m._para("队长 %s 没被救回来，下一关只有基本的枪。" % run.captain.by, 16, UiKit.BAD)
 			cl.custom_minimum_size.x = 330
@@ -161,57 +220,98 @@ func show_result(r: Expedition, online := false) -> void:
 			m._left.add_child(UiKit.button("结束远征，回到房间", Net.end_match, 19))
 		m._left.add_child(UiKit.button(m._leave_text(), func() -> void: m.quit_to_menu.emit(), 19))
 	_pick = ""
-	var v := m._panel("挑一样强化" if not net else "投票挑一样强化")
+	_road = 0
+	var offers: Array = Net.lobby.exp.get("offers", []) if net else (run.offers() if run.due else [])
+	var v := m._panel("准备第 %d 关" % (run.stage + 1))
+	v.add_theme_constant_override("separation", 9)
 	if net:
 		_wait = _line(v, "", 18, UiKit.ACC)
-	for p: String in (Net.lobby.exp.get("offers", []) if net else run.offers()):
+	if not offers.is_empty():
+		_line(v, "挑一样强化" if not net else "投票挑一样强化", 19, UiKit.TEXT)
+	for p: String in offers:
 		v.add_child(_card(p))
-	v.add_child(m._spacer(4))
+	_line(v, ("最后一关" if run.cards.size() < 2 else ("挑一条路" if not net else "投票选一条路")), 19, UiKit.TEXT)
+	v.add_child(_road_row(run.cards, func(i: int) -> void:
+		if net:
+			Net.vote("road%d" % i)
+			refresh()
+		else:
+			_road = i
+			_ready_go(), -1 if run.cards.size() > 1 else 0))
+	if run.cards.size() > 1:
+		_road = -1
 	var left := run.alive()
-	_line(v, "只剩你们自己了。" if left.is_empty() and net else ("还剩你一个人。" if left.is_empty() else "还在队里：%s。打过一关，枪法更准了。" % "、".join(left.map(func(x: Dictionary) -> String: return Expedition.label(x) + " " + Expedition.ROLES[x.role].name))), 17, UiKit.TEXT)
-	v.add_child(m._spacer(4))
-	_next(v)
+	_line(v, "只剩你们自己了。" if left.is_empty() and net else ("还剩你一个人。" if left.is_empty() else "还在队里：%s" % "、".join(left.map(func(x: Dictionary) -> String: return Expedition.label(x) + " " + Expedition.ROLES[x.role].name))), 16)
 	if own:
 		_gun_row(v)
-		_go = m._start_button(v, "先挑一样强化", func() -> void:
+		_go = m._start_button(v, "先挑好再出发", func() -> void:
 			if net:
 				Net.run.take(Net.winner())
+				Net.run.choose(maxi(0, int(Net.winner("road").trim_prefix("road"))))
 				Net.start_match()
 			else:
 				run.take(_pick)
+				run.choose(_road)
 				m.exp_requested.emit(run))
 		_go.disabled = true
 	refresh()
+	if not net:
+		_ready_go()
+
+func _ready_go() -> void:
+	_go.disabled = run.due and _pick == "" or _road < 0
+	_go.text = "先挑一样强化" if run.due and _pick == "" else ("再挑一条路" if _road < 0 else "出发：" + Expedition.KINDS[run.cards[_road].kind].name)
+
+## 五格进度
+func _progress() -> void:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 6)
+	for i in Expedition.LENGTH:
+		var c := VBoxContainer.new()
+		c.add_theme_constant_override("separation", 3)
+		var done: bool = i < run.log.size()
+		var col: Color = (UiKit.GOOD if run.log[i].win else UiKit.BAD) if done else (UiKit.ACC if i == run.log.size() and not run.over else Color(1, 1, 1, 0.16))
+		var bar := ColorRect.new()
+		bar.color = col
+		bar.custom_minimum_size = Vector2(61, 6)
+		c.add_child(bar)
+		var t := UiKit.label({"bomb": "拆弹", "hq": "指挥部"}.get(run.log[i].kind, Expedition.KINDS[run.log[i].kind].name) if done else ("指挥部" if i == Expedition.LENGTH - 1 else "第 %d 关" % (i + 1)), 14, UiKit.TEXT if done else UiKit.DIM)
+		c.add_child(t)
+		h.add_child(c)
+	m._left.add_child(h)
 
 ## 联机：谁投了什么、还在等谁
 func refresh() -> void:
-	if not net or _wait == null or not is_instance_valid(_wait) or not Net.active():
+	if not net or _wait == null or not is_instance_valid(_wait) or not Net.active() or run.cards.is_empty():
 		return
 	var votes: Dictionary = Net.lobby.get("votes", {})
-	for p: String in _cards:
+	var who := func(kind: String, what: String) -> String:
 		var names := []
 		for id: int in votes:
-			if votes[id] == p:
+			if votes[id].get(kind, "") == what:
 				names.append(Net.player(id).get("name", ""))
-		_cards[p].get_meta("who").text = "、".join(names)
-		_cards[p].button_pressed = votes.get(Net.my_id(), "") == p
-	var left: Array = Net.lobby.players.filter(func(p: Dictionary) -> bool: return not votes.has(p.peer)).map(func(p: Dictionary) -> String: return p.name)
-	var top := Net.winner()
+		return "、".join(names)
+	var mine: Dictionary = votes.get(Net.my_id(), {})
+	for p: String in _cards:
+		_cards[p].get_meta("who").text = who.call("perk", p)
+		_cards[p].button_pressed = mine.get("perk", "") == p
+	if _roads.size() > 1:
+		for i in _roads.size():
+			_roads[i].get_meta("who").text = who.call("road", "road%d" % i)
+			_roads[i].button_pressed = mine.get("road", "") == "road%d" % i
+	var left: Array = Net.lobby.players.filter(func(p: Dictionary) -> bool: return not Net.voted(p.peer)).map(func(p: Dictionary) -> String: return p.name)
 	if Net.is_host():
-		_go.disabled = not votes.has(1)
-		_go.text = "带上%s，出发" % _bring(top) if votes.has(1) else "先挑一样强化"
-		_wait.text = "还没选：%s" % "、".join(left) if not left.is_empty() else "都选好了。票数一样时听你的"
+		_go.disabled = not Net.voted(1)
+		_go.text = "出发：%s" % Expedition.KINDS[run.cards[maxi(0, int(Net.winner("road").trim_prefix("road")))].kind].name if Net.voted(1) else "先挑好再出发"
+		_wait.text = "还没选好：%s" % "、".join(left) if not left.is_empty() else "都选好了。票数一样时听你的"
 	else:
-		_wait.text = "先投你的一票" if not votes.has(Net.my_id()) else "等队长出发"
-
-func _bring(p: String) -> String:
-	return Expedition.PERKS[p].name if p != "medic" else "医护兵"
+		_wait.text = "先投你的票" if not Net.voted(Net.my_id()) else "等队长出发"
 
 func _card(p: String) -> Button:
 	var b := Button.new()
 	b.toggle_mode = true
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(596, 78)
+	b.custom_minimum_size = Vector2(596, 74)
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	var box := VBoxContainer.new()
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
@@ -227,7 +327,8 @@ func _card(p: String) -> Button:
 	var who := UiKit.label("", 16, UiKit.GOOD)
 	top.add_child(who)
 	b.set_meta("who", who)
-	var l := UiKit.label(Expedition.perk_text(p), 16, UiKit.TEXT)
+	top.add_child(UiKit.label("  " + Expedition.STYLES[Expedition.PERKS[p].style], 15, UiKit.DIM))
+	var l := UiKit.label(Expedition.perk_text(p), 15, UiKit.TEXT)
 	l.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	box.add_child(l)
 	b.pressed.connect(func() -> void:
@@ -239,8 +340,7 @@ func _card(p: String) -> Button:
 		_pick = p
 		for q: String in _cards:
 			_cards[q].button_pressed = q == p
-		_go.disabled = false
-		_go.text = "带上%s，出发" % _bring(p))
+		_ready_go())
 	_cards[p] = b
 	return b
 
@@ -263,6 +363,7 @@ func _summary(kills: int) -> void:
 			m._left.add_child(UiKit.label("等房主决定要不要再来一次…", 19, UiKit.DIM))
 		m._left.add_child(UiKit.button(m._leave_text(), func() -> void: m.quit_to_menu.emit()))
 	var v := m._panel("这一队人")
+	v.add_theme_constant_override("separation", 7)
 	var home := run.alive().size()
 	if not net:
 		_line(v, "%d 人出发，%d 人活着回来。全队打倒 %d 人，其中你 %d 人。" % [run.members.size(), home, kills, run.captain.kills])

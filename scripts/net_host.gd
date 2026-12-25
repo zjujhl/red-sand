@@ -125,7 +125,7 @@ func on_request(peer: int, m: Array) -> void:
 			if Net._is(m, [TYPE_INT]) and m[1] >= 0 and m[1] < game.chars.size() and c.death_t > 0.5:
 				game.take_over(c, game.chars[m[1]])
 		"order":
-			if Net._is(m, [TYPE_INT]) and m[1] >= 0 and m[1] < Game.ORDERS.size():
+			if Net._is(m, [TYPE_INT]) and m[1] >= 0 and (m[1] < Game.ORDERS.size() or game.exped and m[1] >= 10 and m[1] < 10 + Expedition.TOOLS.size()):
 				game.order(c, m[1])
 
 # ---------- 延迟补偿 ----------

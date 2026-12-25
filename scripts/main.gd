@@ -318,8 +318,10 @@ func start_exp(run: Expedition) -> void:
 
 ## 网页版：趁打这一关先下载下一张地图
 func _ahead(run: Expedition) -> void:
-	if run.stage < run.maps.size() - 1:
-		Web.ahead(run.maps[run.stage + 1])
+	if run.stage < Expedition.LENGTH - 1:          # 下一关总在另外两张图里选
+		for m: Dictionary in GameMap.LIST:
+			if m.id != run.map_id():
+				Web.ahead(m.id)
 
 ## 角色已就位：接上操作、界面
 func _enter() -> void:
@@ -517,7 +519,7 @@ func _on_over(winner_group: int, late := false) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if game.exped:
 		if Net.is_host():
-			Net.share_run([] if Net.run.over else Net.run.offers())
+			Net.share_run(Net.run.offers() if Net.run.due and not Net.run.over else [])
 			Net.push_lobby()
 		menu.exp.show_result(Net.run if Net.is_host() else (Expedition.from(Net.lobby.exp) if game.net else game.run), game.net)
 		return

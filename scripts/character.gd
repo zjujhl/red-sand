@@ -71,6 +71,7 @@ var draw_t := 0.0
 var shots := 0.0
 var spread_acc := 0.0
 var recoil := Vector2.ZERO        # 度，子弹偏移
+var bound := false                # 远征：被俘的人，双方都当他不在场
 var haste := 1.0                  # 移动加快（远征）
 var tag := 1.0                    # 中弹减速
 var blind_t := 0.0

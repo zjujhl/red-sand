@@ -165,6 +165,10 @@ func think(dt: float) -> void:
 	if target:
 		job = {}
 		_fight(dt)
+		if game.exped and brain.hushed_up(c):        # 还没被发现：只瞄着，等队长先开枪
+			_cmd.fire = false
+			_cmd.move = Vector2.ZERO
+			_nade_cd = maxf(_nade_cd, 1.0)
 	else:
 		_on_target = 0.0
 		_err_t = 0.0
@@ -183,7 +187,7 @@ func _perceive(step: float) -> void:
 	var mv := Vector2(c.velocity.x, c.velocity.z).length()
 	var react: float = REACT[lvl] * lerpf(0.52, 1.3, clampf(mv / 3.2, 0.0, 1.0))
 	for e in game.chars:
-		if not e.alive or e.team == c.team:
+		if not e.alive or e.team == c.team or e.bound:
 			vis.erase(e)
 			continue
 		var seen := false

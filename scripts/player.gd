@@ -143,7 +143,13 @@ func _unhandled_input(ev: InputEvent) -> void:
 	elif not game.free_buy() and c.alive:
 		for i in 5:
 			if ev.is_action_pressed("cmd%d" % (i + 1)):
-				game.order(c, i)
+				if i == 2 and game.xs:
+					_tool()
+				else:
+					game.order(c, i)
+		if game.xs and ev.is_action_pressed("buy") and game.xs.tools.size() > 1:
+			tool_i = (tool_i + 1) % game.xs.tools.size()
+			Sfx.ui("ui_click", -10.0)
 	if not c.alive:
 		if ev.is_action_pressed("use") and spec and _dead_t > 0.8 and game.take_over(c, spec):
 			on_spawn()
@@ -168,6 +174,15 @@ func _unhandled_input(ev: InputEvent) -> void:
 ## 换武器排进下一个 Cmd；连滚多格时从已排队的那把继续数
 func _held() -> String:
 	return _sel if _sel != "" else c.cur
+
+## 远征：用当前选中的道具
+var tool_i := 0
+func _tool() -> void:
+	var l: Array = game.xs.tools
+	if l.is_empty():
+		game.notice.emit("还没有道具，挑强化时可以拿")
+		return
+	game.order(c, 10 + Expedition.TOOLS.find(l[tool_i % l.size()][0]))
 
 func _pick(id: String) -> void:
 	if id != "" and (id != c.cur or _sel != ""):
