@@ -156,8 +156,6 @@ func _physics_process(_dt: float) -> void:
 				l.pop_front()
 	if Net.tick % 16 == 0:
 		_scores()
-		if game.state == Game.State.LIVE:
-			_sight()
 	for peer: int in live:
 		_send_events(peer)
 	_queue.clear()
@@ -235,16 +233,6 @@ func _send_snapshot(peer: int, body: PackedByteArray) -> void:
 			s.put_float(f)
 	s.put_data(body)
 	Net.post_raw(s.data_array, peer, false)
-
-## 真人看见的敌人也标到队友雷达上（机器人看见时由 Bot 标记）
-func _sight() -> void:
-	for c in game.chars:
-		if not c.alive or not c.is_player or c.blind_t > 0.6:
-			continue
-		var d := c.aim_dir()
-		for e in game.chars:
-			if e.alive and e.team != c.team and d.dot((e.chest_pos() - c.eye()).normalized()) > 0.62 and game.visible_between(c.eye(), e.chest_pos()):
-				game.mark_spotted(e)
 
 ## 新进场者需要的全部现状
 func full_state(peer: int) -> Dictionary:

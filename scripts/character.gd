@@ -664,6 +664,9 @@ func _defuse_tick(dt: float) -> void:
 	if cmd.use and team == 1 and grounded and game.can_defuse(self):
 		if defuse_t <= 0.0:
 			Sfx.at("defuse_start", global_position, 24.0)
+			game.noise(global_position, 24.0, self)
+			if not game.mirror:
+				game.brain[0].on_defuse(self)
 			game.noise(global_position, 18.0, self)
 		defuse_t += dt
 		if defuse_t >= defuse_need():

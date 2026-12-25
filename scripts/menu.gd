@@ -5,6 +5,8 @@ extends Control
 signal start_requested
 signal practice_requested
 signal dm_requested
+signal intro_requested
+signal hints_off
 signal rematch_requested
 signal page_changed(board: bool)
 signal resume_requested
@@ -59,7 +61,7 @@ func _ready() -> void:
 	m.add_child(h)
 	_left = VBoxContainer.new()
 	_left.custom_minimum_size.x = 330
-	_left.add_theme_constant_override("separation", 10)
+	_left.add_theme_constant_override("separation", 8)
 	h.add_child(_left)
 	_right = PanelContainer.new()
 	_right.custom_minimum_size.x = 640
@@ -89,11 +91,11 @@ func _spacer(px: float) -> Control:
 	c.custom_minimum_size.y = px
 	return c
 
-func _heading(t: String, sub: String) -> void:
+func _heading(t: String, sub: String, gap := 46.0) -> void:
 	_left.add_child(UiKit.label(t, 68 if mode == "main" else 46))
 	var l := UiKit.label(sub, 19, UiKit.ACC)
 	_left.add_child(l)
-	_left.add_child(_spacer(46))
+	_left.add_child(_spacer(gap))
 
 func _drop_view() -> void:
 	if _view:
@@ -107,24 +109,37 @@ func show_main() -> void:
 	_dim.visible = false
 	_clear(_left)
 	_right.visible = false
-	_heading("赤砂行动", "RED SAND  ·  5 对 5 爆破")
+	_heading("赤砂行动", "RED SAND  ·  5 对 5 爆破", 26)
+	if not Settings.intro_done:
+		_left.get_child(-1).custom_minimum_size.y = 2
+		_start_button(_left, "新手试玩  ·  边玩边学", func() -> void: intro_requested.emit()).alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_left.add_child(UiKit.button("开始对局", _show_setup, 25))
-	_left.add_child(UiKit.button("死亡竞赛", _show_dm))
-	_left.add_child(UiKit.button("联机对战" if Web.on else "局域网联机", show_lan))
-	_left.add_child(UiKit.button("训练场", _show_practice))
-	_left.add_child(UiKit.button("操作说明", _show_help))
-	_left.add_child(UiKit.button("设置", _show_settings))
-	_left.add_child(UiKit.button("素材致谢", _show_credits))
+	_left.add_child(UiKit.button("死亡竞赛", _show_dm, 20))
+	_left.add_child(UiKit.button("联机对战" if Web.on else "局域网联机", show_lan, 20))
+	_left.add_child(UiKit.button("训练场", _show_practice, 20))
+	_left.add_child(UiKit.button("生涯与挑战", _show_career, 20))
+	_left.add_child(UiKit.button("操作说明", _show_help, 20))
+	_left.add_child(UiKit.button("设置", _show_settings, 20))
 	if not Web.on:
 		_left.add_child(UiKit.button("退出游戏", func() -> void:
 			Settings.save()
-			get_tree().quit()))
+			get_tree().quit(), 20))
 	var f := Control.new()
 	f.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_left.add_child(f)
-	_left.add_child(UiKit.label(("网页版 " if Web.on else "版本 ") + str(ProjectSettings.get_setting("application/config/version")), 15, UiKit.DIM))
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 18)
+	_left.add_child(foot)
+	foot.add_child(UiKit.label(("网页版 " if Web.on else "版本 ") + str(ProjectSettings.get_setting("application/config/version")), 15, UiKit.DIM))
+	var cb := UiKit.button("素材致谢", _show_credits, 15)
+	cb.flat = true
+	cb.custom_minimum_size.y = 0
+	cb.add_theme_color_override("font_color", UiKit.DIM)
+	for k in ["normal", "hover", "pressed"]:
+		cb.add_theme_stylebox_override(k, StyleBoxEmpty.new())
+	foot.add_child(cb)
 
-func show_pause(net := false) -> void:
+func show_pause(net := false, hints := false) -> void:
 	mode = "pause"
 	visible = true
 	_dim.visible = true
@@ -134,6 +149,10 @@ func show_pause(net := false) -> void:
 	_left.add_child(UiKit.button("继续", func() -> void: resume_requested.emit(), 25))
 	_left.add_child(UiKit.button("操作说明", _show_help))
 	_left.add_child(UiKit.button("设置", _show_settings))
+	if hints:
+		_left.add_child(UiKit.button("关闭新手提示", func() -> void:
+			hints_off.emit()
+			resume_requested.emit()))
 	if net and Net.is_host():
 		if Web.on:                      # 没有自动搜房，掉线或晚来的朋友要靠新的邀请码进来
 			_left.add_child(UiKit.button("邀请朋友", _show_invite))
@@ -183,7 +202,7 @@ func _kick_button(id: int, redraw: Callable) -> Button:
 func _leave_text() -> String:
 	return "关闭房间" if Net.is_host() else "离开房间"
 
-func show_over(title: String, win: bool, draw_text: String, game: Game) -> void:
+func show_over(title: String, win: bool, draw_text: String, game: Game, lines := []) -> void:
 	mode = "over"
 	visible = true
 	_dim.visible = false
@@ -198,13 +217,17 @@ func show_over(title: String, win: bool, draw_text: String, game: Game) -> void:
 	_view.visible = false
 	_left.add_child(UiKit.label(title, 64, UiKit.GOOD if win else UiKit.BAD))
 	_left.add_child(UiKit.label(draw_text, 24))
+	for x: Array in lines:
+		var l := _para(x[0], 17, UiKit.GOOD if x[1] else UiKit.DIM)
+		l.custom_minimum_size.x = 330
+		_left.add_child(l)
 	_left.add_child(_spacer(20))
 	_left.add_child(_choice(["计分板", "我的数据"], 0, func(i: int) -> void:
 		_view.visible = i == 1
 		page_changed.emit(i == 0)))
 	_left.add_child(_spacer(20))
 	if not game.net:
-		_left.add_child(UiKit.button("再来一局", func() -> void: rematch_requested.emit(), 24))
+		_left.add_child(UiKit.button("再来一局" if not game.intro else "再试一次", func() -> void: rematch_requested.emit(), 24))
 	elif Net.is_host():
 		_left.add_child(UiKit.button("再来一局", Net.start_match, 24))
 		_left.add_child(UiKit.button("回到房间", Net.end_match))
@@ -910,6 +933,49 @@ func _show_credits() -> void:
 	r.text = t
 	v.add_child(r)
 
+# ---------- 生涯 ----------
+
+func _show_career(tab := 0, msg := "", bad := false) -> void:
+	if Career.data.is_empty():
+		Career.load_file()
+	var v := _panel("生涯与挑战")
+	_right.custom_minimum_size.x = 944
+	v.add_child(_choice(["总览", "挑战", "存档"], tab, func(i: int) -> void: _show_career.call_deferred(i)))
+	if tab < 2:
+		if Career.note != "":
+			v.add_child(_para(Career.note, 17, UiKit.ACC))
+		var view := CareerView.new()
+		v.add_child(view)
+		view.setup(tab)
+		v.add_child(UiKit.label("单机和联机的正式对局都会记录，训练场和新手试玩不算。数据只存在这台电脑上。" if tab == 0 else "三个圆点依次是铜、银、金。", 16, UiKit.DIM))
+		return
+	v.add_child(_para(("数据存在这个浏览器里，清除浏览数据就会丢失。" if Web.on else "数据存在这台电脑上，更新和重装游戏不会丢。") + "把存档码复制下来保存好，就能恢复，也能搬到别的电脑、别的浏览器，网页版和 Windows 版通用。", 18))
+	v.add_child(UiKit.button("复制存档码", func() -> void:
+		Web.copy(Career.export_code())
+		_show_career.call_deferred(2, "已复制。请粘贴到备忘录之类的地方保存。"), 20))
+	v.add_child(_spacer(8))
+	var e := _edit("", "在这里粘贴存档码（Ctrl+V）", 60000, func(_t: String) -> void: pass)
+	v.add_child(e)
+	var ask := [false]
+	var tip := _para(msg, 18, UiKit.BAD if bad else UiKit.GOOD)
+	var b := UiKit.button("恢复存档", func() -> void: pass, 20)
+	b.pressed.connect(func() -> void:
+		var r := Career.parse_code(e.text)
+		if r.has("why"):
+			ask[0] = false
+			tip.text = r.why
+			tip.add_theme_color_override("font_color", UiKit.BAD)
+		elif not ask[0] and Career.data.total.matches + Career.data.total.dm_matches > 0:
+			ask[0] = true
+			b.text = "确定恢复"
+			tip.text = "存档里有 %d 场对局，会替换掉现在的 %d 场。再点一次确定。" % [r.data.total.matches + r.data.total.dm_matches, Career.data.total.matches + Career.data.total.dm_matches]
+			tip.add_theme_color_override("font_color", UiKit.ACC)
+		else:
+			var fine := Career.replace(r.data)
+			_show_career.call_deferred(2, "已恢复。" if fine else "没能写入存档。", not fine))
+	v.add_child(b)
+	v.add_child(tip)
+
 func _show_help() -> void:
 	var v := _panel("操作说明")
 	var g := GridContainer.new()
@@ -926,3 +992,6 @@ func _show_help() -> void:
 	v.add_child(_spacer(4))
 	for t in ["跑动时射击很不准，松开方向键停稳后再开枪。", "长按扫射时枪口会按固定轨迹上抬，向下拉鼠标压枪。", "跑动有脚步声，按住 %s 静步可以不被听见。" % Settings.key("walk"), "木箱和木门可以打穿。", "霰弹枪逐发装填，装到一半也能直接开火。"]:
 		v.add_child(UiKit.label("·  " + t, 17, UiKit.DIM))
+	if mode == "main":
+		v.add_child(_spacer(2))
+		v.add_child(UiKit.button("再玩一次新手试玩" if Settings.intro_done else "新手试玩", func() -> void: intro_requested.emit(), 19))

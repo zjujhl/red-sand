@@ -37,13 +37,15 @@
 - 默认先赢 13 回合获胜，第 12 回合后攻守互换，12:12 进入加时；也可以选先赢 5、7 或 9 回合的短局。
 - 双耳立体声：戴耳机可以听出前后、左右和上下，隔墙变闷、室内有回声、远处枪声音色不同；用音箱时可在设置里切换。
 - 打中、爆头、击杀有提示音和准星标记（可在设置里关闭）；阵亡后显示对手、武器、距离和互相造成的伤害。
-- 每回合开始可在出生点按 `B` 购买武器、护甲、投掷物。
+- 第一次玩可以点主菜单的“新手试玩”：一场简单的短局，边玩边提示操作。
+- 每回合开始可在出生点按 `B` 购买武器、护甲、投掷物；菜单里按 `R` 重复上次购买。
 - 三张地图：沙漠小镇“赤砂小镇”，晨雾货运码头“北辰港”，夕阳下的雪山小镇“霜岭镇”。
 - 投掷物：闪光弹、烟雾弹、高爆手雷，以及能封路的燃烧瓶（进攻方）和燃烧弹（防守方）；烟雾可以把火压灭。
 - 可以用 F1–F5 指挥机器人队友；阵亡后可以接管还活着的队友继续打。
 - 死亡竞赛：限时 5 / 10 / 15 分钟，阵亡 2 秒后重生，武器免费且随时可换，击杀最多者获胜。
 - 训练场：弹药和资金无限，靶子可静止或移动，命中显示伤害数字。
-- 机器人有简单、普通、困难三档，会选点、集结、扔投掷物、听声、回防、拆包和存钱。
+- 机器人有简单、普通、困难三档，会选点、集结、扔投掷物、听声、回防、拆包、保枪和存钱，也会在无线电里说明打法、报敌人位置。你带炸药包时队友会跟着你。
+- “生涯与挑战”记录累计战绩、个人纪录和 20 项挑战，数据只存在本机；用存档码可以备份，或在网页版与 Windows 版之间搬运。
 
 ## 局域网联机（Windows 版）
 
@@ -110,6 +112,8 @@ sh tools/web/make.sh
 | `scripts/dummy.gd` | 训练场靶子 |
 | `scripts/settings.gd` | 设置存档与按键绑定 |
 | `scripts/stats.gd`、`stats_view.gd` | 个人数据统计与赛后页面 |
+| `scripts/career.gd`、`career_view.gd` | 生涯存档、挑战、存档码 |
+| `scripts/hints.gd` | 新手试玩的操作提示 |
 | `scripts/net.gd` | 联机：搜索房间、连接、房间状态、收发 |
 | `scripts/net_host.gd`、`net_control.gd` | 房主：执行远程玩家的命令，发送快照与事件，延迟补偿 |
 | `scripts/net_game.gd` | 加入者：本地预测与纠正、其他角色插值、播放事件 |
@@ -134,6 +138,8 @@ godot --headless --fixed-fps 64 --path . res://tests/coop.tscn -- map=port   # �
 godot --headless --fixed-fps 64 --path . res://tests/dm.tscn -- map=port secs=60     # 死亡竞赛、统计、按键绑定
 godot --headless --path . res://tests/audio.tscn                   # 空间音频：录下混音结果，测量方位、遮挡、混响
 godot --headless --path . res://tests/ui.tscn                      # 菜单、改键、结算流程
+godot --headless --fixed-fps 64 --path . res://tests/squad.tscn -- map=port   # 队友沟通、跟随、回防、保枪、守包
+godot --headless --path . res://tests/career.tscn                  # 生涯存档与挑战、新手试玩、一键重买
 godot --headless --path . res://tests/hitbox.tscn                  # 命中盒与模型是否对齐
 tests/net.sh rules 2 lag=30 jit=15 loss=0.03                       # 联机：1 房主 + 2 加入者走完整流程（可模拟延迟、抖动、丢包）
 tests/net.sh late 2                                                # 联机：比赛开始后加入

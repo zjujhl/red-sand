@@ -40,11 +40,15 @@ func _ready() -> void:
 	print("map %d ms" % (Time.get_ticks_msec() - t0))
 	game.banner.connect(func(t: String, s: String, _tm: int) -> void: print("R%d %s | %s | %.0fs | %s" % [game.round_no, t, s, game.clock - _live_start, str(game.score)]))
 	game.killed.connect(_log_kill)
+	game.bomb_event.connect(func(k: String) -> void:
+		if k == "planted":
+			print("PLANT,%d,%.0f,%d,%d" % [game.bomb.site, game.clock - _live_start, game.alive_count(0), game.alive_count(1)]))
 	game.damaged.connect(func(v: Character, _a: Character, n: int, _h: bool) -> void:
 		if not game.fires.is_empty() and game._burn.has(v) and n <= Game.FIRE_DMG:
 			_burned += n)
 	if verbose:
 		game.killed.connect(func(i: Dictionary) -> void: print("   %.0f %s -> %s [%s]%s" % [game.clock - _live_start, i.attacker.display_name if i.attacker else "-", i.victim.display_name, i.weapon, " HS" if i.head else ""]))
+		game.radio.connect(func(c: Character, t: String) -> void: print("   %.1f 〔%s %s〕%s" % [game.clock - _live_start, ["T", "CT"][c.team], c.display_name, t]))
 		game.bomb_event.connect(func(k: String) -> void: print("   %.0f bomb %s" % [game.clock - _live_start, k]))
 	await get_tree().physics_frame
 	await get_tree().physics_frame
@@ -58,6 +62,14 @@ func _log_kill(i: Dictionary) -> void:
 		return
 	var va := Vector2(a.velocity.x, a.velocity.z).length()
 	var vv: Vector2 = Vector2(v.get_meta("lastv", Vector3.ZERO).x, v.get_meta("lastv", Vector3.ZERO).z)
+	for x: Array in [[a, 1], [v, 0]]:           # 防守方守位的好坏
+		var b: Character = x[0]
+		var sp: Dictionary = game.brain[1].plan.get(b, {}).get("spot", {})
+		if b.team == 1 and game.bomb.get("state", "") != "planted" and not sp.is_empty() and sp.pos.distance_to(b.global_position) < 1.5:
+			for z in 3:
+				for k in game.map.hold_spots(z).size():
+					if game.map.hold_spots(z)[k].pos.distance_to(sp.pos) < 0.1:
+						print("SPOT,%d,%d,%d" % [z, k, x[1]])
 	var near := 0
 	for c in game.team_chars(a.team):
 		if c.global_position.distance_to(v.global_position) < 35.0 and game._clear(c.eye(), v.global_position + Vector3.UP * 1.3):

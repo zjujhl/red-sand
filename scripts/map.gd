@@ -146,6 +146,8 @@ var hold_pts := [
 	],
 ]
 
+var weak_pts := [[], [], []]      # hold_pts 里容易吃亏的守位（下标），由 tests/sim.gd 统计得出
+
 var environment: Environment
 var sun: DirectionalLight3D
 var nav_region: NavigationRegion3D
@@ -266,6 +268,10 @@ func routes(site: int) -> Array:
 func hold_spots(zone: int) -> Array:
 	return (hold_pts[zone] as Array).map(func(a: Array) -> Dictionary:
 		return {pos = _c(a[0], a[1]), look = _c(a[2], a[3]) + Vector3.UP * 1.5})
+
+
+func weak_spots(zone: int) -> Array:
+	return weak_pts[zone].map(func(i: int) -> Vector3: return _c(hold_pts[zone][i][0], hold_pts[zone][i][1]))
 
 
 func area_name(p: Vector3) -> String:

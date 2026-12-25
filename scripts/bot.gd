@@ -110,6 +110,12 @@ func on_noise(pos: Vector3, src: Character) -> void:
 	if last_enemy == null:
 		last_enemy = src
 
+## 真人队友看见了敌人
+func on_told(pos: Vector3) -> void:
+	if target == null and game.clock - noise_t > 1.0:
+		noise_pos = pos
+		noise_t = game.clock
+
 func on_threat(pos: Vector3, src: Character) -> void:
 	noise_pos = pos
 	noise_t = game.clock + 0.6
@@ -199,7 +205,7 @@ func _perceive(step: float) -> void:
 			vis[e] = was + step * rate
 			var cosd := (to / d).dot(ad)   # 正对预瞄方向时反应更快
 			if vis[e] >= react * (0.45 if game.clock - last_seen_t < 3.0 else (0.75 if cosd > 0.96 else 1.0)):
-				brain.report(e)
+				brain.report(e, c)
 				game.mark_spotted(e)
 				var s := d - (14.0 if e == target else 0.0) - (8.0 if e.defuse_t > 0.0 or e.plant_t > 0.0 else 0.0)
 				if s < bs:
@@ -619,6 +625,10 @@ func _obey(dt: float) -> bool:
 		brain.go = true
 		brain.plan[c] = {route = [], zone = brain.site}
 		return false
+	_follow(pl, dt)
+	return true
+
+func _follow(pl: Character, dt: float) -> void:
 	var a := pl.yaw + PI + (c.bot_index - 2) * 0.55
 	var spot := pl.global_position + Vector3(-sin(a), 0, -cos(a)) * (2.4 + (c.bot_index % 2) * 1.3)
 	var d := c.global_position.distance_to(pl.global_position)
@@ -628,7 +638,6 @@ func _obey(dt: float) -> bool:
 	else:
 		var y := pl.yaw + (c.bot_index - 2) * 0.7             # 停下后各看一个方向
 		_look_soft(c.eye() + Vector3(-sin(y), 0, -cos(y)) * 8.0, dt, 4.0)
-	return true
 
 var _roam := Vector3.INF
 var _roam_t := 0.0
@@ -655,10 +664,9 @@ func _obj_dm(dt: float) -> void:
 
 func _obj_t(st: String, dt: float) -> void:
 	if st == "planted":
-		if _guard.is_empty() or game.clock > _hold_until:
-			_guard = brain.free_spot(game.bomb.site, c.global_position)
-			_hold_until = game.clock + rng.randf_range(12.0, 25.0)
-		var s := {pos = _guard.pos, look = _guard.look}
+		var s: Dictionary = brain.post.get(c, {})
+		if s.is_empty():
+			s = {pos = c.global_position, look = game.map.site_center(game.bomb.site) + Vector3.UP * 1.5, bomb = false}
 		# 听到有人在拆：把火扔到炸药包上
 		if _nade_cd <= 0.0 and "molly" in c.nades and target == null and lvl > 0 and game.chars.any(func(e: Character) -> bool: return e.alive and e.team == 1 and e.defuse_t > 0.4) and _try_nade(["molly"], game.bomb.pos):
 			return
@@ -668,7 +676,19 @@ func _obj_t(st: String, dt: float) -> void:
 			if away.length() < 26.0:
 				_travel(game.map.routes(game.bomb.site)[0][0], dt)
 				return
+		if game.clock - brain.defuse_heard < 6.0 and c.global_position.distance_to(game.bomb.pos) < 26.0:
+			# 有人在拆：看得见包的转枪过去，看不见的压上去
+			var at: Vector3 = game.bomb.pos + Vector3.UP * 0.8
+			if game._clear(c.eye(), at):
+				_look_soft(at, dt, 9.0)
+			else:
+				_go(game.bomb.pos, dt, 3.0)
+				_look_soft(at, dt, 7.0)
+			return
 		_hold(s, dt)
+		return
+	if brain.escort and st == "" and not (c.bot_index == 4 and game.team_chars(0).size() > 3):
+		_follow(brain.escort, dt)
 		return
 	if st == "dropped" and brain.fetcher == c:
 		_travel(game.bomb.pos, dt, 0.4)
@@ -729,8 +749,20 @@ func _obj_ct(st: String, dt: float) -> void:
 			if bd < 30.0:
 				_travel(sp, dt)
 			return
+		if brain.phase == "save":
+			_save(dt)
+			return
+		if brain.phase == "rally" and c.defuse_t <= 0.0 and not (bd < 12.0 and game._clear(c.eye(), game.bomb.pos + Vector3.UP * 0.4)):
+			var rp: Vector3 = brain.wait_spot(c, game.bomb.site)
+			var off := Vector3(cos(c.bot_index * 2.4), 0, sin(c.bot_index * 2.4)) * 0.8
+			_hold({pos = NavigationServer3D.map_get_closest_point(c.get_world_3d().navigation_map, rp + off), look = game.map.site_center(game.bomb.site) + Vector3.UP * 1.5}, dt)
+			return
 		if brain.defuser == c:
 			if bd > 9.0 and _nade_cd <= 0.0 and bd < 28.0 and _try_nade(["smoke", "flash"], game.bomb.pos):
+				return
+			# 时间够时让掩护的人先进去两秒
+			if brain.phase == "go" and brain._phase_t < 2.0 and bd > 9.0 and game.bomb.t > need + bd / 4.0 + 6.0 and game.alive_count(1) > 1:
+				_look_ahead(dt)
 				return
 			if c.defuse_t > 0.0 or _travel(game.bomb.pos, dt, 1.0):
 				_look_soft(game.bomb.pos, dt)
@@ -744,6 +776,10 @@ func _obj_ct(st: String, dt: float) -> void:
 			# 回防时偶尔直接看包
 			if rng.randf() < 0.5:
 				_guard.look = game.bomb.pos
+		# 进点前先往守位扔闪光和手雷
+		if brain.phase == "go" and brain._phase_t < 2.5 and bd < 32.0 and bd > 10.0 and not c.nades.is_empty():
+			if job.is_empty() and _try_nade(["flash", "he", "inc"], game.map.hold_spots(game.bomb.site).pick_random().pos):
+				return
 		if _nade_cd <= 0.0 and bd < 30.0 and bd > 10.0 and _try_nade(["flash", "he"], game.bomb.pos):
 			return
 		_hold(_guard, dt)
@@ -752,17 +788,41 @@ func _obj_ct(st: String, dt: float) -> void:
 	if pl.is_empty():
 		pl = {zone = 2, spot = {}}
 		brain.plan[c] = pl
-	# 听到近处有脚步逼近自己守的方向：用燃烧弹封路
-	if _nade_cd <= 0.0 and lvl > 0 and game.clock - noise_t < 1.2 and brain.live_t > 8.0 and "inc" in c.nades:
+	# 听到近处有脚步逼近自己守的方向：用燃烧弹封路，或者扔手雷、闪光
+	if _nade_cd <= 0.0 and lvl > 0 and game.clock - noise_t < 1.2 and brain.live_t > 8.0 and not c.nades.is_empty():
 		var nd := c.global_position.distance_to(noise_pos)
-		if nd > 9.0 and nd < 24.0 and game.fires.is_empty() and rng.randf() < 0.5:
-			if _try_nade(["inc"], noise_pos.lerp(c.global_position, 0.12)):
+		if nd > 9.0 and nd < 24.0 and rng.randf() < 0.5:
+			var ids := _mix(["he", "flash"])
+			if game.fires.is_empty():
+				ids.push_front("inc")
+			if _try_nade(ids, noise_pos.lerp(c.global_position, 0.12)):
 				return
 		_nade_cd = 1.0
+	if pl.zone < 2 and game.clock < brain.fall[pl.zone]:
+		var z: int = pl.zone
+		pl.spot = {}
+		_hold({pos = brain.wait_spot(c, z), look = game.map.site_center(z) + Vector3.UP * 1.5}, dt)
+		return
 	if pl.get("spot", {}).is_empty() or game.clock > _hold_until:
 		pl.spot = brain.free_spot(pl.zone)
 		_hold_until = game.clock + rng.randf_range(16.0, 38.0)
 	_hold(pl.spot, dt)
+
+## 保枪：找离包点远、敌人不容易来的地方待着
+func _save(dt: float) -> void:
+	if _guard.get("save", false) == false:
+		var best := {}
+		var bs := -INF
+		var spots: Array = game.map.hold_spots(1 - game.bomb.site) + game.map.hold_spots(2)
+		for p: Vector3 in game.map.spawns(1):
+			spots.append({pos = p, look = game.map.site_center(game.bomb.site) + Vector3.UP * 1.5})
+		for s: Dictionary in spots:
+			var v: float = minf(s.pos.distance_to(game.bomb.pos), 45.0) - s.pos.distance_to(c.global_position) * 0.4 + rng.randf() * 6.0
+			if v > bs:
+				bs = v
+				best = s
+		_guard = {pos = best.pos, look = best.look, save = true}
+	_hold(_guard, dt)
 
 # ---------- 投掷物 ----------
 

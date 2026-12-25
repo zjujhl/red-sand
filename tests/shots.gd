@@ -517,3 +517,59 @@ func _cine(t: int) -> void:
 	cam.look_at(o + Vector3.UP * 1.42 + face * 0.55)
 	await frames(3)
 	await snap("cine_%d_close" % t)
+
+## 0.8.0：新手试玩、生涯、报点
+func set_career() -> void:
+	Settings.quality = 0                # 这里只看界面
+	Settings.render_scale = 50
+	Settings.apply()
+	Settings.intro_done = false
+	main.menu.show_main()
+	await frames(2)
+	await snap("c_main")
+	Career.load_file()
+	var d := Career.blank()
+	d.merge({streak = 2}, true)
+	d.total.merge({matches = 23, wins = 14, rounds = 260, kills = 311, deaths = 214, assists = 40, heads = 96, shots = 5200, hits = 1290, plants = 27, defuses = 9, mvps = 41, multi3 = 12, multi5 = 1, secs = 31000, hard_wins = 2, dm_matches = 5, dm_first = 1}, true)
+	d.best = {kills = 27, rating = 1.62, longest = 47.2, multi = 5, streak = 5, dm_kills = 41}
+	d.guns = {"k47": {k = 122, s = 2100, h = 560}, "r4": {k = 88, s = 1700, h = 430}, "n96": {k = 31, s = 90, h = 41}, "knife": {k = 2, s = 0, h = 2}, "he": {k = 4, s = 0, h = 0}}
+	d.maps = {"town": {n = 12, w = 8}, "port": {n = 8, w = 5}, "frost": {n = 3, w = 1}}
+	for i in 23:
+		d.last.append({map = "town", dm = false, win = i % 5 < 3, k = 12 + i % 7, d = 9, r = 0.7 + fmod(i * 0.37, 1.0)})
+	Career.data = d
+	for i in 3:
+		main.menu._show_career(i)
+		await frames(2)
+		await snap("c_career%d" % i)
+	main.start_intro()
+	await frames(12)
+	await snap("c_intro")
+	main.buy.open()
+	await frames(8)
+	await snap("c_buy")
+	main.buy.rebuy()
+	await frames(3)
+	await snap("c_buy2")
+	main.buy.close()
+	var g: Game = main.game
+	g.time_left = 0.0
+	await frames(40)
+	for x: Array in [[1, "慢慢来，这把打 A 点"], [2, "A大道，两个"], [3, "包掉在A小道，我去捡"]]:
+		g.radio.emit(g.chars[x[0]], x[1])
+	await frames(8)
+	await snap("c_live")
+	Settings.first_to = 5
+	main.start_match()
+	g = main.game
+	await frames(3)
+	g.player.kills = 21
+	g.player.deaths = 6
+	g.player.rec.dmg = 2100
+	g.player.rec.multi = [2, 3, 2, 1, 0, 1]
+	for r in 8:
+		g.history.append({team = 0, group = 0, reason = "elim", round = r + 1, kills = 2, died = false, by = []})
+	g.score = [5, 3]
+	g.state = Game.State.OVER
+	main._on_over(g.group(g.player))
+	await frames(3)
+	await snap("c_over")

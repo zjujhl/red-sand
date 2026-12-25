@@ -34,12 +34,13 @@ var net_token := ""        # 随机生成的身份，只发给所在房间的房
 var net_dm := false
 var net_bots := true
 var last_ip := ""
+var intro_done := false    # 打过新手试玩，或者早就在玩了
 
 const CROSS_COLORS: Array[Color] = [Color(0.35, 1.0, 0.45), Color(0.3, 0.95, 1.0), Color(1.0, 0.95, 0.35), Color(1.0, 0.45, 0.9), Color.WHITE]
 const SCALES: Array[int] = [50, 60, 75, 85, 100]
 const LENGTHS: Array[int] = [5, 7, 9, 13]
 const CAPS: Array[int] = [60, 120, 144, 240, 0]
-const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "headphones", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "last_ip"]
+const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "headphones", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "last_ip", "intro_done"]
 
 func _ready() -> void:
 	binds = default_binds()
@@ -50,6 +51,8 @@ func _ready() -> void:
 			if typeof(v) == typeof(get(k)):
 				set(k, v)
 		_load_binds(cf)
+		if not cf.has_section_key("s", "intro_done"):
+			intro_done = true         # 从旧版本更新上来的
 	_check()
 	if player_name == "":
 		player_name = "玩家%d" % randi_range(10, 99)

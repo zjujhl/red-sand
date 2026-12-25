@@ -54,6 +54,10 @@ class Card extends Button:
 				if id == "helmet":
 					draw_colored_polygon(PackedVector2Array([o + Vector2(-30, 20), o + Vector2(-28, 8), o + Vector2(-18, 2), o + Vector2(-8, 8), o + Vector2(-6, 20)]), col)
 
+var _again: Button
+var _now: Array = []         # 这一回合买的
+var _last: Array = []        # 最近一次买过东西的回合买的
+
 func setup(g: Game, p: PlayerControl) -> void:
 	game = g
 	pc = p
@@ -103,8 +107,17 @@ func setup(g: Game, p: PlayerControl) -> void:
 			b.pressed.connect(_buy.bind(id))
 			col.add_child(b)
 			_cards[id] = b
+	var foot := HBoxContainer.new()
+	v.add_child(foot)
 	_msg = UiKit.label("", 17, UiKit.DIM)
-	v.add_child(_msg)
+	_msg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(_msg)
+	_again = UiKit.button("", rebuy, 19)
+	foot.add_child(_again)
+	game.round_began.connect(func() -> void:
+		if not _now.is_empty():
+			_last = _now
+			_now = [])
 
 func open() -> void:
 	if not game.can_buy(pc.c):
@@ -116,6 +129,8 @@ func open() -> void:
 	if game.dm:
 		_title.text = "选择武器"
 		_msg.text = "立即换上，之后每次重生都用这套武器。" + _msg.text
+	_again.visible = not game.free_buy()
+	_again.text = "[R]  " + ("重复上次购买" if not _last.is_empty() else "一键配装")
 	pc.ui_block = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_refresh()
@@ -131,6 +146,7 @@ func _buy(id: String) -> void:
 	var r := game.buy(pc.c, id)
 	if r == "":
 		Sfx.ui("buy", -4.0)
+		_now.append(id)
 		_msg.text = ("已换上 " if game.dm else "已购买 ") + _cards[id].item
 		_msg.add_theme_color_override("font_color", UiKit.GOOD)
 		if game.dm:
@@ -141,6 +157,54 @@ func _buy(id: String) -> void:
 		_msg.text = r
 		_msg.add_theme_color_override("font_color", UiKit.BAD)
 	_refresh()
+
+func _owned(id: String) -> bool:
+	return _cards[id].state == 2
+
+## 没有买过东西时，按手头的钱给一套合适的
+func _suggest() -> Array:
+	var c := pc.c
+	var rifle := "k47" if c.team == 0 else "r4"
+	var out := []
+	var m := c.money
+	if c.weapons[0] == null:
+		for id: String in [rifle, "c9", "v10"]:
+			if m >= Weapons.d(id).price + 650:
+				out.append(id)
+				m -= Weapons.d(id).price
+				break
+	out.append_array(["helmet", "kevlar"])
+	if c.team == 1:
+		out.append("kit")
+	return out + ["smoke", "flash", "he", "molly" if c.team == 0 else "inc"] if m > 800 else out
+
+## 一键把上次买的再买一遍；已有的跳过，钱不够的跳过
+func rebuy() -> void:
+	if game.free_buy() or not game.can_buy(pc.c):
+		return
+	var c := pc.c
+	var want := _last.duplicate() if not _last.is_empty() else _suggest()
+	var got := []
+	var short := []
+	_refresh()
+	for id: String in want:
+		var w: String = {"k47": "r4", "r4": "k47", "molly": "inc", "inc": "molly", "g9": "u45", "u45": "g9"}.get(id, id)
+		if not _cards[id].visible and w != id and _cards[w].visible:      # 换边后买对应的那一件
+			id = w
+		if not _cards[id].visible or _owned(id) or id in Weapons.NADES and c.nades.count(id) >= want.count(id) or id == "kevlar" and "helmet" in got:
+			continue
+		if Weapons.DATA.has(id) and int(Weapons.d(id).slot) == Weapons.Slot.PRIMARY and c.weapons[0] != null:
+			continue
+		if game.buy(c, id) == "":
+			got.append(id)
+			_now.append(id)
+		elif id != "helmet":
+			short.append(id)
+		_refresh()
+	Sfx.ui("buy" if not got.is_empty() else "buy_fail", -4.0)
+	var names := func(a: Array) -> String: return "、".join(a.map(func(x: String) -> String: return _cards[x].item))
+	_msg.text = ("已购买 " + names.call(got) if not got.is_empty() else "没有买到新东西") + ("；钱不够买 " + names.call(short) if not short.is_empty() else "")
+	_msg.add_theme_color_override("font_color", UiKit.GOOD if not got.is_empty() else UiKit.BAD)
 
 func _shown(ci: int) -> Array:
 	return COLS[ci][1].filter(func(id: String) -> bool: return _cards[id].visible)
@@ -192,6 +256,10 @@ func _process(_dt: float) -> void:
 
 func _input(ev: InputEvent) -> void:
 	if not visible or not (ev is InputEventKey) or not ev.pressed or ev.echo:
+		return
+	if ev.physical_keycode == KEY_R and not game.free_buy():
+		get_viewport().set_input_as_handled()
+		rebuy()
 		return
 	var k: int = ev.physical_keycode - KEY_1
 	if k >= 0 and k < 9:

@@ -7,6 +7,7 @@ var pc: PlayerControl
 var hud: Hud
 var buy: BuyMenu
 var menu: Menu
+var _hints: Hints
 var menu_cam := Camera3D.new()
 var ui := CanvasLayer.new()
 var _t := 0.0
@@ -35,7 +36,13 @@ func _ready() -> void:
 	menu.start_requested.connect(func() -> void: _begin(start_match))
 	menu.practice_requested.connect(func() -> void: _begin(start_practice))
 	menu.dm_requested.connect(func() -> void: _begin(start_dm))
-	menu.rematch_requested.connect(func() -> void: _begin(start_dm if game and game.dm else start_match))
+	menu.rematch_requested.connect(func() -> void:
+		if game and game.intro:
+			start_intro()
+		else:
+			_begin(start_dm if game and game.dm else start_match))
+	menu.intro_requested.connect(start_intro)
+	menu.hints_off.connect(func() -> void: _hints.visible = false)
 	menu.page_changed.connect(func(b: bool) -> void:
 		if hud:
 			hud.board = b)
@@ -232,9 +239,13 @@ func _end_game() -> void:
 	Net.host = null
 	Net.client = null
 	_close_chat(false)
-	for n: Node in [hud, buy, pc, game]:
-		if n and is_instance_valid(n):
+	if game and game.intro and game.history.size() > 0:
+		Settings.intro_done = true
+		Settings.save()
+	for n: Variant in [hud, buy, pc, game, _hints]:
+		if is_instance_valid(n):
 			n.queue_free()
+	_hints = null
 	hud = null
 	buy = null
 	pc = null
@@ -244,6 +255,10 @@ func _end_game() -> void:
 
 func start_practice() -> void:
 	start_match("practice")
+
+func start_intro() -> void:
+	Settings.map_id = map_id          # 用已经载入的地图，点了就进
+	start_match("intro")
 
 func start_dm() -> void:
 	start_match("dm")
@@ -263,7 +278,9 @@ func start_match(kind := "") -> void:
 	game.setup(map)
 	game.map_id = map_id
 	var side := Settings.team if Settings.team < 2 else randi() % 2
-	if practice:
+	if kind == "intro":
+		game.start_intro()
+	elif practice:
 		Dummy.mode = Settings.practice_mode
 		Dummy.armored = Settings.practice_armor
 		game.start_practice(side, Settings.practice_count)
@@ -293,6 +310,13 @@ func _enter() -> void:
 	buy.setup(game, pc)
 	ui.move_child(menu, -1)
 	game.match_over.connect(_on_over)
+	if game.intro:
+		_hints = Hints.new()
+		_hints.theme = UiKit.theme()
+		_hints.process_mode = Node.PROCESS_MODE_PAUSABLE
+		ui.add_child(_hints)
+		_hints.setup(game, pc)
+		ui.move_child(menu, -1)
 	if game.dm:
 		game.notice.emit("死亡竞赛：击杀最多的人获胜，按 [%s] 随时换枪" % Settings.key("buy"))
 	elif game.player.has_bomb:
@@ -358,7 +382,7 @@ func _net_init(d: Dictionary) -> void:
 	_loading.visible = false
 	_enter()
 	if g.state == Game.State.OVER:          # 进来时比赛刚好结束
-		_on_over(d.winner)
+		_on_over(d.winner, true)
 
 func _net_back() -> void:
 	_net_gen += 1
@@ -441,17 +465,27 @@ func _close_chat(capture := true) -> void:
 		if capture:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
-func _on_over(winner_group: int) -> void:
+func _on_over(winner_group: int, late := false) -> void:
 	buy.close()
 	_close_chat(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var mine := game.group(pc.c)
+	if _hints and is_instance_valid(_hints):
+		_hints.queue_free()
+		_hints = null
+	var lines := []
+	if game.intro:
+		Settings.intro_done = true
+		Settings.save()
+		lines = [["试玩完成。点“返回主菜单 → 开始对局”，可以选地图、难度和回合数。", true]]
+	elif not late:
+		lines = Career.record(game, game.ranking()[0] == pc.c if game.dm else winner_group == mine, int(Net.lobby.get("diff", 1)) if game.net else game.difficulty)
 	if game.dm:
 		var n := game.ranking().find(pc.c) + 1
-		menu.show_over("第 %d 名" % n, n <= 3, "击杀 %d    死亡 %d" % [pc.c.kills, pc.c.deaths], game)
+		menu.show_over("第 %d 名" % n, n <= 3, "击杀 %d    死亡 %d" % [pc.c.kills, pc.c.deaths], game, lines)
 		return
 	var win := winner_group == mine
-	menu.show_over("胜利" if win else "失败", win, "%d : %d" % [game.score[mine], game.score[1 - mine]], game)
+	menu.show_over("胜利" if win else "失败", win, "%d : %d" % [game.score[mine], game.score[1 - mine]], game, lines)
 
 func _resume() -> void:
 	menu.hide_menu()
@@ -463,7 +497,7 @@ func _pause() -> void:
 	_close_chat(false)
 	get_tree().paused = not game.net        # 联机时比赛照常进行
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	menu.show_pause(game.net)
+	menu.show_pause(game.net, _hints != null and is_instance_valid(_hints) and _hints.visible)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and game and game.state != Game.State.OVER and not menu.visible and not _args.has("smoke"):

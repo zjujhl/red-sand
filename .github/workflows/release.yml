@@ -95,6 +95,10 @@ jobs:
           godot --headless --path . res://tests/ui.tscn
           godot --headless --path . res://tests/guard.tscn
           godot --headless --path . res://tests/audio.tscn
+          godot --headless --path . res://tests/career.tscn
+          godot --headless --fixed-fps 64 --path . res://tests/squad.tscn -- map=town
+          godot --headless --fixed-fps 64 --path . res://tests/squad.tscn -- map=port
+          godot --headless --fixed-fps 64 --path . res://tests/squad.tscn -- map=frost
           godot --headless --fixed-fps 64 --path . res://tests/play.tscn
       - name: 导出与打包
         if: needs.check.outputs.build == 'true'

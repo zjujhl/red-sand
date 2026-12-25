@@ -51,6 +51,7 @@ var practice := false          # 训练场：无限资金弹药，靶子会重�
 var dm := false                # 死亡竞赛：限时，阵亡后马上重生，武器自选
 var dm_points: Array[Vector3] = []
 var mirror := false            # 联机加入者：规则由房主计算，这里只负责显示与预测
+var intro := false             # 新手试玩：短局、简单机器人，不计入生涯
 var net := false               # 联机对局：不能暂停，玩家用自己的名字
 var fill := true               # 空位由机器人补上
 var _uid := 0
@@ -168,6 +169,16 @@ func start_match(player_team: int, per_team: int, diff: int, with_player := true
 			else:
 				_make_bot(c)
 	_begin(dm_minutes)
+
+## 新手试玩：和队友一起进攻，第一回合钱够买步枪、准备时间长一些
+func start_intro() -> void:
+	intro = true
+	set_length(3)
+	start_match(0, 5, 0)
+	for c in chars:
+		c.money = 4500 if c.team == 0 else 1500
+	time_left = 22.0
+	buy_left = time_left + BUY_TIME
 
 func _begin(dm_minutes: float) -> void:
 	for t in 2:
@@ -599,6 +610,8 @@ func _physics_process(dt: float) -> void:
 	if practice:
 		_practice_tick()
 		return
+	if _tick % 8 == 0:
+		_sight()
 	if dm:
 		_dm_tick(dt)
 		return
@@ -629,6 +642,22 @@ func _physics_process(dt: float) -> void:
 		_smoke_fire_tick()
 	for t in 2:
 		brain[t].tick(dt)
+
+## 真人看见的敌人：标到雷达上，也告诉队友
+func _sight() -> void:
+	for c in chars:
+		if not c.alive or not c.is_player or c.blind_t > 0.6:
+			continue
+		var d := c.aim_dir()
+		for e in chars:
+			if e.alive and e.team != c.team and d.dot((e.chest_pos() - c.eye()).normalized()) > 0.62 and visible_between(c.eye(), e.chest_pos()):
+				mark_spotted(e)
+				if dm or state != State.LIVE:
+					continue
+				brain[c.team].report(e, c)
+				for o in chars:        # 附近的机器人跟着留意那边
+					if o.alive and o.team == c.team and o.controller is Bot and o.global_position.distance_to(c.global_position) < 20.0:
+						o.controller.on_told(e.global_position)
 
 func _practice_tick() -> void:
 	if not player.alive:
@@ -699,6 +728,8 @@ func plant(c: Character) -> void:
 	_mvp_reason = "安放炸药包"
 	_bomb_sync()
 	Sfx.at("bomb_planted", p, 60.0)
+	brain[0].post = {}
+	brain[1].phase = ""
 	bomb_event.emit("planted")
 	tell("炸药包已安放在 %s 点" % ["A", "B"][bomb.site])
 	Net.skip = sk
@@ -1150,6 +1181,8 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 	killed.emit({victim = v, attacker = a, weapon = id, head = head, wall = wallbang, assist = assist})
 	if not free_buy():
 		brain[v.team].on_ally_down(v)
+		if a and a.team != v.team:
+			brain[a.team].on_enemy_down(a)
 
 ## 阵亡信息：被谁、用什么、多远打倒，以及与每个敌人的互相伤害 rows: [[cid, 你造成, 命中次数, 你受到, 命中次数]]
 func death_report(v: Character, a: Character, id: String, head: bool, wallbang: bool) -> Dictionary:
