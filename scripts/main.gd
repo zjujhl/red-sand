@@ -501,6 +501,11 @@ func _make_chat() -> LineEdit:
 func _open_chat() -> void:
 	buy.close()
 	_chat.text = ""
+	var at := 1.0 if game and game.exped else 0.81         # 远征左边一列长，聊天框放到血量上面
+	_chat.anchor_top = at
+	_chat.anchor_bottom = at
+	_chat.offset_top = -124.0 if at == 1.0 else 0.0
+	_chat.offset_bottom = _chat.offset_top + 42.0
 	_chat.visible = true
 	ui.move_child(_chat, -1)
 	Input.mouse_mode = Input.MOUSE_MODE_CONFINED_HIDDEN

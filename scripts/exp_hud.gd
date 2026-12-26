@@ -62,7 +62,7 @@ func _draw() -> void:
 	_use()
 	if not _ban.is_empty() and g.state == Game.State.LIVE:
 		var a := minf(_ban.t, 1.0)
-		var y := size.y * 0.30
+		var y := size.y * 0.35             # 让开上面的横幅
 		_text(Vector2(size.x * 0.5, y), "%s 牺牲了" % Expedition.label(_ban.m), 34, Color(UiKit.BAD, a), 1)
 		_text(Vector2(size.x * 0.5, y + 32), Expedition.fate(_ban.m), 18, Color(UiKit.TEXT, a), 1)
 
@@ -110,7 +110,7 @@ func _top() -> void:
 	draw_rect(Rect2(cx - 180, 14, 4, 62), UiKit.ACC)
 	_text(Vector2(cx - 162, 40), goal, 21, UiKit.TEXT)
 	_text(Vector2(cx - 162, 65), sub, 16, UiKit.DIM)
-	if not (x.kind == "hold" and x.wave >= x.waves):
+	if g.state != Game.State.POST and not (x.kind == "hold" and x.wave >= x.waves):       # 打完后剩下的几秒不是任务时间
 		_text(Vector2(cx + 166, 54), _clock(t), 29, UiKit.BAD if hot else UiKit.TEXT, 2)
 	if x.kind != "hold" and g.state == Game.State.LIVE:
 		_text(Vector2(cx, 98), "已经暴露" if x.alarmed else "还没被发现", 16, UiKit.BAD if x.alarmed else UiKit.GOOD, 1)
@@ -134,7 +134,7 @@ func _squad() -> void:
 		var nm := _fit(q[4] if human and not mine else q[0], 18, 118.0)
 		var w := _text(Vector2(36, y + 21), nm, 18, col if not human or mine else Color(UiKit.ACC, col.a))
 		if w < 84.0:
-			_text(Vector2(42 + w, y + 21), "（你）" if mine else Expedition.ROLES[q[1]].name + (" 带伤" if q[5] else ""), 14, Color(UiKit.BAD if q[5] else col, col.a * (0.9 if q[5] else 0.6)))
+			_text(Vector2(42 + w, y + 21), "（你）" if mine else Expedition.ROLES[q[1]].name + (" 带伤" if q[5] and up else ""), 14, Color(UiKit.BAD if q[5] else col, col.a * (0.9 if q[5] else 0.6)))
 		if up:
 			_text(Vector2(224, y + 21), str(hp), 17, UiKit.TEXT if hp > 35 else UiKit.BAD, 2)
 			draw_rect(Rect2(36, y + 29, 188, 4), Color(1, 1, 1, 0.12))
@@ -146,6 +146,8 @@ func _squad() -> void:
 					left = d[2]
 			_text(Vector2(224, y + 21), "待救 %d 秒" % ceili(left), 15, UiKit.BAD, 2)
 			_bar(Vector2(36, y + 29), 188, 4, left / ExpGame.DOWN_TIME, UiKit.BAD)
+		elif q[3] == 3:
+			_text(Vector2(224, y + 21), "已救回", 15, UiKit.GOOD, 2)
 		else:
 			_text(Vector2(224, y + 21), "牺牲" if q[1] not in ["lead", "recruit"] else "倒下", 15, UiKit.BAD, 2)
 		y += 44
@@ -243,6 +245,8 @@ func _use() -> void:
 				_bar(Vector2(cx - 150, yy + 40), 300, 9, d[3] / ExpGame.SAVE_TIME, UiKit.GOOD)
 		return
 	var n := x.near_down(c.global_position)
+	if c.defuse_t > 0.0 or g.can_defuse(c):         # 拆弹的提示占着这一行
+		y -= 58.0
 	if not n.is_empty():
 		_text(Vector2(cx, y), "按住 [%s] 救 %s" % [Settings.key("use"), _who(n[0])], 21, UiKit.TEXT, 1)
 		_bar(Vector2(cx - 150, y + 12), 300, 9, n[3] / ExpGame.SAVE_TIME, UiKit.GOOD)
@@ -252,6 +256,7 @@ func _use() -> void:
 		_text(Vector2(cx, y), "按住 [%s] %s" % [Settings.key("use"), q[1]], 21, UiKit.TEXT, 1)
 		_bar(Vector2(cx - 150, y + 12), 300, 9, q[3] / q[2], UiKit.GOOD)
 		return
+	y -= 58.0                               # 下面那一行留给“捡起”
 	if x.sync_t > 0.0:
 		_text(Vector2(cx, y), "都瞄好了，你一开枪大家同时动手  %d" % ceili(x.sync_t), 21, UiKit.ACC, 1)
 		return

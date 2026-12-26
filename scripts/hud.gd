@@ -102,6 +102,8 @@ func _process(dt: float) -> void:
 	chat = chat.filter(func(q: Dictionary) -> bool: return q.t > 0.0)
 	if not ban.is_empty():
 		ban.t += dt
+		if ban.t > 5.0 and game.state == Game.State.LIVE:     # 远征打到一半的横幅；一局打完的那条等下一回合再收
+			ban = {}
 	_feedback(dt)
 	show_score = board if game.state == Game.State.OVER else Input.is_action_pressed("score")
 	var c := pc.c
@@ -352,7 +354,7 @@ func _death(c: Character, s: Vector2) -> void:
 		_text(Vector2(o.x + 20, o.y + 60), how, 17, dc)
 		_text(Vector2(o.x + w - 18, o.y + 60), "对方剩余 生命 %d  护甲 %d" % [rep.hp, rep.armor] if rep.hp > 0 else "对方也已阵亡", 17, dc, 2)
 	else:
-		_text(Vector2(o.x + 20, o.y + 32), "你已阵亡", 23, Color(col, al))
+		_text(Vector2(o.x + 20, o.y + 32), "你倒下了" if game.exped else "你已阵亡", 23, Color(col, al))
 		_text(Vector2(o.x + 20, o.y + 60), "被自己的手雷炸到" if rep.own else {"bomb": "被炸药包炸到", "fall": "从高处坠落"}.get(rep.w, "阵亡"), 17, dc)
 	if rows.is_empty():
 		return
@@ -509,7 +511,8 @@ func _chat(s: Vector2) -> void:
 	var y := s.y * 0.60
 	if game.xs:                      # 队员和道具多的时候往下让
 		y = maxf(y, 340.0 + game.xs.squad.size() * 44 + game.xs.tools.size() * 29)
-	for q: Dictionary in chat:
+	var room := maxi(1, int((s.y - (130.0 if game.net else 88.0) - y) / 28.0) + 1)       # 别压到血量和聊天框，放不下就只留最近几句
+	for q: Dictionary in chat.slice(-room):
 		var a := clampf(q.t, 0.0, 1.0)
 		var w := _text(Vector2(30, y), q.who, 19, Color(_team_col(q.team), a))
 		var pre := "（无线电）："
@@ -591,7 +594,7 @@ func _radar(c: Character) -> void:
 	for q: Array in game.radar_marks():
 		_text(to_r.call(q[0]) + Vector2(0, 7), q[1], 19, q[2], 1)
 	var st: String = game.bomb.get("state", "")
-	if st != "" and (st == "planted" or focus.team == 0):
+	if st != "" and not game.exped and (st == "planted" or focus.team == 0):       # 远征里已经标了“包”
 		var bp: Vector2 = to_r.call(game.bomb.pos)
 		var on := fmod(game.clock, 0.8) < 0.5 or st == "dropped"
 		draw_rect(Rect2(bp - Vector2(5, 4), Vector2(10, 8)), Color(1.0, 0.25, 0.12) if on else Color(0.5, 0.1, 0.05))
