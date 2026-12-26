@@ -311,10 +311,16 @@ func _keys() -> void:
 		if g.team_chars(1).any(func(c: Character) -> bool: return not c.is_player):
 			l = [["cmd1", "跟我来"], ["cmd2", "去准星那里守着"], ["cmd4", "原地守住"], ["cmd5", "自由行动，见敌就打"]]
 		l.append(["use", "救人、拆弹、拿东西"])
-	var y := size.y * 0.5 - l.size() * 12.0
+	if l.is_empty():
+		return
+	var w := 0.0
 	for q: Array in l:
-		_text(Vector2(size.x - 24, y), q[1], 16, Color(UiKit.TEXT, 0.62), 2)
-		_text(Vector2(size.x - 32 - _w(q[1], 16), y), "[%s]" % Settings.key(q[0]), 16, Color(UiKit.ACC, 0.8), 2)
+		w = maxf(w, _w(q[1], 16) + _w("[%s]" % Settings.key(q[0]), 16) + 8.0)
+	var y := size.y * 0.5 - l.size() * 12.0
+	draw_rect(Rect2(size.x - 48 - w, y - 22, w + 24, l.size() * 24.0 + 10), Color(0.05, 0.05, 0.05, 0.55))
+	for q: Array in l:
+		_text(Vector2(size.x - 36, y), q[1], 16, Color(UiKit.TEXT, 0.9), 2)
+		_text(Vector2(size.x - 44 - _w(q[1], 16), y), "[%s]" % Settings.key(q[0]), 16, UiKit.ACC, 2)
 		y += 24
 
 func _brief() -> void:
