@@ -203,10 +203,9 @@ func _cover(text: String, can_leave := false) -> void:
 	ui.move_child(_loading, -1)
 
 func _load_with_cover(id: String) -> bool:
-	var title := ""
-	for m: Dictionary in GameMap.LIST:
-		if m.id == id:
-			title = "正在载入 " + m.name + " …"
+	var title := "正在载入 " + Towns.title(id) + " …"
+	if Towns.is_town(id):
+		title = Towns.title(id) + "\n" + Towns.note(id) + "\n正在搭建镇子 …"
 	_cover(title)
 	if not Web.has_map(id):
 		var gen := _net_gen
@@ -263,8 +262,9 @@ func start_practice() -> void:
 	start_match("practice")
 
 func start_intro() -> void:
-	Settings.map_id = map_id          # 用已经载入的地图，点了就进
-	start_match("intro")
+	if not Towns.is_town(map_id):     # 用已经载入的地图，点了就进
+		Settings.map_id = map_id
+	_begin(start_match.bind("intro"))
 
 func start_dm() -> void:
 	start_match("dm")
@@ -326,12 +326,11 @@ func _start_exp(run: Expedition) -> void:
 	_enter()
 	_ahead(run)
 
-## 网页版：趁打这一关先下载下一张地图
+## 网页版：趁打这一关先下载后面可能用到的素材
 func _ahead(run: Expedition) -> void:
-	if run.stage < Expedition.LENGTH - 1:          # 下一关总在另外两张图里选
-		for m: Dictionary in GameMap.LIST:
-			if m.id != run.map_id():
-				Web.ahead(m.id)
+	if run.stage < Expedition.LENGTH - 1:
+		for l: Dictionary in Towns.LOOKS.values():
+			Web.ahead(l.pack)
 
 ## 角色已就位：接上操作、界面
 func _enter() -> void:
@@ -385,7 +384,7 @@ func _net_begin() -> void:
 	_net_gen += 1
 	var gen := _net_gen
 	var id: String = Net.lobby.map
-	if not GameMap.LIST.any(func(m: Dictionary) -> bool: return m.id == id):
+	if not Towns.known(id):
 		_net_lost("房主选择了本机没有的地图")
 		return
 	_end_game()

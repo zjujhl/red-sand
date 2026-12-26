@@ -92,6 +92,10 @@ const WOOD_DARK := Color(0.30, 0.19, 0.11)
 const STONE := Color(0.66, 0.57, 0.46)
 const SAND := Color(0.66, 0.49, 0.32)
 
+## 每座镇子可以换自己的墙色、漆色
+var plasters := PLASTERS
+var paints := PAINTS
+
 const SIGN_RED := Color(0.60, 0.11, 0.07)
 const SIGN_BLUE := Color(0.08, 0.24, 0.44)
 ## [文字, 位置, 朝向 yaw, 字高(米), 颜色, 是否喷在地面]
@@ -147,6 +151,8 @@ var hold_pts := [
 ]
 
 var weak_pts := [[], [], []]      # hold_pts 里容易吃亏的守位（下标），由 tests/sim.gd 统计得出
+var start_pts := []                # 新镇子才有：小队可以出发的几处
+var plan: TownPlan                 # 新镇子的布局；手工图为空
 
 var environment: Environment
 var sun: DirectionalLight3D
@@ -182,8 +188,10 @@ var _rng := RandomNumberGenerator.new()
 
 # ───────────────────────── 多图接口 ─────────────────────────
 
-## id 见 LIST；未知 id 退回默认地图。
+## id 见 LIST，或者是新镇子的编号（Towns）；未知 id 退回默认地图。
 static func create(id: String) -> GameMap:
+	if Towns.is_town(id):
+		return (load(Towns.LOOKS[Towns.look_of(id)].script) as GDScript).new(id)
 	if _SCRIPTS.has(id):
 		return (load(_SCRIPTS[id]) as GDScript).new()
 	return GameMap.new()
@@ -242,6 +250,11 @@ func spawn_yaw(team: int) -> float:
 	return spawn_yaws[team]
 
 
+## 小队可以从哪几处出发；手工图没有事先排好，返回空
+func starts() -> Array[Vector3]:
+	return _path(start_pts)
+
+
 func site_at(p: Vector3) -> int:
 	for i in 2:
 		if (site_rects[i] as Rect2).has_point(Vector2(p.x, p.z)) and is_floor(int(p.x / CELL), int(p.z / CELL)):
@@ -273,6 +286,12 @@ func hold_spots(zone: int) -> Array:
 
 func weak_spots(zone: int) -> Array:
 	return weak_pts[zone].map(func(i: int) -> Vector3: return _c(hold_pts[zone][i][0], hold_pts[zone][i][1]))
+
+
+## 这里是干什么的："a"、"b" 包点，"t"、"ct" 两边的场子，其余为空。名字只给人看，判断用这个
+func area_use(p: Vector3) -> String:
+	var i := site_at(p)
+	return "ab"[i] if i >= 0 else ("t" if in_buy_zone(p, 0) else ("ct" if in_buy_zone(p, 1) else ""))
 
 
 func area_name(p: Vector3) -> String:
@@ -357,8 +376,11 @@ func _set_range(lod: int, dist: float) -> void:
 
 # ───────────────────────── 构建 ─────────────────────────
 
+var build_seed := 7177
+
+
 func build(quality: int) -> void:
-	_rng.seed = 7177
+	_rng.seed = build_seed
 	_carve()
 	_batch = MeshKit.Batch.new()
 	_setup_materials()
@@ -786,7 +808,7 @@ func _build_walls() -> void:
 		var y: float = [5.4, 6.1, 6.9, 7.6][_rng.randi() % 4] + (0.9 if edge else 0.0) + i * 0.003
 		if roofed:
 			y = 5.0 + _rng.randf() * 0.5 + i * 0.003
-		var tint: Color = PLASTERS[_rng.randi() % PLASTERS.size()]
+		var tint: Color = plasters[_rng.randi() % plasters.size()]
 		tint.a = _rng.randf_range(0.55, 1.0)
 		var bot := ROOF_Y if roofed else 0.0
 		var size := Vector3(r[2] * CELL, y - bot, r[3] * CELL)
@@ -909,7 +931,7 @@ func _dress_run(b: Dictionary, side: int, s: int, n: int, roofed: bool) -> void:
 	# 转角石
 	# 门窗
 	var slots := maxi(1, n / 2)
-	var shut: Color = PAINTS[(b.x * 7 + b.z * 3) % PAINTS.size()]
+	var shut: Color = paints[(b.x * 7 + b.z * 3) % paints.size()]
 	if level and not roofed and _rng.randf() < 0.4:
 		# 彩色墙裙：同一面墙刷半截漆，剥落由材质完成
 		var dado: Color = [Color(0.40, 0.55, 0.53), Color(0.78, 0.62, 0.36), Color(0.88, 0.83, 0.72), Color(0.62, 0.34, 0.24)][_rng.randi() % 4]
@@ -917,7 +939,7 @@ func _dress_run(b: Dictionary, side: int, s: int, n: int, roofed: bool) -> void:
 	for i in slots:
 		var t := (i + 0.5) / slots - 0.5
 		var q := p + bs.x * t * len
-		if [Vector2(32, 43.2), Vector2(48, 24.4), Vector2(36, 51.5)].any(func(g: Vector2) -> bool: return g.distance_to(Vector2(q.x, q.z)) < 1.9):
+		if bare.any(func(g: Vector2) -> bool: return g.distance_to(Vector2(q.x, q.z)) < 1.9):
 			continue
 		if signs.any(func(g: Array) -> bool: return not g[5] and Vector2(g[1].x - q.x, g[1].z - q.z).length() < 1.2 + g[3] * 0.9):
 			continue
@@ -1069,6 +1091,8 @@ func _dress_tunnel(r: Array) -> void:
 		_lamps.append(l)
 
 
+var bare := [Vector2(32, 43.2), Vector2(48, 24.4), Vector2(36, 51.5)]      # 挂毯子的墙，不开窗
+
 ## 扶壁：打断长直墙面，兼作侧身掩体。[x, z, 朝向(0北 1东 2南 3西), 高]
 var buttresses := [
 	[38, 27.0, 3, 4.6], [38, 22.6, 3, 4.6], [33, 20.6, 1, 4.4], [33, 30.6, 1, 4.4],
@@ -1085,7 +1109,7 @@ func _build_buttresses() -> void:
 			continue
 		var bs := Basis(Vector3.UP, SIDE_YAW[r[2]])
 		var o := Vector3(r[0] * CELL, 0, r[1] * CELL)
-		var col := Color(PLASTERS[int(r[1]) % PLASTERS.size()], 0.9)
+		var col := Color(plasters[int(r[1]) % plasters.size()], 0.9)
 		var st := Color(STONE, 0.0)
 		_col_box(_stone_body, o + bs * Vector3(0, hh * 0.5, 0.26), Vector3(0.95, hh, 0.52), SIDE_YAW[r[2]])
 		_part("plaster", o, bs, Vector3(0, hh * 0.5, 0.2), Vector3(0.9, hh, 0.44), col, 0.03)
@@ -1157,7 +1181,7 @@ func _build_lintels() -> void:
 		var size := Vector3(r[2] * CELL, r[5] - r[4], r[3] * CELL)
 		var ctr := Vector3((r[0] + r[2] * 0.5) * CELL, (r[4] + r[5]) * 0.5, (r[1] + r[3] * 0.5) * CELL)
 		_col_box(_stone_body, ctr, size)
-		var t: Color = PLASTERS[(int(r[0]) + int(r[1])) % PLASTERS.size()]
+		var t: Color = plasters[(int(r[0]) + int(r[1])) % plasters.size()]
 		t.a = 0.8
 		_batch.box("plaster", ctr, size, t)
 		_batch.box("plaster", ctr + Vector3(0, size.y * 0.5 + 0.06, 0), Vector3(size.x + 0.2, 0.18, size.z + 0.2), Color(STONE, 0), 0.03)
@@ -1434,12 +1458,12 @@ func _door_leaf(center: Vector3, w: float, h: float, yaw: float, col: Color) -> 
 
 func _build_props() -> void:
 	# 中门、长道门、B 门
-	_door_leaf(Vector3(37.0, 0, 20.7), 2.0, 2.95, 0.0, PAINTS[1] * 1.1)
-	_door_leaf(Vector3(41.0, 0, 20.7), 2.0, 2.95, 0.0, PAINTS[1] * 1.1)
+	_door_leaf(Vector3(37.0, 0, 20.7), 2.0, 2.95, 0.0, paints[1] * 1.1)
+	_door_leaf(Vector3(41.0, 0, 20.7), 2.0, 2.95, 0.0, paints[1] * 1.1)
 	_door_leaf(Vector3(68.45, 0, 70.9), 1.5, 2.95, 1.05, WOOD * 1.1)
 	_door_leaf(Vector3(71.3, 0, 70.4), 1.35, 2.95, 0.0, WOOD * 1.1)
-	_door_leaf(Vector3(7.0, 0, 26.6), 1.9, 2.95, 0.0, PAINTS[0])
-	_door_leaf(Vector3(11.2, 0, 26.2), 1.7, 2.95, 1.2, PAINTS[0])
+	_door_leaf(Vector3(7.0, 0, 26.6), 1.9, 2.95, 0.0, paints[0])
+	_door_leaf(Vector3(11.2, 0, 26.2), 1.7, 2.95, 1.2, paints[0])
 	# A 区
 	_crate(34.95, 6.1, 1.25, 0.06)
 	_crate(35.65, 6.05, 1.25, -0.04, 0.0, CRATE_GREEN)
@@ -1552,6 +1576,11 @@ func _build_dressing() -> void:
 		[Vector3(32.03, 2.0, 43.2), PI / 2, false, 1], [Vector3(47.97, 2.0, 24.4), -PI / 2, false, 0], [Vector3(36.03, 2.0, 51.5), PI / 2, false, 2],
 	]:
 		_rug(r[0], r[1], r[2], r[3])
+	_litter()
+
+
+## 墙根杂草、碎石
+func _litter() -> void:
 	_batch.lod = MeshKit.Batch.MICRO
 	# 墙根杂草
 	for i in 900:
@@ -1806,12 +1835,17 @@ func _terrain(radii: Array, sides: int, height: Callable, paint: Callable) -> vo
 
 
 ## 地图外的城区：贴边一圈楼房、逐渐升高的坡地老城、南面山顶要塞、东南清真寺，再远是台地。
+var outside_seed := 90210
+## 贴着场地的棕榈树：[x, z, 高]
+var edge_palms := [[13, 1, 9], [27, 9, 9.5], [13, 9, 9.0], [31.6, 21, 9.5], [14, 23, 9.0], [27.5, 33, 9.5], [1, 25, 10], [39, 26, 10], [10, 34, 9], [24.5, 25, 10]]
+
+
 func _build_outside() -> void:
 	var S := size_m()
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 90210
+	rng.seed = outside_seed
 	var ns := FastNoiseLite.new()
-	ns.seed = 5
+	ns.seed = outside_seed % 1000 - 205
 	ns.frequency = 0.012
 	ns.fractal_octaves = 4
 	var crown := Vector2(16, 214)            # 要塞所在山头
@@ -1831,7 +1865,7 @@ func _build_outside() -> void:
 			return c.lerp(Color(0.38, 0.23, 0.145), smoothstep(0.86, 0.55, up)))
 	var taken: Array[Vector3] = []           # xz + 半径
 	var put := func(id: String, x: float, z: float, yaw: float, r: float, sink := 0.0, sc := Vector3.ONE) -> void:
-		var t: Color = PLASTERS[rng.randi() % PLASTERS.size()].lerp(Color(0.80, 0.72, 0.60), rng.randf() * 0.4) * rng.randf_range(0.92, 1.10)
+		var t: Color = plasters[rng.randi() % plasters.size()].lerp(Color(0.80, 0.72, 0.60), rng.randf() * 0.4) * rng.randf_range(0.92, 1.10)
 		t.a = rng.randf_range(0.25, 1.0)
 		var low := INF
 		for k in 4:
@@ -1910,7 +1944,7 @@ func _build_outside() -> void:
 					_batch.box("metal", p + Vector3(0, 2.2 + k * 0.28, 0), Vector3(1.3 - k * 0.2, 0.03, 0.03), Color(0.35, 0.33, 0.3))
 	_roof_clutter()
 	_batch.lod = MeshKit.Batch.SOLID   # 贴着场地的棕榈树要在街面上投影
-	for p: Array in [[13, 1, 9], [27, 9, 9.5], [13, 9, 9.0], [31.6, 21, 9.5], [14, 23, 9.0], [27.5, 33, 9.5], [1, 25, 10], [39, 26, 10], [10, 34, 9], [24.5, 25, 10]]:
+	for p: Array in edge_palms:
 		_palm(Vector3(p[0] * CELL, 0, p[1] * CELL), p[2] + 1.5, false)
 	_batch.lod = MeshKit.Batch.SOLID
 

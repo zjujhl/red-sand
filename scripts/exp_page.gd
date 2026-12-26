@@ -268,7 +268,9 @@ func _road_row(cards: Array, picked: Callable, cur := 0) -> Control:
 		var nm := UiKit.label(k.name, 21, UiKit.ACC)
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(nm)
-		top.add_child(UiKit.label(Expedition.map_name(c.map), 16, UiKit.TEXT))
+		top.add_child(UiKit.label(Towns.title(c.map), 18, UiKit.TEXT))
+		if Towns.is_town(c.map):
+			box.add_child(UiKit.label(Towns.note(c.map), 15, UiKit.DIM))
 		var goal: String = k.goal if c.get("who", "") == "" else "把 %s 救回来" % c.who
 		for l: Array in [[goal, UiKit.TEXT], [("情报：" + tip.name + ("。" + tip.text if cards.size() < 2 else "")) if c.intel != "" else "情报：没有异常", UiKit.BAD if tip.risk else (UiKit.GOOD if c.intel != "" else UiKit.DIM)], ["奖励：" + Expedition.gift_text(c.gifts) if not c.gifts.is_empty() else k.text, UiKit.GOOD if not c.gifts.is_empty() else UiKit.DIM]] + _foe_lines(c):
 			var t := UiKit.label(l[0], 16, l[1])
@@ -303,7 +305,7 @@ func room_rows(v: VBoxContainer) -> void:
 	if run.cards.is_empty():
 		return
 	if run.stage > 0:
-		m._row(v, "第 %d 关" % (run.stage + 1), m._choice(run.cards.map(func(c: Dictionary) -> String: return "%s·%s" % [Expedition.KINDS[c.kind].name, Expedition.map_name(c.map)]), clampi(int(Net.winner("road").trim_prefix("road")), 0, run.cards.size() - 1), func(i: int) -> void: Net.vote("road%d" % i)))
+		m._row(v, "第 %d 关" % (run.stage + 1), m._choice(run.cards.map(func(c: Dictionary) -> String: return "%s·%s" % [Expedition.KINDS[c.kind].name, Towns.title(c.map)]), clampi(int(Net.winner("road").trim_prefix("road")), 0, run.cards.size() - 1), func(i: int) -> void: Net.vote("road%d" % i)))
 		return
 	m._row(v, "第一关", m._choice(run.cards.map(func(c: Dictionary) -> String: return "%s（%s）" % [Expedition.KINDS[c.kind].name, "稳" if Expedition.INTEL[c.intel].risk == 0 else "险，奖励多一样"]), maxi(run.cards.map(func(c: Dictionary) -> String: return c.kind).find(run.now.kind), 0), func(i: int) -> void:
 		Net.run.choose(i, true)

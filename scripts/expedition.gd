@@ -204,7 +204,7 @@ func _missing() -> String:
 
 # ---------- 联机：真人与队员 ----------
 
-const SENT := ["diff", "ladder", "daily", "practice", "retries", "stage", "now", "cards", "stock", "captain", "members", "recruits", "humans", "boss", "cuts", "log", "over", "won"]
+const SENT := ["diff", "ladder", "daily", "practice", "retries", "places", "stage", "now", "cards", "stock", "captain", "members", "recruits", "humans", "boss", "cuts", "log", "over", "won"]
 
 ## 发给其他人看的一份（不含身份）
 func dump() -> Dictionary:
@@ -270,7 +270,7 @@ static func saved(slot: String) -> Expedition:
 	if text == "":
 		return null
 	var d: Variant = str_to_var(text)
-	if not d is Dictionary or d.get("format", 0) != FORMAT or not d.get("run") is Dictionary or not d.run.has_all(SENT.filter(func(k: String) -> bool: return k not in ["ladder", "daily", "practice", "retries"])):    # 0.13 的存档没有这几样
+	if not d is Dictionary or d.get("format", 0) != FORMAT or not d.get("run") is Dictionary or not d.run.has_all(SENT.filter(func(k: String) -> bool: return k not in ["ladder", "daily", "practice", "retries", "places"])):    # 0.14 以前的存档没有这几样
 		return null
 	return from(d.run)
 
@@ -379,17 +379,37 @@ func heat() -> float:
 
 # ---------- 路线 ----------
 
-## 发下一关的路线卡：一张稳，一张险。only_map 不为空时两张都在这张图（第一关用已经载入的）
-func deal(only_map := "") -> void:
-	var maps: Array = GameMap.LIST.map(func(m: Dictionary) -> String: return m.id)
+var places := {}               # 第几关 -> 那一关两张卡各在哪
+
+## 这一关去哪：两座没去过的新镇子，外观尽量不同；一轮里最多有一张卡是手工图。
+## 第一关挑和 loaded（已经载入的图）同一套素材的，网页版不用等下载
+func _places(loaded := "") -> Array:
+	if places.has(stage):
+		return places[stage]
+	var been := []
+	for l: Array in places.values():
+		been.append_array(l)
+	var looks: Array = Towns.LOOKS.keys()
+	_mix(looks)
+	if stage == 0 and looks.any(func(l: String) -> bool: return Towns.LOOKS[l].pack == Towns.pack(loaded)):
+		looks = looks.filter(func(l: String) -> bool: return Towns.LOOKS[l].pack == Towns.pack(loaded))
+	var out := []
+	while out.size() < 2:
+		var s: int = _one(Seeds.LIST)
+		if not (been + out).any(func(id: String) -> bool: return Towns.is_town(id) and Towns.seed_of(id) == s):
+			out.append(Towns.make(s, looks[out.size() % looks.size()]))
+	if stage > 0 and stage < LENGTH - 1 and been.all(Towns.is_town) and dice.randi() % 3 == 0:
+		out[dice.randi() % 2] = _one(GameMap.LIST).id
+	places[stage] = out
+	return out
+
+## 发下一关的路线卡：一张稳，一张险
+func deal(loaded := "") -> void:
 	if daily != "":
-		_plan(maps)
+		_plan()
 		return
 	_roll("deal")
-	_mix(maps)
-	if not now.is_empty():                   # 尽量换个地方
-		maps.erase(now.map)
-		maps.append(now.map)
+	var maps := _places(loaded)
 	if stage >= LENGTH - 1:
 		cards = [{kind = "hq", map = maps[0], intel = "", gifts = [], foes = ["shield", "radio"] + (["hunter"] if hard(2) else []), cut = ""}]
 		return
@@ -401,23 +421,23 @@ func deal(only_map := "") -> void:
 	if not captives().is_empty() and "rescue" in pool:       # 有自己人在他们手里，总有一张是去救他
 		pool.erase("rescue")
 		pool.insert(dice.randi() % 2, "rescue")
-	_cards(pool, [only_map, only_map] if only_map != "" else maps)
+	_cards(pool, maps)
 
 ## 每日远征：任务按日期排好，不看前面怎么选的，所以每个人看到的路都一样
-func _plan(maps: Array) -> void:
+func _plan() -> void:
 	var at := stage
 	stage = 0
 	_roll("plan")
 	stage = at
-	_mix(maps)
 	var pool := ["raid", "hold", "bomb", "ambush", "loot"]
 	_mix(pool)
-	var m: String = maps[stage % 3]
+	_roll("place")
+	var maps := _places()
 	_roll("deal")
 	if stage >= LENGTH - 1:
-		cards = [{kind = "hq", map = m, intel = "", gifts = [], foes = ["shield", "radio"] + (["hunter"] if hard(2) else []), cut = ""}]
+		cards = [{kind = "hq", map = maps[0], intel = "", gifts = [], foes = ["shield", "radio"] + (["hunter"] if hard(2) else []), cut = ""}]
 		return
-	_cards([pool[stage * 2 % 5], pool[(stage * 2 + 1) % 5]], [m, m])
+	_cards([pool[stage * 2 % 5], pool[(stage * 2 + 1) % 5]], maps)
 
 func _cards(pool: Array, maps: Array) -> void:
 	cards = []
@@ -569,12 +589,6 @@ func finish(win: bool, why: String, secs: float, kills: int, lost: Array, got :=
 	stage += 1
 	deal()
 
-static func map_name(id: String) -> String:
-	for m: Dictionary in GameMap.LIST:
-		if m.id == id:
-			return m.name
-	return id
-
 static func perk_text(p: String) -> String:
 	var d: Dictionary = PERKS[p]
 	return d.text % ("[" + Settings.key("tool_" + p) + "]") if d.has("uses") else d.text
@@ -595,7 +609,7 @@ static func fate(m: Dictionary) -> String:
 	var d: Dictionary = m.died
 	var at := "第 %d 关" % (int(d.get("stage", 0)) + 1)
 	if d.get("left", false):
-		return at + "没赶上撤离，在%s被俘" % Expedition.map_name(d.map)
+		return at + "没赶上撤离，在%s被俘" % Towns.title(d.map)
 	var s := at + ("在" + place(d.place) if str(d.get("place", "")) != "" else "")
 	if str(d.get("by", "")) != "":
 		var how: String = Weapons.d(d.w).name if Weapons.DATA.has(d.w) else "爆炸"
