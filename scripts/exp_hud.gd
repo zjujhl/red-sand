@@ -194,7 +194,9 @@ func _squad() -> void:
 ## 按住计分板键：小队每个人的情况，和手里的强化各是什么用
 func _board() -> void:
 	var w := 860.0
-	var h := 118.0 + x.squad.size() * 38.0 + (50.0 + x.perks.size() * 30.0 if not x.perks.is_empty() else 0.0)
+	var spec: String = x.kit(pc.c)[1]
+	var sets := Expedition.sets_of(x.perks)
+	var h := 118.0 + x.squad.size() * 38.0 + (40.0 if spec != "" else 0.0) + (50.0 + (x.perks.size() + sets.size()) * 30.0 if not x.perks.is_empty() else 0.0)
 	var o := Vector2(size.x * 0.5 - w * 0.5, size.y * 0.5 - h * 0.5)
 	draw_rect(Rect2(o, Vector2(w, h)), Color(0.04, 0.04, 0.04, 0.93))
 	draw_rect(Rect2(o, Vector2(w, 4)), UiKit.ACC)
@@ -210,15 +212,21 @@ func _board() -> void:
 			draw_rect(Rect2(o.x + 12, y + 10, w - 24, 36), Color(1, 1, 1, 0.09))
 		y += 38
 		_text(Vector2(o.x + 24, y - 4), _fit(q[4] if q[4] != "" else q[0], 20, 200.0), 20, col)
-		_text(Vector2(o.x + 290, y - 4), Expedition.ROLES[q[1]].name, 18, col, 1)
+		_text(Vector2(o.x + 290, y - 4), Expedition.ROLES[q[1]].name + ("·" + Expedition.SPECS[q[6]].name if q[6] != "" else ""), 18, col, 1)
 		_text(Vector2(o.x + 440, y - 4), ("生命 %d%s" % [c.hp, "，带伤" if q[5] else ""]) if up else ["", "等着救", "牺牲" if q[1] not in ["lead", "recruit"] else "倒下", "已救回"][q[3]], 18, col if up else UiKit.BAD, 1)
 		_text(Vector2(o.x + 610, y - 4), str(c.kills) if c else "—", 20, col, 1)
 		if g.net and q[4] != "":
 			_text(Vector2(o.x + 770, y - 4), "房主" if c.peer == 1 else "%d 毫秒" % c.ping, 17, UiKit.DIM, 1)
+	if spec != "":
+		y += 44
+		_text(Vector2(o.x + 24, y), "你的专长：%s，%s" % [Expedition.SPECS[spec].name, Expedition.SPECS[spec].text], 17, UiKit.ACC)
 	if x.perks.is_empty():
 		return
-	y += 48
-	_text(Vector2(o.x + 24, y), "手里的强化", 18, UiKit.ACC)
+	y += 44
+	_text(Vector2(o.x + 24, y), "你的强化", 18, UiKit.ACC)
+	for q: Array in sets:
+		y += 30
+		_text(Vector2(o.x + 24, y), "%s凑齐 %d 样：%s" % [Expedition.STYLES[q[0]], q[1] + 2, q[2]], 16, UiKit.GOOD)
 	for p: String in x.perks:
 		y += 30
 		var n := _text(Vector2(o.x + 24, y), Expedition.PERKS[p].name, 17, UiKit.TEXT)

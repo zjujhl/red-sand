@@ -459,7 +459,7 @@ func _weapons(c: Character, s: Vector2) -> void:
 		_text(Vector2(s.x - 128, y + 38), str(it.ammo), 37, UiKit.BAD if low else UiKit.TEXT, 2)
 		_text(Vector2(s.x - 118, y + 37), "/ %d" % it.reserve, 21, UiKit.DIM)
 		if c.reload_t > 0.0:
-			var k: float = 1.0 - c.reload_t / it.data().reload
+			var k: float = 1.0 - c.reload_t / (it.data().reload * game.reload_k(c))
 			draw_rect(Rect2(s.x - 252, y + 44, 220.0 * k, 3), UiKit.ACC)
 	# 武器列表
 	var rows: Array = []

@@ -1049,7 +1049,7 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 			if near.distance_to(c.eye()) < 1.6 and near.distance_to(from) > 2.0:
 				if c.is_local():
 					Sfx.play("whiz", near, 12.0, -2.0, 0.1)
-				elif c.is_player:
+				elif c.is_player and Net.host:
 					Net.host.ev(["snd", "whiz", near, 12.0, -2.0, 0.1], c.peer)
 				elif c.controller:
 					c.controller.on_threat(sh.global_position, sh)
@@ -1445,7 +1445,15 @@ func visible_between(a: Vector3, b: Vector3) -> bool:
 
 ## 开枪声音是否被压低（远征的消音器）
 func hushed(c: Character) -> bool:
-	return xs != null and c.team == 1 and xs.has("quiet")
+	return xs != null and c.team == 1 and xs.owns(c, "quiet")
+
+## 换子弹要花平时的几成时间（远征的专长和套装）
+func reload_k(c: Character) -> float:
+	return xs.reload_k(c) if xs != null else 1.0
+
+## 敌人认出他要多花几倍时间
+func shy(_c: Character) -> float:
+	return 1.0
 
 ## 使用键现在另有用处，不去捡地上的枪
 func use_taken(c: Character) -> bool:

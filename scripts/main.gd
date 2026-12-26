@@ -409,8 +409,8 @@ func _net_begin() -> void:
 	game.add_child(h)
 	Net.host = h
 	if lb.exped:
-		(game as ExpGame).start_party(Net.run, lb.players.map(func(p: Dictionary) -> Dictionary: return {peer = p.peer, name = p.name, token = Net.token(p.peer), slot = p.slot}))
-		Net.lobby.exp = Net.run.dump()           # 谁扮演谁已经定了
+		(game as ExpGame).start_party(Net.run, lb.players.map(func(p: Dictionary) -> Dictionary: return {peer = p.peer, name = p.name, token = Net.token(p.peer), slot = p.slot, gun = p.get("gun", ""), spec = p.get("spec", "")}))
+		Net.share_run()                          # 谁扮演谁已经定了
 		Net.push_lobby()
 		_ahead(Net.run)
 	else:
@@ -532,8 +532,11 @@ func _on_over(winner_group: int, late := false) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if game.exped:
 		if Net.is_host():
-			Net.share_run(Net.run.offers() if Net.run.due and not Net.run.over else [])
+			Net.run.save(true)
+			Net.share_run()
 			Net.push_lobby()
+		elif not game.net:
+			game.run.save(false)
 		menu.exp.show_result(Net.run if Net.is_host() else (Expedition.from(Net.lobby.exp) if game.net else game.run), game.net)
 		return
 	var mine := game.group(pc.c)

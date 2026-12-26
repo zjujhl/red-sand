@@ -1,13 +1,15 @@
 class_name ExpGear
 extends RefCounted
-## 远征的主动道具：迫击炮、无人机、诱饵、遥控炸药、同步开火。每关有次数，全队共用。
+## 远征的主动道具：迫击炮、无人机、诱饵、遥控炸药、同步开火。每关有次数，每个人用自己的。
 
 const NEXT := 0.7               # 同一样道具连按两下，第二下不算
 const SYNC_T := 12.0
 const DECOY_T := 9.0
 
 var g: ExpGame
-var left := {}                   # 道具 -> 还剩几次
+var bags := {}                   # 角色编号 -> {道具 -> 还剩几次}
+var left: Dictionary:            # 队长的那一份
+	get: return bags.get(g.lead.cid, {})
 var rounds: Array = []           # 飞在路上的炮弹 [剩余秒数, 落点, 谁叫的]
 var charges: Array = []          # 放好的炸药 {pos, by}
 var decoys: Array = []           # {pos, t, by}
@@ -18,9 +20,21 @@ var _auto_t := 3.0
 
 func _init(game: ExpGame) -> void:
 	g = game
+
+## 开局每个真人发一份；没有真人时（自动测试）记在队长头上
+func fill() -> void:
+	hand(g.lead)
+	for c in g.team_chars(1, false):
+		if c.is_player:
+			hand(c)
+
+func hand(c: Character) -> void:
+	if bags.has(c.cid):                  # 掉线回来的人接着用剩下的
+		return
+	bags[c.cid] = {}
 	for t: String in Expedition.TOOLS:
-		if g.run.has(t):
-			left[t] = Expedition.PERKS[t].uses
+		if g.owns(c, t):
+			bags[c.cid][t] = Expedition.PERKS[t].uses + int(g.set_n(c, "trap") >= 2)
 
 func use(c: Character, i: int) -> void:
 	if i < 0 or i >= Expedition.TOOLS.size() or g.state != Game.State.LIVE:
@@ -31,11 +45,12 @@ func use(c: Character, i: int) -> void:
 	if id == "charge" and charges.any(_mine.bind(c)):
 		_blow(c)
 		return
-	if left.get(id, 0) <= 0:
-		g.tell("%s用完了" % Expedition.PERKS[id].name if left.has(id) else "没有可用的道具", c)
+	var bag: Dictionary = bags.get(c.cid, {})
+	if bag.get(id, 0) <= 0:
+		g.tell("%s用完了" % Expedition.PERKS[id].name if bag.has(id) else "没有可用的道具", c)
 		return
 	if call("_" + id, c):
-		left[id] -= 1
+		bag[id] -= 1
 		c.set_meta("tool_" + id, g.clock + NEXT)
 
 func _mortar(c: Character) -> bool:

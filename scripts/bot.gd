@@ -219,7 +219,7 @@ func _perceive(step: float) -> void:
 				rate *= 0.8
 			vis[e] = was + step * rate
 			var cosd := (to / d).dot(ad)   # 正对预瞄方向时反应更快
-			if vis[e] >= react * (0.45 if game.clock - last_seen_t < 3.0 else (0.75 if cosd > 0.96 else 1.0)):
+			if vis[e] >= react * game.shy(e) * (0.45 if game.clock - last_seen_t < 3.0 else (0.75 if cosd > 0.96 else 1.0)):
 				brain.report(e, c)
 				game.mark_spotted(e)
 				var s := d - (14.0 if e == target else 0.0) - (8.0 if e.defuse_t > 0.0 or e.plant_t > 0.0 else (12.0 if e.special == "radio" else 0.0))

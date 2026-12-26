@@ -3,7 +3,7 @@ extends RefCounted
 ## 远征一关里界面与预测需要知道的一切。单机和房主从 ExpGame 取（pull），变了就发给其他人；
 ## 加入者收到后（unpack）自己接着倒计时。HUD、雷达只读这里，所以各台机器看到的一样。
 
-const SEND := ["kind", "stage", "zone", "point", "exit_pos", "phase", "alarmed", "chief_known", "chief", "wave", "waves", "cap", "exit_t", "leaving", "tools", "perks", "squad", "downed", "rings", "ready", "intel", "things", "uses", "got", "ends", "gone", "captive", "sync_t", "call", "lasers", "boss", "boss_k", "bare", "from", "foes", "cuts"]
+const SEND := ["kind", "stage", "zone", "point", "exit_pos", "phase", "alarmed", "chief_known", "chief", "wave", "waves", "cap", "exit_t", "leaving", "bags", "kits", "squad", "downed", "rings", "ready", "intel", "things", "uses", "got", "ends", "gone", "captive", "sync_t", "call", "lasers", "boss", "boss_k", "bare", "from", "foes", "cuts"]
 
 var g: Game
 var ready := false
@@ -21,7 +21,9 @@ var waves := 0
 var cap := 0.0
 var exit_t := 0.0
 var leaving := false             # 人够了，正在倒数出发
-var tools: Array = []            # 主动道具 [[名字, 还剩几次, 放好等着引爆的几个]]
+var bags := {}                   # 每个真人的主动道具：角色编号 -> [[名字, 还剩几次]]
+var tools: Array:                # 自己的那一份
+	get: return bags.get(g.player.cid, []) if g.player else []
 var intel := ""
 var things: Array = []           # 地上的东西 [种类, 位置, 朝向, 状态]
 var uses: Array = []             # 要按住使用键的 [位置, 说明, 要按几秒, 已按几秒, 谁在按（没有为 -1）]
@@ -38,7 +40,9 @@ var bare := false                # 屠夫的重甲没了
 var from := Vector3.INF          # 小队从哪进来
 var foes: Array = []             # 这一关有哪几种特殊敌人
 var cuts := ""                   # 指挥官被削弱成什么样
-var perks: Array = []
+var kits := {}                   # 每个真人的强化和专长：角色编号 -> [强化, 专长]。-1 是机器人队员，跟队长一样
+var perks: Array:                # 自己的强化
+	get: return kit(g.player)[0]
 var squad: Array = []            # [代号, 兵种, 角色编号（没有为 -1）, 0 在场 1 倒下 2 没了 3 打赢后抬了回来, 玩家名（机器人为空）, 带伤]
 var downed: Array = []           # [角色编号, 位置, 还剩几秒, 已救几秒, 正在救他的角色编号（没有为 -1）]
 var rings: Array = []            # [位置, 半径, 颜色]
@@ -50,8 +54,22 @@ var _last: Array = []
 func _init(game: Game) -> void:
 	g = game
 
-func has(p: String) -> bool:
-	return p in perks
+func kit(c: Character) -> Array:
+	return kits.get(c.cid if c and c.is_player and kits.has(c.cid) else -1, [[], ""])
+
+func owns(c: Character, p: String) -> bool:
+	return p in kit(c)[0]
+
+## 换子弹要花平时的几成时间
+func reload_k(c: Character) -> float:
+	if c.team != 1:
+		return 1.0
+	var k := kit(c)
+	return (0.75 if k[1] == "assault" else 1.0) * (0.8 if Expedition.style_n(k[0], "storm") >= 2 else 1.0)
+
+## 他救人是不是快一倍
+func medic(id: int) -> bool:
+	return kits[id][1] == "medic" if kits.has(id) else squad.any(func(q: Array) -> bool: return q[2] == id and q[1] == "medic")
 
 # ---------- 房主 ----------
 
@@ -71,7 +89,9 @@ func pull(e: ExpGame) -> void:
 	cap = e.cap
 	exit_t = e.exit_t
 	leaving = e.leaving
-	tools = Expedition.TOOLS.filter(func(t: String) -> bool: return e.gear.left.has(t)).map(func(t: String) -> Array: return [t, e.gear.left[t], e.gear.charges.size() if t == "charge" else 0])
+	bags.clear()
+	for id: int in e.gear.bags:
+		bags[id] = Expedition.TOOLS.filter(func(t: String) -> bool: return e.gear.bags[id].has(t)).map(func(t: String) -> Array: return [t, e.gear.bags[id][t]])
 	intel = e.intel
 	things = e.things
 	got = e.job.got
@@ -88,7 +108,10 @@ func pull(e: ExpGame) -> void:
 	from = e.start if e.kind != "hold" else Vector3.INF
 	foes = e.run.now.get("foes", [])
 	cuts = e.run.cuts_text()
-	perks = e.run.perks
+	kits = {-1: [e.run.perks, ""]}
+	for id: int in e.souls:
+		if e.chars[id].is_player:
+			kits[id] = [e.souls[id].perks, Expedition.spec(e.souls[id])]
 	rings = e._rings
 	downed.clear()
 	for d: Dictionary in e.downed:
@@ -101,7 +124,7 @@ func pull(e: ExpGame) -> void:
 			if is_same(e.mems[c], m):
 				at = c.cid
 		var st := 0 if at >= 0 and e.chars[at].alive else (1 if e.downed.any(func(d: Dictionary) -> bool: return is_same(d.mem, m)) else (3 if e.state == Game.State.POST and e.win and m.alive else 2))
-		squad.append([m.name, m.role, at, st, e.chars[at].display_name if at >= 0 and e.chars[at].is_player else "", m.hurt])
+		squad.append([m.name, m.role, at, st, e.chars[at].display_name if at >= 0 and e.chars[at].is_player else "", m.hurt, Expedition.spec(m) if m.role == "lead" else ""])
 
 ## 变了才发。倒计时取整，免得每次都算变了
 func sync() -> void:
@@ -126,7 +149,7 @@ func pack() -> Array:
 			v = v.map(func(d: Array) -> Array: return [d[0], d[1], ceilf(d[2]), snappedf(d[3], 0.5), d[4]])
 		elif k == "uses":
 			v = v.map(func(d: Array) -> Array: return [d[0], d[1], d[2], snappedf(d[3], 0.5), d[4]])
-		elif v is Array:
+		elif v is Array or v is Dictionary:
 			v = v.duplicate(true)
 		out.append(v)
 	return out
@@ -177,7 +200,7 @@ func unpack(a: Array) -> void:
 func tick(dt: float) -> void:
 	for d: Array in downed:
 		if d[4] >= 0:
-			d[3] = minf(d[3] + dt, ExpGame.SAVE_TIME)
+			d[3] = minf(d[3] + dt * (2.0 if medic(d[4]) else 1.0), ExpGame.SAVE_TIME)
 		else:
 			d[2] = maxf(d[2] - dt, 0.0)
 			d[3] = maxf(d[3] - dt, 0.0)

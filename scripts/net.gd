@@ -337,14 +337,89 @@ func new_run() -> void:
 	var old := run
 	run = Expedition.new(Settings.map_id)
 	run.diff = old.diff if old else Settings.difficulty
-	run.gun = old.gun if old else "r4"
+	run.gun = Settings.exp_gun
+	run.captain.spec = Settings.exp_spec
 	share_run()
 
 ## 房主：把整轮进度放进房间信息，大家看到同样的页面
-func share_run(offers := []) -> void:
+func share_run() -> void:
 	lobby.exp = run.dump()
-	lobby.exp.offers = offers
 	lobby.votes = {}
+	seat_all()
+
+## 每个人是哪名队员：编号 -> ["captain" / "members" / "recruits", 第几个]
+func seat_all() -> void:
+	var out := {}
+	for p: Dictionary in lobby.players:
+		if p.peer == 1:
+			out[1] = ["captain", 0]
+			continue
+		var m := run.person(token(p.peer))
+		for k: String in ["recruits", "members"]:
+			for i in run.get(k).size():
+				if is_same(run.get(k)[i], m) and not out.has(p.peer):
+					out[p.peer] = [k, i]
+	lobby.exp.seats = out
+
+## 这个人的资料（公开的那份）；还没上过场则为空
+func person(id: int) -> Dictionary:
+	var at: Array = lobby.exp.get("seats", {}).get(id, [])
+	if at.is_empty():
+		return {}
+	return lobby.exp.captain if at[0] == "captain" else lobby.exp[at[0]][at[1]]
+
+func mine() -> Dictionary:
+	return person(my_id())
+
+## 自己挑的枪和专长，告诉房主
+func set_loadout(g: String, s: String) -> void:
+	Settings.exp_gun = g
+	Settings.exp_spec = s
+	Settings.save()
+	if mode == Mode.HOST:
+		_set_loadout(1, g, s)
+	elif active():
+		send(["load", g, s])
+
+func _set_loadout(id: int, g: String, s: String) -> void:
+	var p := player(id)
+	if p.is_empty() or not g in Expedition.GUNS or not Expedition.SPECS.has(s):
+		return
+	p.gun = g
+	p.spec = s
+	if id == 1 and run:
+		run.gun = g
+		if run.stage == 0 and not run.captain.set_up:
+			run.captain.spec = s
+	push_lobby()
+
+## 出发前：每个人选的强化生效。没来得及选的给第一样
+func settle_votes() -> void:
+	for p: Dictionary in lobby.players:
+		var m := run.captain if p.peer == 1 else run.person(token(p.peer))
+		if not m.is_empty() and m.due:
+			var v: String = lobby.votes.get(p.peer, {}).get("perk", "")
+			run.take(v if v in m.offer else m.offer[0], m)
+	for m: Dictionary in run.crew() + run.members:    # 已经走了的人
+		if m.due:
+			run.take(m.offer[0], m)
+
+## 房主：接着上次没打完的那一轮
+func resume_run() -> void:
+	var r := Expedition.saved(true)
+	if r == null:
+		return
+	run = r
+	lobby.map = run.map_id()
+	for p: Dictionary in lobby.players:         # 上次一起打的人还是原来的队员
+		var i := run.members.find_custom(func(m: Dictionary) -> bool: return m.who != "" and m.who == token(p.peer))
+		if i >= 0 and i < 3:
+			for o: Dictionary in lobby.players:
+				if o.get("slot", 0) == i + 1:
+					o.slot = p.slot
+			p.slot = i + 1
+	share_run()
+	push_lobby()
 
 ## 选自己扮演哪名队员（开打之前）
 func set_slot(i: int) -> void:
@@ -367,10 +442,10 @@ func vote(what: String) -> void:
 		send(["vote", what])
 
 func _vote(id: int, what: String) -> void:
-	if not lobby.exped or not lobby.started:
+	if not lobby.exped or not lobby.started and lobby.exp.get("stage", 0) == 0:
 		return
 	var road := what.begins_with("road")
-	if road and what.trim_prefix("road") in range(lobby.exp.get("cards", []).size()).map(func(i: int) -> String: return str(i)) or not road and what in lobby.exp.get("offers", []):
+	if road and what.trim_prefix("road") in range(lobby.exp.get("cards", []).size()).map(func(i: int) -> String: return str(i)) or not road and what in person(id).get("offer", []):
 		var v: Dictionary = lobby.votes.get_or_add(id, {})
 		v["road" if road else "perk"] = what
 		push_lobby()
@@ -378,7 +453,7 @@ func _vote(id: int, what: String) -> void:
 ## 还差谁没投完
 func voted(id: int) -> bool:
 	var v: Dictionary = lobby.votes.get(id, {})
-	return (lobby.exp.get("offers", []).is_empty() or v.has("perk")) and (lobby.exp.get("cards", []).size() < 2 or v.has("road"))
+	return (not person(id).get("due", false) or v.has("perk")) and (lobby.exp.get("cards", []).size() < 2 or v.has("road"))
 
 ## 票数最多的；平票听房主的。kind 是 "perk" 或 "road"
 func winner(kind := "perk") -> String:
@@ -401,6 +476,9 @@ func start_match() -> void:
 		if run == null or run.over:
 			new_run()
 		else:
+			settle_votes()
+			if run.cards.size() > 0 and run.stage > 0:
+				run.choose(maxi(0, int(winner("road").trim_prefix("road"))))
 			share_run()
 		lobby.map = run.map_id()
 	lobby.started = true
@@ -673,6 +751,9 @@ func _from_client(from: int, m: Array) -> void:
 		"slot":
 			if _is(m, [TYPE_INT]):
 				_set_slot(from, m[1])
+		"load":
+			if _is(m, [TYPE_STRING, TYPE_STRING]):
+				_set_loadout(from, m[1], m[2])
 		"vote":
 			if _is(m, [TYPE_STRING]):
 				_vote(from, m[1])
@@ -720,7 +801,13 @@ func _welcome(from: int, v: String, n: String) -> void:
 	var slot := 1
 	while lobby.players.any(func(o: Dictionary) -> bool: return o.get("slot", 0) == slot):
 		slot += 1
+	if lobby.exped and run and tk != "":       # 上次扮演谁，这次还是谁
+		var i := run.members.find_custom(func(m: Dictionary) -> bool: return m.who == tk)
+		if i >= 0 and i < 3 and not lobby.players.any(func(o: Dictionary) -> bool: return o.get("slot", 0) == i + 1):
+			slot = i + 1
 	lobby.players.append({peer = from, name = n, team = 1 if lobby.exped or count(0) > count(1) else 0, ready = false, ping = 0, loaded = false, slot = slot})
+	if lobby.exped and run:
+		seat_all()
 	_patience(from, lobby.started)
 	_direct(["yes"], from)
 	push_lobby()
@@ -737,6 +824,7 @@ func _from_host(m: Array) -> void:
 	match m[0]:
 		"yes":
 			_waiting = 0.0
+			send(["load", Settings.exp_gun, Settings.exp_spec])
 			connected.emit()
 		"no":
 			refused = true

@@ -785,7 +785,7 @@ func _same() -> void:
 	await wait(1.2)
 
 func _plain(x: ExpState) -> Dictionary:
-	return {kind = x.kind, stage = x.stage, zone = x.zone, phase = x.phase, alarmed = x.alarmed, chief = x.chief, known = x.chief_known, wave = x.wave, waves = x.waves, tools = x.tools, intel = x.intel, got = x.got, gone = x.gone, captive = x.captive, bound = x.g.chars.filter(func(c: Character) -> bool: return c.bound).map(func(c: Character) -> int: return c.cid), uses = x.uses.map(func(u: Array) -> Array: return [u[0], u[1]]), things = x.things.map(func(t: Array) -> Array: return [t[0], t[3]]), drawn = x._nodes.size(), foes = x.foes, cuts = x.cuts, boss = x.boss, bare = x.bare, from = x.from != Vector3.INF, caller = x.call[0] if not x.call.is_empty() else -1, lasers = x.lasers, special = x.g.chars.filter(func(c: Character) -> bool: return c.special != "" and c.model.kit != null).map(func(c: Character) -> Array: return [c.cid, c.special, c.display_name]), ends = x.ends.size(), perks = x.perks, squad = x.squad, leaving = x.leaving,
+	return {kind = x.kind, stage = x.stage, zone = x.zone, phase = x.phase, alarmed = x.alarmed, chief = x.chief, known = x.chief_known, wave = x.wave, waves = x.waves, bags = x.bags, intel = x.intel, got = x.got, gone = x.gone, captive = x.captive, bound = x.g.chars.filter(func(c: Character) -> bool: return c.bound).map(func(c: Character) -> int: return c.cid), uses = x.uses.map(func(u: Array) -> Array: return [u[0], u[1]]), things = x.things.map(func(t: Array) -> Array: return [t[0], t[3]]), drawn = x._nodes.size(), foes = x.foes, cuts = x.cuts, boss = x.boss, bare = x.bare, from = x.from != Vector3.INF, caller = x.call[0] if not x.call.is_empty() else -1, lasers = x.lasers, special = x.g.chars.filter(func(c: Character) -> bool: return c.special != "" and c.model.kit != null).map(func(c: Character) -> Array: return [c.cid, c.special, c.display_name]), ends = x.ends.size(), kits = x.kits, squad = x.squad, leaving = x.leaving,
 		rings = x.rings.size(), down = x.downed.map(func(d: Array) -> int: return d[0]), chief_name = x.the_chief().display_name if x.the_chief() else "", goals = x.goals().map(func(q: Array) -> String: return q[1])}
 
 func _cmp_all() -> void:
@@ -883,9 +883,9 @@ func _exp_host() -> void:
 	g.time_left = 0.3
 	await wait(1.5)
 	run.cards[0].merge({kind = "bomb", map = "town", who = "", gifts = ["perk"]}, true)
-	Net.share_run(Net.lobby.exp.offers)
+	Net.share_run()
 	Net.push_lobby()
-	Net.vote(Net.lobby.exp.offers[0])
+	Net.vote(Net.mine().offer[0])
 	Net.vote("road0")
 	await wait(0.3)
 	_press("出发：")              # 朋友没投也能走
@@ -908,7 +908,7 @@ func _exp_host() -> void:
 	g.time_left = 0.3
 	await wait(1.5)
 	ok(run.stage == 4 and Net.lobby.exp.cards.size() == 1 and Net.lobby.exp.cards[0].kind == "hq", "最后一关只有指挥部")
-	Net.vote(Net.lobby.exp.offers[0])
+	Net.vote(Net.mine().offer[0])
 	await wait(0.3)
 	_press("出发：")
 	old = g.get_instance_id()
@@ -973,8 +973,8 @@ func _exp_new(run: Expedition) -> void:
 	Net.say("tool")
 	ok(await until(func() -> bool: return g.gear.charges.size() == 1, 10), "一号放下炸药")
 	await _same()
-	ok(await until(func() -> bool: return g.gear.charges.is_empty(), 10) and g.gear.left.charge == 2, "一号引爆")
-	ok(await until(func() -> bool: return g.gear.left.decoy == 1, 10), "一号换了诱饵再用")
+	ok(await until(func() -> bool: return g.gear.charges.is_empty(), 10) and g.gear.bags[a.cid].charge == 2 and g.gear.left.charge == 3, "一号引爆，用的是自己的次数")
+	ok(await until(func() -> bool: return g.gear.bags[a.cid].decoy == 1, 10), "一号换了诱饵再用")
 	await _same()
 	_put(b, cap.global_position + Vector3(1.0, 0.05, 0))
 	await wait(0.4)
@@ -990,12 +990,12 @@ func _exp_new(run: Expedition) -> void:
 	g.time_left = 0.3
 	await wait(1.5)
 	run.cards[1].merge({kind = "loot", map = "frost", who = "", gifts = ["perk"]}, true)
-	Net.share_run(Net.lobby.exp.offers)
+	Net.share_run()
 	Net.push_lobby()
 	await wait(0.5)
 	Net.say("road")
 	ok(await until(func() -> bool: return Net.lobby.votes.size() == 2 and Net.voted(Net.lobby.votes.keys()[0]) and Net.voted(Net.lobby.votes.keys()[1]), 10), "朋友选了强化和路线")
-	Net.vote(Net.lobby.exp.offers[0])
+	Net.vote(Net.mine().offer[0])
 	Net.vote("road0")
 	ok(Net.winner("road") == "road1", "路线少数服从多数 %s" % str(Net.lobby.votes))
 	await wait(0.3)
@@ -1085,12 +1085,14 @@ func _exp_first() -> void:
 	hook(g)
 	var a := _named(g, "一号")
 	var b := _named(g, "二号")
-	ok(g.mems[a].role == "engineer" and a.kit and g.team_chars(1).size() == 4, "一号是爆破手")
+	ok(g.mems[a].role == "engineer" and a.kit and a.weapons[0].id == "s12" and a.nades.size() == 5 and g.spec_of(b) == "assault" and g.team_chars(1).size() == 4, "一号是爆破手，拿自己挑的枪")
 	await wait(1.0)
 	await _same()
 	await _quiet(g)
-	run.perks.append_array(["drone", "quiet"])
-	g.gear.left.drone = 2
+	for m: Dictionary in run.crew():
+		m.perks.append_array(["drone", "quiet"])
+	b = _named(g, "二号")
+	g.gear.bags[b.cid].drone = 2
 	b.global_position = g.chief.global_position + Vector3(2, 0, 0)
 	b.epoch += 1
 	g.gear.use(b, Expedition.TOOLS.find("drone"))
@@ -1123,7 +1125,7 @@ func _exp_first() -> void:
 	g.time_left = 0.3
 	ok(await until(func() -> bool: return g.state == Game.State.OVER, 5), "第一关结束")
 	await wait(0.5)
-	var offers: Array = Net.lobby.exp.offers
+	var offers: Array = Net.mine().offer
 	ok(main.menu.mode == "over" and main.menu.exp._go.disabled and offers.size() == 3, "三选一")
 	Net.say("vote")
 	ok(await until(func() -> bool: return Net.lobby.votes.size() == 2 and Net.lobby.votes.values().all(func(v: Dictionary) -> bool: return v.has("perk") and v.has("road")), 10), "朋友投票")
@@ -1132,12 +1134,14 @@ func _exp_first() -> void:
 	_press(Expedition.PERKS[offers[1]].name)
 	ok(main.menu.exp._go.disabled, "没选路线不能出发")
 	main.menu.exp._roads[1].pressed.emit()
-	ok(Net.winner() == offers[1] and Net.winner("road") == "road1", "平票听房主的 %s" % str(Net.lobby.votes))
+	var hers: Dictionary = Net.lobby.votes.duplicate(true)
+	ok(Net.winner("road") == "road1", "平票听房主的 %s" % str(Net.lobby.votes))
 	var card: Dictionary = run.cards[1]
 	await wait(0.6)
 	_press("出发：")
 	var old := g.get_instance_id()
 	ok(await until(func() -> bool: return main.game != null and main.game.get_instance_id() != old and Net.host and Net.host.live.size() == 2, 60), "进入第二关")
+	ok(Net.lobby.players.all(func(p: Dictionary) -> bool: return p.peer == 1 or hers[p.peer].perk in run.person(Net.token(p.peer)).perks and run.person(Net.token(p.peer)).perks.size() == 3), "每人拿到自己选的强化")
 	ok(run.has(offers[1]) and run.stage == 1 and main.game.kind == card.kind and main.map_id == card.map and _named(main.game, "一号").weapons[0].id == "v10", "强化生效，换了地图，一号成了补充兵")
 	await wait(2.0)
 
@@ -1160,6 +1164,7 @@ func _exp_client() -> void:
 	if A.id == "1":
 		await wait(0.5)
 		Net.set_slot(3)
+		Net.set_loadout("s12", "engineer")
 		await wait(0.5)
 	Net.set_ready(true)
 	var g: NetGame = await _ready_exp()
@@ -1210,7 +1215,7 @@ func _exp_client() -> void:
 		key("use", false)
 	ok(await until(func() -> bool: return heard("vote"), 60), "第一关结束")
 	ok(await until(func() -> bool: return main.menu.mode == "over" and main.menu.exp._cards.size() == 3, 5) and banners.has("任务完成"), "投票页面 %s" % str(banners))
-	var offers: Array = Net.lobby.exp.offers
+	var offers: Array = Net.mine().offer
 	_press(Expedition.PERKS[offers[int(A.id) - 1]].name)
 	main.menu.exp._roads[int(A.id) - 1].pressed.emit()
 	ok(await until(func() -> bool: return Net.lobby.votes.size() >= 2, 10), "看到大家的票")
@@ -1220,7 +1225,7 @@ func _exp_client() -> void:
 		main.to_menu()
 		ok(Net.join_room(addr) == "", "重新进入")
 		ok(await until(func() -> bool: return main.game != null and main.menu.mode == "over" and main.menu.exp._cards.size() == 3, 40), "回到投票页面")
-		_press(Expedition.PERKS[Net.lobby.exp.offers[1]].name)
+		_press(Expedition.PERKS[Net.mine().offer[1]].name)
 		main.menu.exp._roads[1].pressed.emit()
 	ok(await until(func() -> bool: return main.game != null and main.game.state != Game.State.OVER and main.game.player.alive, 60) and main.map_id == Net.lobby.exp.now.map and main.map_id != "town", "第二关换了地图")
 	g = await _ready_exp()
@@ -1279,7 +1284,7 @@ func _exp_client4(g: NetGame) -> void:
 		key("use", false)
 	ok(await until(func() -> bool: return g.xs.phase == 1 and not cap.bound and cap in g.team_chars(1) and g.xs.squad.size() == 5, 60), "他跟我们走，小队 %d 人" % g.xs.squad.size())
 	ok(await until(func() -> bool: return heard("road"), 60) and main.menu.mode == "over", "选路线")
-	_press(Expedition.PERKS[Net.lobby.exp.offers[0]].name)
+	_press(Expedition.PERKS[Net.mine().offer[0]].name)
 	main.menu.exp._roads[1].pressed.emit()
 	var old := g.get_instance_id()
 	ok(await until(func() -> bool: return main.game != null and main.game.get_instance_id() != old and main.game.player.alive, 90), "搜刮")

@@ -480,7 +480,7 @@ func _weapon_tick(dt: float, frozen: bool) -> void:
 	if reload_t > 0.0:
 		var was := reload_t
 		reload_t -= dt
-		var total: float = w.reload
+		var total: float = w.reload * game.reload_k(self)
 		if was > total * 0.35 and reload_t <= total * 0.35:
 			Sfx.at("reload_in", eye(), 16.0, -4.0)
 		if reload_t <= 0.0:
@@ -491,7 +491,7 @@ func _weapon_tick(dt: float, frozen: bool) -> void:
 			it.ammo += n
 			it.reserve -= n
 			if w.has("shell") and it.ammo < w.mag and it.reserve > 0 and not (cmd.fire and not frozen):
-				reload_t = w.reload
+				reload_t = total
 				_show_reload(it.id)
 			else:
 				Sfx.at("bolt", eye(), 16.0, -5.0)
@@ -536,7 +536,7 @@ func start_reload() -> void:
 		return
 	if it.ammo >= it.data().mag or it.reserve <= 0:
 		return
-	reload_t = it.data().reload
+	reload_t = it.data().reload * game.reload_k(self)
 	zoom = 0
 	_rezoom = 0
 	shots = 0.0

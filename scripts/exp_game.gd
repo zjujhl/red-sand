@@ -70,6 +70,9 @@ func _init() -> void:
 ## 单机。human 为 false 时全是机器人（自动测试）
 func start_run(r: Expedition, human := true) -> void:
 	r.humans = 1
+	r.cards = []
+	if human:                               # 打到一半退出，下次从这一关开头接着打
+		r.save(false)
 	_begin_run(r, [{peer = 0, name = "你", m = r.captain}] if human else [])
 
 ## 联机：party 是 [{peer, name, token, slot}]，第一个是房主
@@ -77,13 +80,16 @@ func start_party(r: Expedition, party: Array) -> void:
 	net = true
 	r.humans = party.size()
 	var here := party.map(func(p: Dictionary) -> String: return p.token)
-	for m: Dictionary in r.members:
+	for m: Dictionary in r.members + r.recruits:
 		m.by = ""
 	var l := []
 	for p: Dictionary in party:
 		var m: Dictionary = r.captain if p.peer == 1 else r.seat(p.token, p.name, here, int(p.get("slot", 0)) - 1)
 		m.by = p.name
+		r.equip(m, p.get("gun", ""), p.get("spec", ""))
 		l.append({peer = p.peer, name = p.name, m = m})
+	r.cards = []
+	r.save(true)
 	_begin_run(r, l)
 
 func _begin_run(r: Expedition, party: Array) -> void:
@@ -113,7 +119,10 @@ func _begin_run(r: Expedition, party: Array) -> void:
 		if q.m.role == "recruit":
 			squad.append(q.m)
 	for m: Dictionary in squad:
-		var c := _new_char(1, roster.size())
+		var at: int = Expedition.look(m.name) if m.role != "lead" else 0      # 长相跟着名字走
+		while roster.any(func(q: Array) -> bool: return q[0].bot_index == at):
+			at += 3
+		var c := _new_char(1, at)
 		var ro: Dictionary = Expedition.ROLES["recruit" if fell and m.role == "lead" else m.role]
 		var by := party.filter(func(q: Dictionary) -> bool: return is_same(q.m, m))
 		if by.is_empty():
@@ -125,12 +134,19 @@ func _begin_run(r: Expedition, party: Array) -> void:
 			c.is_player = true
 			c.display_name = by[0].name
 			player = c
-		_gear(c, r.gun if ro.gun == "" else ro.gun, ro.nades + (["he"] if r.stock else []) + (["inc", "inc"] if r.has("fire") else []))
-		c.kit = m.role == "engineer"
+		var real: bool = not by.is_empty() or m.role == "lead"
+		if not by.is_empty():
+			souls[c.cid] = m
+		var bag: Array = ro.nades
+		if real and m.role != "recruit" and not (fell and m.role == "lead"):
+			bag = Expedition.KIT + (["he", "inc"] if Expedition.spec(m) == "engineer" else [])
+		_gear(c, m.gun if real and m.gun != "" and ro.name != "补充兵" else ro.gun, bag + (["he"] if r.stock else []) + (["inc", "inc"] if owns(c, "fire") else []))
+		c.kit = Expedition.spec(m) == "engineer"
 		m.saved = false
 		mems[c] = m
 		roster.append([c, m])
 	lead = roster[0][0]
+	gear.fill()
 	# 敌人先全部备好，之后只是一批批上场，打起来不会卡一下
 	names = FOES.duplicate()
 	names.shuffle()
@@ -167,6 +183,47 @@ func _begin_run(r: Expedition, party: Array) -> void:
 	xs.draw_things()
 	round_began.emit()
 
+# ---------- 每个人自己的本事 ----------
+
+var souls := {}                  # 角色编号 -> 真人自己的资料。接管别人的身体，本事还是自己的
+
+func perks_of(c: Character) -> Array:
+	return souls[c.cid].perks if c.is_player and souls.has(c.cid) else run.perks
+
+func owns(c: Character, p: String) -> bool:
+	return c.team == 1 and p in perks_of(c)
+
+## 某种打法凑够几样了
+func set_n(c: Character, style: String) -> int:
+	return Expedition.style_n(perks_of(c), style) if c.team == 1 else 0
+
+func spec_of(c: Character) -> String:
+	if c.is_player and souls.has(c.cid):
+		return Expedition.spec(souls[c.cid])
+	return Expedition.spec(mems[c]) if mems.has(c) else ""
+
+## 神枪手：准星压住敌人半秒就标出来
+var _eyed := {}
+func _spot(dt: float) -> void:
+	for c in people():
+		if spec_of(c) != "sniper":
+			continue
+		var hit: Character = null
+		for e in team_chars(0):
+			var to := e.chest_pos() - c.eye()
+			if xs.scanned(e) < 1.0 and to.length() < 90.0 and to.normalized().dot(c.aim_dir()) > cos(atan(0.6 / maxf(to.length(), 1.0)) + 0.008) and visible_between(c.eye(), e.chest_pos()):
+				hit = e
+				break
+		var was: Array = _eyed.get(c.cid, [null, 0.0])
+		_eyed[c.cid] = [hit, was[1] + dt if hit and was[0] == hit else 0.0]
+		if hit and _eyed[c.cid][1] >= 0.5:
+			_eyed.erase(c.cid)
+			xs.scan([hit.cid], 6.0)
+
+## 潜入凑两样：敌人反应慢
+func shy(e: Character) -> float:
+	return (1.6 if alarm < 0.0 else 1.2) if set_n(e, "sneak") >= 2 else 1.0
+
 ## 机器人扮演这名队员
 func _bot_is(c: Character, m: Dictionary) -> void:
 	c.display_name = m.name
@@ -195,7 +252,18 @@ func join(peer: int, who: String, seat := -1, kept := []) -> Character:
 			mems[c].who = token
 		mems[c].by = who if mems[c].who == token else mems[c].by
 	var was := c.display_name
+	var own := run.person(token)
+	if own.is_empty() and mems.has(c):
+		own = mems[c]
+	if not own.is_empty():
+		own.by = who
+		if own.perks.is_empty():
+			own.perks = run.perks.duplicate()
+		souls[c.cid] = own
+	else:                                  # 没有空位，先看着：下一关以补充兵上场
+		souls.erase(c.cid)
 	_make_human(c, peer, who)
+	gear.hand(c)
 	names.erase(was)
 	c.epoch += 1
 	return c
@@ -593,6 +661,7 @@ func _team_kills() -> int:
 
 func _live(dt: float) -> void:
 	_care(dt)
+	_spot(dt)
 	if state != State.LIVE:
 		return
 	gear.tick(dt)
@@ -837,6 +906,12 @@ func throw_nade(c: Character, id: String, pos: Vector3, vel: Vector3) -> void:
 func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, dir: Vector3) -> void:
 	var kept := {}
 	var info := {}
+	if v.team == 1 and set_n(v, "storm") >= 3 and not v.has_meta("held_on") and state == State.LIVE:
+		v.set_meta("held_on", true)          # 强攻凑三样：每关撑住一次
+		v.hp = 30
+		v.spawn_protect = 0.8
+		tell("撑住了，只剩 30 点生命", v)
+		return
 	if v.team == 1:
 		kept = {weapons = v.weapons.duplicate(), nades = v.nades.duplicate(), armor = v.armor, helmet = v.helmet, kit = v.kit}
 		info = {by = a.display_name if a and a != v else "", w = id, head = head, place = map.area_name(v.global_position), dist = a.global_position.distance_to(v.global_position) if a else 0.0}
@@ -850,7 +925,7 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 		if a and a.team == 1:
 			if mems.has(a):
 				mems[a].kills += 1
-			if run.has("rush") and a.alive:          # 人倒下之后他扔的雷才炸死人，不算
+			if owns(a, "rush") and a.alive:          # 人倒下之后他扔的雷才炸死人，不算
 				a.hp = mini(max_hp(a), a.hp + 20)
 				a.haste = 1.28
 				a.set_meta("haste_t", clock + 4.0)
@@ -905,7 +980,7 @@ func _care(dt: float) -> void:
 		for c in team_chars(1):
 			if c.cmd.use and c.global_position.distance_to(d.pos) < SAVE_R and is_same(down_near(c), d) and not (c.is_player and can_defuse(c)):      # 对着炸药包就是拆弹，一次只做一件事
 				d.by = c
-		d.k = maxf(0.0, d.k + (dt if d.by else -dt))
+		d.k = maxf(0.0, d.k + (dt * (2.0 if spec_of(d.by) == "medic" else 1.0) if d.by else -dt))
 		if d.by:
 			d.t += dt                    # 正在救就不会咽气
 		if d.k >= SAVE_TIME:
@@ -921,17 +996,17 @@ func _care(dt: float) -> void:
 	if _heal_t > 0.0:
 		return
 	_heal_t = 0.25
-	var medic: Character = null
+	var medics: Array[Character] = []
 	for c in mems:
-		if c.alive and mems[c].role == "medic":
-			medic = c
+		if c.alive and spec_of(c) == "medic":
+			medics.append(c)
 	for c in team_chars(1):
 		var last: float = -99.0
 		for h: Array in c.hits_from.values():
 			last = maxf(last, h[1])
 		if clock - last < 5.0 or c.hp >= max_hp(c):
 			continue
-		if medic and medic.global_position.distance_to(c.global_position) < 12.0:
+		if medics.any(func(o: Character) -> bool: return o.global_position.distance_to(c.global_position) < 12.0):
 			c.hp = mini(max_hp(c), c.hp + 2)
 		elif c.hp < 70:                     # 自己包扎好不全
 			c.hp += 1
@@ -1000,12 +1075,17 @@ func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vec
 	if state == State.POST or state == State.FREEZE or v.bound:
 		return
 	if v.team == 1 and a and a.team == 0:       # 特勤的防护更好：以少打多，不至于一枪就没
-		dmg = maxi(1, roundi(dmg * TOUGH[difficulty] * (0.78 + 0.07 * minf(run.stage, 4.0)) * (0.8 if run.has("armor") else 1.0) * (0.7 if c_is_freed(v) else 1.0)))
+		dmg = maxi(1, roundi(dmg * TOUGH[difficulty] * (0.78 + 0.07 * minf(run.stage, 4.0)) * (0.8 if owns(v, "armor") else 1.0) * (0.7 if c_is_freed(v) else 1.0)))
 	if v.team == 1 and a and a.team == 0:
 		loud_t = clock
 	if v.special != "":
 		dmg = maxi(1, roundi(dmg * foes.scale(v, id, dir, grp)))
 		foes.hurt(v)
+	if v.team == 0 and a and a.team == 1:
+		if set_n(a, "sneak") >= 3 and v.controller is Bot and v.controller.target == null and alarm < 0.0:
+			dmg *= 2
+		if set_n(a, "trap") >= 3 and xs.scanned(v) > 0.0:
+			dmg = roundi(dmg * 1.3)
 	super(v, a, dmg, id, grp, dir, wallbang)
 
 # ---------- 声音、强化、指令 ----------
@@ -1091,7 +1171,7 @@ func blast(p: Vector3, by: Character = null, power := 130.0, reach := 7.0) -> vo
 
 ## 火攻：自己人不怕火
 func _burns(f: Dictionary, c: Character) -> bool:
-	return not c.bound and not (c.team == 1 and run.has("fire")) and super(f, c)
+	return not c.bound and not owns(c, "fire") and super(f, c)
 
 func can_take_over(p: Character, b: Character) -> bool:
 	return not b.bound and super(p, b)

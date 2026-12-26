@@ -64,7 +64,7 @@ func _ready() -> void:
 		await flow()
 	else:                                # 几段互不依赖，part=rules|party|more|led|foes 可以分开同时跑
 		await load_map("town")
-		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special]]:
+		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own]]:
 			if a.get("part", p[0]) == p[0] and not (a.has("quick") and p[0] == "party"):
 				await p[1].call()
 		print("exped: 失败 ", fails)
@@ -178,7 +178,7 @@ func flow() -> void:
 		await ticks(20)
 		main._pause()
 		await get_tree().process_frame
-		ok(buttons(main, "放弃远征").size() == 1, "暂停页写明会放弃远征")
+		ok(buttons(main, "返回主菜单（下次").size() == 1, "暂停页写明下次怎么接着打")
 		await press(main, "继续")
 		if st == 0:
 			g._kill(mate(2), g.chief, "k47", false, false, Vector3.FORWARD)
@@ -214,7 +214,7 @@ func flow() -> void:
 	await ticks(6)
 	main._pause()
 	await get_tree().process_frame
-	await press(main, "放弃远征")
+	await press(main, "返回主菜单（下次")
 	ok(main.game == null and main.exp_hud == null and main.menu.mode == "main", "回到主菜单")
 	ok(Career.data.total.matches == played, "不计入生涯")
 	await press(main, "小队远征")
@@ -388,7 +388,7 @@ func rules() -> void:
 	g.player.global_position = foe.global_position + Vector3(6, 0, 0)
 	tool("drone")
 	await ticks(2)
-	ok(g.gear.left.drone == 1 and g.xs.scanned(foe) > 0.0, "无人机标出敌人 %d 个" % g.xs.scans.size())
+	ok(g.gear.left.drone == 2 and g.xs.scanned(foe) > 0.0, "无人机标出敌人 %d 个" % g.xs.scans.size())
 	var open := Vector3.INF
 	for p in g.dm_points:
 		if not map.is_roofed(int(p.x / GameMap.CELL), int(p.z / GameMap.CELL)) and g._world_ray(p + Vector3.UP * 40.0, p + Vector3.UP * 0.5).is_empty():
@@ -396,7 +396,7 @@ func rules() -> void:
 	g.player.global_position = open + Vector3(0.5, 0, 0)
 	g.player.pitch = -1.2
 	tool("mortar")
-	ok(g.gear.left.mortar == 1 and g.gear.rounds.size() == 6, "呼叫迫击炮")
+	ok(g.gear.left.mortar == 2 and g.gear.rounds.size() == 6, "呼叫迫击炮")
 	g.gear.rounds.clear()
 	g.player.hp = 100
 	foe.global_position = open + Vector3(3, 0, 0)
@@ -537,7 +537,7 @@ func party() -> void:
 	h[0].cmd.use = false
 	ok(bot.alive and is_same(g.mems[bot], run.members[1]) and bot.display_name == run.members[1].name and bot.weapons[0].id == "n96", "救起来由机器人继续用")
 	# 越战越勇对每个人都有效；击杀记在各自名下
-	run.take("rush")
+	run.take("rush", g.souls[h[1].cid])
 	h[1].hp = 50
 	g._kill(foe, h[1], "r4", false, false, Vector3.FORWARD)
 	ok(h[1].hp == 70 and h[1].haste > 1.1 and run.members[0].kills == 1, "朋友打倒一人")
@@ -1172,12 +1172,13 @@ func more() -> void:
 	await ticks(2)
 	ok(not foe.alive and g.gear.charges.is_empty() and g.xs.things.is_empty() and g.gear.left.charge == 2, "再按一次引爆 %s %d 炸药 %s 人 %s 炸点 %s 玩家 %s" % [foe.alive, foe.hp, g.gear.charges, foe.global_position, at0, g.player.global_position])
 	mate(1).set_meta("tool_charge", 0.0)
+	g.gear.bags[mate(1).cid] = {charge = 1}
 	g.gear.use(mate(1), Expedition.TOOLS.find("charge"))
 	mate(1).alive = false
 	tool("charge")
 	await ticks(2)
 	mate(1).alive = true
-	ok(g.gear.charges.is_empty() and g.gear.left.charge == 1, "放的人倒下了，别人也能引爆")
+	ok(g.gear.charges.is_empty() and g.gear.left.charge == 2, "放的人倒下了，别人也能引爆")
 	mate(0).hp = 100
 	mate(1).hp = 100
 	mate(2).hp = 100
@@ -1253,3 +1254,120 @@ func _gate(p: Vector3, cl: Array) -> Vector3:
 			return at
 		l += d
 	return Vector3.INF
+
+
+## 0.13.0：每个人自己的专长、枪、强化、套装，和存盘
+func own() -> void:
+	# --- 专长 ---
+	var run := perks(["rush", "armor"], "raid")
+	run.gun = "c9"
+	run.captain.spec = "assault"
+	await fresh(run, true)
+	await still()
+	var p := g.player
+	var c9: float = Weapons.d("c9").reload
+	ok(p.weapons[0].id == "c9" and p.nades.size() == 3 and not p.kit and g.spec_of(p) == "assault", "突击手拿自己挑的枪")
+	p.select("c9", true)
+	p.draw_t = 0.0
+	p.inst().ammo = 1
+	p.start_reload()
+	ok(absf(p.reload_t - c9 * 0.75 * 0.8) < 0.01, "突击手加强攻两样，换弹 %.2f 秒，原来 %.2f 秒" % [p.reload_t, c9])
+	ok(is_equal_approx(g.reload_k(mate(0)), 0.8) and g.reload_k(g.chief) == 1.0, "机器人队员只跟着强化快，敌人不变")
+	run = perks([], "raid")
+	run.captain.spec = "engineer"
+	await fresh(run, true)
+	ok(g.player.kit and g.player.nades.size() == 5, "爆破手有拆弹器，多两颗投掷物")
+	run = perks([], "raid")
+	run.captain.spec = "medic"
+	await fresh(run, true)
+	await still()
+	var m0 := mate(0)
+	m0.hp = 80
+	m0.global_position = g.player.global_position + Vector3(2, 0, 0)
+	await ticks(64)
+	ok(m0.hp >= 86, "医护兵身边的人回血 %d" % m0.hp)
+	g._kill(m0, g.chief, "k47", false, false, Vector3.FORWARD)
+	g.player.global_position = g.downed[0].pos + Vector3(0.8, 0, 0)
+	g.player.cmd.use = true
+	await ticks(roundi(64 * ExpGame.SAVE_TIME * 0.5) + 6)
+	ok(m0.alive, "医护兵救人快一倍")
+	g.player.cmd.use = false
+	# --- 神枪手标人，陷阱三样打标出来的更疼 ---
+	run = perks(["mortar", "charge", "drone"], "raid")
+	run.captain.spec = "sniper"
+	await fresh(run, true)
+	await still()
+	ok(g.gear.left == {mortar = 3, charge = 4, drone = 3}, "陷阱两样：道具多用一次 %s" % str(g.gear.left))
+	p = g.player
+	var ln := lane()
+	var foe: Character = g.team_chars(0).filter(func(c: Character) -> bool: return c != g.chief and c.special == "")[0]
+	put(p, ln[0], ln[1])
+	put(foe, ln[0] + ln[1] * 10.0, -ln[1])
+	foe.armor = 0
+	foe.helmet = false
+	foe.hp = 400
+	g.damage(foe, p, 40, "r4", 1, ln[1])
+	var plain := 400 - foe.hp
+	ok(g.xs.scanned(foe) <= 0.0, "还没标出来")
+	await ticks(48)
+	ok(g.xs.scanned(foe) > 5.0, "准星压住半秒就标出来")
+	foe.hp = 400
+	g.damage(foe, p, 40, "r4", 1, ln[1])
+	ok(400 - foe.hp == roundi(plain * 1.3), "陷阱三样：标出来的人多受三成 %d 对 %d" % [400 - foe.hp, plain])
+	# --- 潜入三样、强攻三样 ---
+	run = perks(["quiet", "sync", "decoy"], "raid")
+	await fresh(run, true)
+	ok(g.shy(g.player) > 1.5 and g.shy(g.chief) == 1.0, "潜入两样：敌人认得慢")
+	foe = g.team_chars(0).filter(func(c: Character) -> bool: return c != g.chief and c.special == "")[0]
+	foe.armor = 0
+	foe.hp = 400
+	foe.controller.target = null
+	g.time_left = 0.0
+	g.state = Game.State.LIVE
+	g.damage(foe, g.player, 40, "r4", 1, Vector3.FORWARD)
+	ok(400 - foe.hp == plain * 2, "潜入三样：没发现你们的人挨双倍 %d" % (400 - foe.hp))
+	run = perks(["rush", "armor", "fire"], "raid")
+	await fresh(run, true)
+	await still()
+	p = g.player
+	p.spawn_protect = 0.0
+	g.damage(p, g.chief, 900, "k47", 1, Vector3.FORWARD)
+	ok(p.alive and p.hp == 30, "强攻三样：撑住一次")
+	p.spawn_protect = 0.0
+	g.damage(p, g.chief, 900, "k47", 1, Vector3.FORWARD)
+	ok(not p.alive, "第二次就倒下了")
+	# --- 三名真人各有各的 ---
+	run = perks(["drone"], "raid")
+	run.members[0].perks = ["armor"]
+	run.members[1].perks = ["quiet", "charge"]
+	var h: Array[Character] = await crew(run, 3)
+	ok(g.owns(h[0], "drone") and not g.owns(h[1], "drone") and g.owns(h[1], "armor") and g.hushed(h[2]) and not g.hushed(h[0]) and g.owns(g.roster[3][0], "drone"), "强化各算各的，机器人跟队长")
+	ok(g.gear.bags[h[0].cid] == {drone = 2} and g.gear.bags[h[1].cid].is_empty() and g.gear.bags[h[2].cid] == {charge = 3}, "道具各用各的")
+	var bot: Character = g.roster[3][0]
+	run.members[0].saved = true
+	g._kill(h[1], g.chief, "k47", false, false, Vector3.FORWARD)
+	h[1].death_t = 1.0
+	ok(not run.members[0].alive and g.take_over(h[1], bot) and g.owns(h[1], "armor") and not g.owns(h[1], "drone"), "接管机器人，本事还是自己的")
+	run.finish(true, "", 1.0, 1, [], 1)
+	ok([run.captain, run.members[0], run.members[1]].all(func(m: Dictionary) -> bool: return m.due and m.offer.size() == 3 and not m.offer.any(func(q: String) -> bool: return q in m.perks)) and not run.members[2].due, "每名真人三选一，倒下的也有")
+	run.take(run.members[0].offer[0], run.members[0])
+	var r := run.seat(Net.token(2), "小明", [Net.token(1), Net.token(2), Net.token(3)])
+	ok(r.role == "recruit" and r.perks.size() == 2 and "armor" in r.perks, "成了补充兵，强化还在")
+	# --- 长相跟着名字 ---
+	ok(g.roster.all(func(q: Array) -> bool: return q[1].role in ["lead", "recruit"] or q[0].bot_index % 3 == Expedition.look(q[1].name)), "同一个名字总是同一副长相")
+	var looks := {}
+	for m: Dictionary in run.members:
+		looks[Expedition.look(m.name)] = true
+	ok(looks.size() == 3, "三名队员三副长相")
+	# --- 存盘 ---
+	run.save(true)
+	var back := Expedition.saved(true)
+	ok(back != null and var_to_str(back.captain) == var_to_str(run.captain) and var_to_str(back.members) == var_to_str(run.members) and back.stage == run.stage and var_to_str(back.cards) == var_to_str(run.cards) and back.boss == run.boss, "存下来再读出来一样")
+	run.over = true
+	run.save(true)
+	ok(Expedition.saved(true) == null, "打完了就不再接着")
+	var f := FileAccess.open(Expedition._file(false), FileAccess.WRITE)
+	f.store_string("{坏掉的")
+	f.close()
+	ok(Expedition.saved(false) == null, "坏掉的存档当没有")
+	Expedition.forget(false)

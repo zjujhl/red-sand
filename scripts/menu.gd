@@ -172,7 +172,7 @@ func show_pause(net := false, hints := false, exped := false) -> void:
 			_left.add_child(UiKit.button("邀请朋友", _show_invite))
 		_left.add_child(UiKit.button("管理玩家", _show_players))
 		_left.add_child(UiKit.button("结束比赛，回到房间", Net.end_match))
-	_left.add_child(UiKit.button(_leave_text() if net else ("放弃远征，返回主菜单" if exped else "返回主菜单"), func() -> void: quit_to_menu.emit()))
+	_left.add_child(UiKit.button(_leave_text() if net else ("返回主菜单（下次从这一关开头接着打）" if exped else "返回主菜单"), func() -> void: quit_to_menu.emit()))
 
 ## 房主：比赛中查看和移出玩家
 func _show_players() -> void:
@@ -735,8 +735,10 @@ func _fill_room() -> void:
 		var s := "%s   ·   %s" % [maps[maxi(ids.find(lb.map), 0)], "死亡竞赛 %d 分钟" % lb.minutes if lb.dm else "爆破，先赢 %d 回合" % lb.first_to]
 		s += "   ·   每队 %d 人，空位由%s机器人补上" % [lb.per_team, ["简单", "普通", "困难"][clampi(lb.diff, 0, 2)]] if lb.bots else "   ·   不补机器人"
 		_room_box.add_child(UiKit.label(s, 19, UiKit.ACC))
-	if own:                     # 选项多，行压紧些，聊天框才不会被挤出屏幕
-		for r in _room_box.get_children():
+	if lb.exped:
+		exp.loadout_rows(_room_box)
+	if own or lb.exped:         # 选项多，行压紧些，聊天框才不会被挤出屏幕
+		for r in _room_box.get_children().filter(func(q: Node) -> bool: return q.get_child_count() > 1):
 			for b: Button in r.get_child(1).get_children():
 				b.custom_minimum_size.y = 36
 				for k in ["normal", "hover", "pressed", "hover_pressed"]:
