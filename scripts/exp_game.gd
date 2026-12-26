@@ -635,6 +635,9 @@ func raise_alarm(p: Vector3) -> void:
 	alarm = 0.0
 	_more = 45.0
 	brain[0].on_alarm(p)
+	for c in team_chars(0):
+		if c.global_position.distance_to(p) < 45.0 and Voice.say(c, "push"):
+			break
 	if kind != "hold" and phase == 0:
 		tell("你们被发现了")
 		Sfx.ui("round_start", -12.0)
@@ -721,6 +724,8 @@ func _send(n: int) -> void:
 		if c:
 			came.append(c)
 	foes.wave(came, wave)
+	if not came.is_empty():
+		Voice.say(came[0], "push", 60.0)
 	raise_alarm(point)
 
 func _leave(dt: float) -> void:
@@ -824,6 +829,11 @@ func open_exit(title: String, sub: String, secs_: float) -> void:
 
 # ---------- 队员的生死 ----------
 
+func throw_nade(c: Character, id: String, pos: Vector3, vel: Vector3) -> void:
+	super(c, id, pos, vel)
+	if c.team == 0:
+		Voice.say(c, "nade", 32.0)
+
 func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, dir: Vector3) -> void:
 	var kept := {}
 	var info := {}
@@ -832,6 +842,11 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 		info = {by = a.display_name if a and a != v else "", w = id, head = head, place = map.area_name(v.global_position), dist = a.global_position.distance_to(v.global_position) if a else 0.0}
 	super(v, a, id, head, wallbang, dir)
 	if v.team == 0:
+		var near: Character = null                # 旁边的人喊一声
+		for o in team_chars(0):
+			if o != v and o.global_position.distance_to(v.global_position) < 18.0 and (near == null or o.global_position.distance_to(v.global_position) < near.global_position.distance_to(v.global_position)):
+				near = o
+		Voice.say(near, "down")
 		if a and a.team == 1:
 			if mems.has(a):
 				mems[a].kills += 1

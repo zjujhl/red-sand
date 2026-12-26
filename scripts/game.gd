@@ -1049,7 +1049,7 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 			if near.distance_to(c.eye()) < 1.6 and near.distance_to(from) > 2.0:
 				if c.is_local():
 					Sfx.play("whiz", near, 12.0, -2.0, 0.1)
-				elif c.is_player:
+				elif c.is_player and Net.host:
 					Net.host.ev(["snd", "whiz", near, 12.0, -2.0, 0.1], c.peer)
 				elif c.controller:
 					c.controller.on_threat(sh.global_position, sh)
