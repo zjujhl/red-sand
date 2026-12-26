@@ -605,6 +605,33 @@ func set_exp() -> void:
 	main.menu.exp.show_start()
 	await frames(2)
 	await snap("exp_start")
+	var pg: ExpPage = main.menu.exp
+	var day := Expedition.today()
+	Career.data = Career.blank()
+	Career.data.best.exp_ladder = 5
+	pg.run.diff = 1
+	pg.run.ladder = 5
+	pg.show_start(true)
+	await frames(2)
+	await snap("exp_ladder")
+	pg.show_daily()
+	await frames(2)
+	await snap("exp_daily")
+	Career.data.daily[day] = {day = day, score = 5210, stages = 5, left = 2, kills = 40, secs = 700}
+	pg.show_daily("朋友的成绩 " + Expedition.code({day = day, score = 5873, stages = 5, left = 3, kills = 47, secs = 512}))
+	await frames(2)
+	await snap("exp_daily_done")
+	Career.data.total.exp_runs = 12
+	Career.data.total.exp_wins = 5
+	Career.data.total.exp_days = 3
+	main.menu._show_career(1)
+	await frames(2)
+	await snap("career_marks")
+	main.menu._show_career(0)
+	await frames(2)
+	await snap("career_all")
+	Career.data = Career.blank()
+	pg.show_start()
 	var run: Expedition = main.menu.exp.run
 	run.perks = ["drone", "mortar", "charge"]
 	run.captain.hurt = true

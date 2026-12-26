@@ -122,7 +122,12 @@ func show_main() -> void:
 		_left.get_child(-1).custom_minimum_size.y = 2
 		_start_button(_left, "新手试玩  ·  边玩边学", func() -> void: intro_requested.emit()).alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_left.add_child(UiKit.button("开始对局", _show_setup, 25))
-	_left.add_child(UiKit.button("小队远征  ·  测试中", func() -> void: exp.show_start(true), 20))
+	var expd := HBoxContainer.new()
+	expd.add_theme_constant_override("separation", 8)
+	_left.add_child(expd)
+	for b: Button in [UiKit.button("小队远征", func() -> void: exp.show_start(true), 20), UiKit.button("每日远征", exp.show_daily, 20)]:
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		expd.add_child(b)
 	_left.add_child(UiKit.button("死亡竞赛", _show_dm, 20))
 	_left.add_child(UiKit.button("联机对战" if Web.on else "局域网联机", show_lan, 20))
 	_left.add_child(UiKit.button("训练场", _show_practice, 20))
@@ -736,7 +741,7 @@ func _fill_room() -> void:
 				Settings.bots_per_team = i + 1
 				Net.set_option.call_deferred("per_team", i + 1)))
 	elif lb.exped:
-		_room_box.add_child(UiKit.label("小队远征   ·   从%s开始   ·   %s" % [maps[maxi(ids.find(lb.map), 0)], Expedition.DIFFS[clampi(lb.exp.get("diff", 1), 0, 2)]], 19, UiKit.ACC))
+		_room_box.add_child(UiKit.label("小队远征   ·   从%s开始   ·   %s" % [maps[maxi(ids.find(lb.map), 0)], Expedition.DIFFS[clampi(lb.exp.get("diff", 1), 0, 2)] + (" 加码 %d" % lb.exp.ladder if lb.exp.get("ladder", 0) > 0 else "")], 19, UiKit.ACC))
 	else:
 		var s := "%s   ·   %s" % [maps[maxi(ids.find(lb.map), 0)], "死亡竞赛 %d 分钟" % lb.minutes if lb.dm else "爆破，先赢 %d 回合" % lb.first_to]
 		s += "   ·   每队 %d 人，空位由%s机器人补上" % [lb.per_team, ["简单", "普通", "困难"][clampi(lb.diff, 0, 2)]] if lb.bots else "   ·   不补机器人"

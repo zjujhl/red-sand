@@ -51,7 +51,10 @@ func show_start(keep := false) -> void:
 	net = false
 	var v := m._panel("小队远征（测试中）")
 	v.add_theme_constant_override("separation", 5)
-	_line(v, "你带三名队员连打五关，以少打多。倒下的人 25 秒内能救，每关一次，没救回来就没了。")
+	if Career.data.is_empty():
+		Career.load_file()
+	if Career.data.best.exp_ladder == 0:       # 打赢过的人不用再看
+		_line(v, "你带三名队员连打五关，以少打多。倒下的人 25 秒内能救，每关一次，没救回来就没了。")
 	var old_run := Expedition.saved("solo")
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 8)
@@ -60,9 +63,6 @@ func show_start(keep := false) -> void:
 		var ob := UiKit.button("接着上次：" + old_run.progress(), func() -> void: _resume(old_run), 18)
 		ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(ob)
-	var today := Expedition.today()
-	var got := Career.daily(today)
-	top.add_child(UiKit.button("每日远征" + ("" if got.is_empty() else ("（打了一半）" if got.score < 0 else "（%d 分）" % got.score)), func() -> void: show_daily.call_deferred(), 17))
 	top.add_child(UiKit.button("换一队人", func() -> void: show_start.call_deferred(), 17))
 	var team := HBoxContainer.new()
 	team.add_theme_constant_override("separation", 14)
@@ -88,6 +88,8 @@ func show_start(keep := false) -> void:
 func _resume(r: Expedition) -> void:
 	run = r
 	if r.cards.is_empty():
+		if r.daily != "":
+			r.retries += 1
 		m.exp_requested.emit(r)
 	else:
 		show_result(r)
@@ -126,20 +128,24 @@ func _diff_rows(v: VBoxContainer, r: Expedition, again: Callable) -> void:
 		Career.load_file()
 	var top: int = Career.data.best.exp_ladder
 	r.ladder = mini(r.ladder, top) if r.diff > 0 else 0
-	m._row(v, "难度", m._choice(Expedition.DIFFS, r.diff, func(i: int) -> void:
+	var h := m._choice(Expedition.DIFFS, r.diff, func(i: int) -> void:
 		var was := r.diff
 		r.diff = i
 		if top > 0 and (i == 0) != (was == 0):
-			again.call()))
-	if top == 0 or r.diff == 0:
-		return
-	m._row(v, "加码", m._choice(["不加"] + range(1, top + 1).map(func(i: int) -> String: return str(i)), r.ladder, func(i: int) -> void:
-		r.ladder = i
-		r.deal(r.now.map)                    # 路线卡上的敌人跟着变
-		r.choose(0 if Expedition.INTEL[r.cards[0].intel].risk == 0 else 1, true)
-		again.call()))
+			again.call())
+	if top > 0 and r.diff > 0:
+		var b := UiKit.button("加码 %d / %d" % [r.ladder, top], func() -> void:
+			r.ladder = (r.ladder + 1) % (top + 1)
+			r.deal(r.now.map)                    # 路线卡上的敌人跟着变
+			r.choose(0 if Expedition.INTEL[r.cards[0].intel].risk == 0 else 1, true)
+			again.call(), 17)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(b)
+	m._row(v, "难度", h)
 	if r.ladder > 0:
-		_line(v, "；".join(Expedition.LADDER.slice(0, r.ladder)) + "。", 15, UiKit.BAD)
+		_line(v, "加码：" + "；".join(Expedition.LADDER.slice(0, r.ladder)) + "。", 14, UiKit.BAD)
+	elif top > 0 and r.diff > 0 and not net:
+		_line(v, "点“加码”逐级变难；打赢最高一级，再解锁下一级。" if top < Expedition.LADDER.size() else "点“加码”逐级变难，五级都已解锁。", 14)
 
 # ---------- 每日远征 ----------
 
@@ -150,7 +156,7 @@ func show_daily(paste := "") -> void:
 	var v := m._panel("每日远征  " + _day(day))
 	v.add_theme_constant_override("separation", 7)
 	_line(v, "同一天里，每个人碰到的队员、路线、敌情和指挥官都一样，难度固定为普通。每天第一次的成绩算数，之后再打是练习。")
-	_line(v, "过一关 1000 分，过得快最多再加 240；活着的队员每人 150，每打倒一人 10。", 16)
+	_line(v, "过一关 1000 分，过得快最多再加 240；活着的队员每人 150，每打倒一人 10。打到一半退出、那一关再来一次，扣 200。", 16)
 	run = Expedition.new("", day)
 	run.captain.spec = Settings.exp_spec
 	run.gun = Settings.exp_gun
@@ -184,7 +190,6 @@ func show_daily(paste := "") -> void:
 	if paste != "":
 		e.text = paste
 		_compare(tip, paste)
-	v.add_child(UiKit.button("返回小队远征", func() -> void: show_start.call_deferred(), 17))
 
 static func _day(day: String) -> String:
 	return "%d 月 %d 日" % [int(day.get_slice("-", 1)), int(day.get_slice("-", 2))]
@@ -211,7 +216,7 @@ func _compare(tip: Label, text: String) -> void:
 func share_button(r: Dictionary) -> Button:
 	var b := UiKit.button("复制成绩，发给朋友", func() -> void: pass, 19)
 	b.pressed.connect(func() -> void:
-		Web.copy("赤砂行动 每日远征 %s：%s。成绩码 %s（在“小队远征 → 每日远征”里粘贴可以比分）" % [_day(r.day), Expedition.result_text(r), Expedition.code(r)])
+		Web.copy("赤砂行动 每日远征 %s：%s。成绩码 %s（在主菜单“每日远征”里粘贴可以比分）" % [_day(r.day), Expedition.result_text(r), Expedition.code(r)])
 		b.text = "已复制")
 	return b
 
@@ -283,6 +288,7 @@ func _road_row(cards: Array, picked: Callable, cur := 0) -> Control:
 ## 房主的选项
 func room_rows(v: VBoxContainer) -> void:
 	run = Net.run
+	net = true
 	_diff_rows(v, run, func() -> void:
 		Net.share_run()
 		Net.push_lobby.call_deferred())
@@ -307,9 +313,11 @@ func room_slots(v: VBoxContainer) -> void:
 	if me.get("due", false) and not lb.started:       # 接着上次的：还有一样强化没挑
 		m._row(v, "挑一样强化", m._choice(me.offer.map(func(p: String) -> String: return Expedition.PERKS[p].name), me.offer.find(lb.votes.get(Net.my_id(), {}).get("perk", "")), func(i: int) -> void: Net.vote.call_deferred(me.offer[i])))
 	if r.stage > 0:
-		_line(v, "接着上次：已经打完 %d 关。倒下的人 25 秒内能救，救不回来下一关只能当补充兵。" % r.stage, 17)
+		_line(v, "接着上次：已经打完 %d 关。倒下的人 %d 秒内能救，救不回来下一关只能当补充兵。" % [r.stage, int(r.down_time())], 17)
+	elif Career.data.get("best", {}).get("exp_ladder", 0) > 0:      # 打赢过的人只看这一关的情报
+		_line(v, "第一关 %s：%s。%s" % [Expedition.KINDS[r.kind()].name, Expedition.KINDS[r.kind()].goal, "情报：%s，%s" % [Expedition.INTEL[r.now.intel].name, Expedition.INTEL[r.now.intel].text] if r.now.intel != "" else ""], 17)
 	else:
-		_line(v, "第一关 %s：%s。%s没人的位置由机器人补上；倒下的人 25 秒内能救，救不回来下一关只能当补充兵。" % [Expedition.KINDS[r.kind()].name, Expedition.KINDS[r.kind()].goal, "情报：%s，%s" % [Expedition.INTEL[r.now.intel].name, Expedition.INTEL[r.now.intel].text] if r.now.intel != "" else ""], 17)
+		_line(v, "第一关 %s：%s。%s没人的位置由机器人补上；倒下的人 %d 秒内能救，救不回来下一关只能当补充兵。" % [Expedition.KINDS[r.kind()].name, Expedition.KINDS[r.kind()].goal, "情报：%s，%s" % [Expedition.INTEL[r.now.intel].name, Expedition.INTEL[r.now.intel].text] if r.now.intel != "" else "", int(r.down_time())], 17)
 	for i in 4:
 		var x: Dictionary = r.captain if i == 0 else r.members[i - 1]
 		if not x.alive and i > 0:

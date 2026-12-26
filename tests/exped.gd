@@ -77,6 +77,9 @@ func sim() -> void:
 	for i in int(a.sim):
 		var run := Expedition.new(ids[(i + int(a.get("seed", "0"))) % 3])
 		run.diff = int(a.get("diff", "1"))
+		run.ladder = int(a.get("ladder", "0"))
+		run.deal(run.now.map)
+		run.choose(0, true)
 		if a.has("kind"):                          # 只打某一种任务；at 是第几关（从 0 数）
 			run.stage = int(a.get("at", "2"))
 			var who: Array = Expedition.FOES.keys()
@@ -1348,6 +1351,8 @@ func daily() -> void:
 	run.log.append({win = true, kills = 4, secs = 100.0})
 	Career.record_exp(run, 1)
 	ok(Career.daily(run.daily).score == 1000 + 140 + 40 + 450 and Career.daily_streak(run.daily) == 4, "成绩 %d 分，连着四天" % Career.daily(run.daily).score)
+	run.retries = 1
+	ok(run.score() == 1430 and Expedition.from(run.dump()).retries == 1, "重打一关扣 200 分")
 	run.practice = true
 	run.log[-1].kills = 50
 	Career.record_exp(run, 1)

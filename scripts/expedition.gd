@@ -98,6 +98,7 @@ const LADDER := [
 var diff := 1
 var ladder := 0                  # 加码到第几级
 var daily := ""                  # 每日远征的日期；同一天所有人的路线、指挥官、队员都一样
+var retries := 0                 # 每日远征：一关打到一半退出、又从头来了几次，每次扣 200 分
 var practice := false            # 每日远征打过之后再练，不计成绩
 var dice := RandomNumberGenerator.new()
 var gun: String:                 # 队长的枪、强化，单机时就是你的
@@ -202,7 +203,7 @@ func _missing() -> String:
 
 # ---------- 联机：真人与队员 ----------
 
-const SENT := ["diff", "ladder", "daily", "practice", "stage", "now", "cards", "stock", "captain", "members", "recruits", "humans", "boss", "cuts", "log", "over", "won"]
+const SENT := ["diff", "ladder", "daily", "practice", "retries", "stage", "now", "cards", "stock", "captain", "members", "recruits", "humans", "boss", "cuts", "log", "over", "won"]
 
 ## 发给其他人看的一份（不含身份）
 func dump() -> Dictionary:
@@ -219,6 +220,8 @@ static func from(d: Dictionary) -> Expedition:
 	for k: String in SENT:
 		if d.has(k):
 			r.set(k, d[k])
+	if r.daily != "":                     # 之后补进来的人也按日期排
+		r._names = Expedition.new("", r.daily)._names
 	return r
 
 # ---------- 存盘：单机、开房各一份 ----------
@@ -266,7 +269,7 @@ static func saved(slot: String) -> Expedition:
 	if text == "":
 		return null
 	var d: Variant = str_to_var(text)
-	if not d is Dictionary or d.get("format", 0) != FORMAT or not d.get("run") is Dictionary or not d.run.has_all(SENT):
+	if not d is Dictionary or d.get("format", 0) != FORMAT or not d.get("run") is Dictionary or not d.run.has_all(SENT.filter(func(k: String) -> bool: return k not in ["ladder", "daily", "practice", "retries"])):    # 0.13 的存档没有这几样
 		return null
 	return from(d.run)
 
@@ -614,7 +617,7 @@ func score() -> int:
 		n += int(l.kills) * 10
 		if l.win:
 			n += 1000 + clampi(240 - int(l.secs), 0, 240)
-	return n + alive().size() * 150
+	return maxi(0, n + alive().size() * 150 - retries * 200)
 
 func result() -> Dictionary:
 	var out := {day = daily, score = score(), stages = log.filter(func(l: Dictionary) -> bool: return l.win).size(), left = alive().size(), kills = 0, secs = 0}
