@@ -253,6 +253,7 @@ const RS = window.RS = {
 	takeLost() { const l = this.lost; this.lost = false; return l; },
 	takePaste() { const t = this.pasted || ''; this.pasted = ''; return t; },
 	setPlaying(on) { this.playing = on; },
+	reload() { if (!this.playing) location.reload(); },
 	copy(t) { const f = () => { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); }; if (navigator.clipboard) navigator.clipboard.writeText(t).catch(f); else f(); },
 	hide() { store.set('rs_ran', '1'); this.times.ready = performance.now() - this.times.t0; const l = $('load'); if (l) { l.classList.add('gone'); setTimeout(() => l.remove(), 700); } },
 	die(msg) {
@@ -331,6 +332,7 @@ document.addEventListener('pointerlockchange', () => { if (!document.pointerLock
 window.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV' && !document.pointerLockElement) e.stopImmediatePropagation(); }, true);
 window.addEventListener('paste', (e) => { if (!RS.engine) return; RS.pasted = e.clipboardData.getData('text'); e.preventDefault(); e.stopImmediatePropagation(); }, true);
 window.addEventListener('contextmenu', (e) => e.preventDefault());
-window.addEventListener('beforeunload', (e) => { if (RS.playing) { e.preventDefault(); e.returnValue = ''; } });
+// 对局中、房间里、正等着朋友连进来时，刷新或关闭前先问一声
+window.addEventListener('beforeunload', (e) => { if (RS.playing || (window.RS_RTC && RS_RTC.links.size)) { e.preventDefault(); e.returnValue = ''; } });
 boot().catch((e) => { console.error(e); RS.die(e.message || String(e)); });
 })();

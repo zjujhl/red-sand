@@ -1,6 +1,6 @@
 extends Node
 ## 局内界面：各种任务、各个阶段画出来的字有没有叠在一起、有没有过时的。
-## godot --headless --path . res://tests/hud.tscn    加 -- shots=目录 时顺便截图（要有画面，不画三维场景）
+## godot --headless --path . res://tests/hud.tscn    加 -- w=1024 h=768 换窗口大小，shots=目录 时顺便截图（要有画面，不画三维场景）
 var fails := 0
 var main: Node
 var a := {}
@@ -107,7 +107,7 @@ func _ready() -> void:
 	seed(7)
 	get_viewport().disable_3d = true
 	if not a.has("shots"):
-		get_window().size = Vector2i(1600, 900)
+		get_window().size = Vector2i(int(a.get("w", 1600)), int(a.get("h", 900)))
 	Settings.quality = 0
 	Settings.map_id = "town"
 	Settings.reset_binds()
@@ -189,7 +189,7 @@ func exped() -> void:
 	main._open_chat()
 	await frames()
 	var box: Rect2 = main._chat.get_global_rect()
-	ok(texts.all(func(t: Array) -> bool: return not t[0].intersects(box)) and shown("第 5 句") and not shown("第 0 句"), "聊天记录不压着聊天框和血量 %s" % box)
+	ok(texts.all(func(t: Array) -> bool: return not t[0].intersects(box)) and shown("第 5 句") and (a.has("h") or not shown("第 0 句")), "聊天记录不压着聊天框和血量 %s" % box)
 	main._close_chat()
 	Input.action_press("score")
 	await look("board")

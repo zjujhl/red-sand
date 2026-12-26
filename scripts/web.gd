@@ -70,6 +70,11 @@ func _process(_dt: float) -> void:
 				box.delete_text(box.get_selection_from_column(), box.get_selection_to_column())
 			box.insert_text_at_caret(t)
 
+## 引擎会吞掉所有按键，浏览器收不到 F5；不在对局里时替它刷新（改键时按下的 F5 先被菜单用掉，到不了这里）
+func _unhandled_key_input(ev: InputEvent) -> void:
+	if on and ev is InputEventKey and ev.physical_keycode == KEY_F5 and ev.is_pressed() and not ev.is_echo():
+		js.reload()
+
 func copy(text: String) -> void:
 	if on:
 		js.copy(text)

@@ -587,7 +587,7 @@ func _input(ev: InputEvent) -> void:
 			buy.close()
 		else:
 			if not game.can_buy(pc.c) and pc.c.alive:
-				game.notice.emit("购买时间已经过了" if game.buy_left <= 0.0 else "回到出生点才能购买")
+				game.notice.emit("购买时间已经过了" if game.buy_left <= 0.0 or game.state == Game.State.POST else "回到出生点才能购买")
 			buy.open()
 
 func _process(dt: float) -> void:
