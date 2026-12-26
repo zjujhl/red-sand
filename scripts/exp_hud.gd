@@ -127,19 +127,23 @@ func _top() -> void:
 	var y := 124.0
 	var ch := x.the_chief()
 	if x.boss != "" and x.phase == 0 and x.chief_known and ch and ch.alive and (x.boss_k < 1.0 or g.spotted.get(ch, 0.0) > g.clock):
+		draw_rect(Rect2(cx - 184, y - 20, 368, 44), Color(0, 0, 0, 0.55))
 		_text(Vector2(cx - 170, y), ch.display_name, 18, UiKit.BAD)
 		_text(Vector2(cx + 170, y), "" if x.boss != "tu" else ("重甲碎了" if x.bare else "正面有重甲"), 15, UiKit.DIM, 2)
 		_bar(Vector2(cx - 170, y + 9), 340, 9, x.boss_k, UiKit.BAD)
-		y += 42
+		y += 48
 	if x.cap > 0.0:
+		draw_rect(Rect2(cx - 144, y - 21, 288, 45), Color(0, 0, 0, 0.55))
 		_text(Vector2(cx, y), "据点正在被占领，快回去", 19, UiKit.BAD, 1)
 		_bar(Vector2(cx - 130, y + 10), 260, 8, x.cap / ExpGame.CAP_TIME, UiKit.BAD)
-		y += 40
+		y += 49
 	if not x.call.is_empty():
+		draw_rect(Rect2(cx - 144, y - 21, 288, 45), Color(0, 0, 0, 0.55))
 		_text(Vector2(cx, y), "通讯兵在呼叫增援，打掉他", 19, UiKit.BAD, 1)
 		_bar(Vector2(cx - 130, y + 10), 260, 8, x.call[1] / ExpFoes.CALL_T, UiKit.BAD)
-		y += 40
+		y += 49
 	if pc.c.alive and x.aimed_at(pc.c.cid):
+		draw_rect(Rect2(cx - 144, y - 22, 288, 32), Color(0, 0, 0, 0.6))
 		_text(Vector2(cx, y), "%s瞄着你，快躲" % x.aimed_at(pc.c.cid).display_name, 21, Color(UiKit.BAD, 0.65 + 0.35 * sin(g.clock * 14.0)), 1)
 
 func _squad() -> void:

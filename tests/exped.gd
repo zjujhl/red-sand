@@ -62,9 +62,9 @@ func _ready() -> void:
 		await gates()
 	elif a.has("flow"):
 		await flow()
-	else:                                # 几段互不依赖，part=rules|party|more|led 可以分开同时跑
+	else:                                # 几段互不依赖，part=rules|party|more|led|foes 可以分开同时跑
 		await load_map("town")
-		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led]]:
+		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special]]:
 			if a.get("part", p[0]) == p[0] and not (a.has("quick") and p[0] == "party"):
 				await p[1].call()
 		print("exped: 失败 ", fails)
@@ -79,7 +79,13 @@ func sim() -> void:
 		run.diff = int(a.get("diff", "1"))
 		if a.has("kind"):                          # 只打某一种任务；at 是第几关（从 0 数）
 			run.stage = int(a.get("at", "2"))
-			run.now = {kind = a.kind, map = run.map_id(), intel = a.get("intel", ""), gifts = ["perk"]}
+			var who: Array = Expedition.FOES.keys()
+			who.shuffle()
+			run.now = {kind = a.kind, map = run.map_id(), intel = a.get("intel", ""), gifts = ["perk"], cut = "", foes = Array(a.foes.split("+", false)) if a.has("foes") else (["shield", "radio"] if a.kind == "hq" else who.slice(0, 1 if run.stage < 2 else 2))}
+			run.boss = a.get("boss", run.boss)
+			if a.kind == "hq":
+				for k in int(a.get("cuts", "4")):
+					run.cuts.append(run.cut_of(["raid", "hold", "bomb", "ambush", "loot", "rescue"].pick_random()))
 			for k in run.stage - 1:
 				run.take(run.offers()[0])
 		while not run.over:
@@ -101,7 +107,7 @@ func sim() -> void:
 				fails += 1
 				return
 			var l: Dictionary = run.log[-1]
-			print("R %d %s %s win=%d %s %s secs=%.0f kills=%d lost=%d left=%d lead=%d alarm=%.0f peak=%d hp=%s perks=%s" % [st, l.kind, l.map, int(l.win), l.why, "@" + it, l.secs, l.kills, l.lost.size(), run.alive().size(), int(g.lead.alive), g.alarm, peak, str(g.team_chars(1).map(func(c: Character) -> int: return c.hp)), ",".join(run.perks)])
+			print("R %d %s %s win=%d %s %s secs=%.0f kills=%d lost=%d left=%d lead=%d alarm=%.0f peak=%d hp=%s perks=%s foes=%s boss=%s t=%s cuts=%s" % [st, l.kind, l.map, int(l.win), l.why, "@" + it, l.secs, l.kills, l.lost.size(), run.alive().size(), int(g.lead.alive), g.alarm, peak, str(g.team_chars(1).map(func(c: Character) -> int: return c.hp)), ",".join(run.perks), "+".join(run.now.get("foes", [])), g.foes.boss, g.foes.tally, "+".join(run.cuts)])
 			for m: Dictionary in run.members:
 				if not m.alive and m.died.stage == st:
 					print("D ", m.name, " ", Expedition.ROLES[m.role].name, " ", Expedition.fate(m))
@@ -731,6 +737,199 @@ func led() -> void:
 	run.now.gifts = ["perk", "supply"]
 	run.finish(true, "", 1.0, 1, [], 3)
 	ok(run.log[0].gifts.size() == 4 and run.perks.size() == 2 and run.due and "“" in Expedition.gift_text(run.log[0].gifts), "三箱都有奖励 %s" % Expedition.gift_text(run.log[0].gifts))
+
+## 摆好一个人：位置、朝向，不动
+func put(c: Character, p: Vector3, d: Vector3) -> void:
+	c.global_position = p
+	c.velocity = Vector3.ZERO
+	c.yaw = atan2(-d.x, -d.z)
+	c.pitch = 0.0
+	c.cmd.yaw = c.yaw
+	c.cmd.pitch = 0.0
+
+## 从 a 的眼睛朝 p 开一枪，返回 v 掉了多少血
+func shoot(a: Character, v: Character, id: String, p: Vector3) -> int:
+	var was := v.hp
+	v.hp = maxi(v.hp, 250)             # 一枪打不死，后面还要接着试
+	var h0 := v.hp
+	g.fire_bullet(a, a.eye(), (p - a.eye()).normalized(), id)
+	var out := h0 - v.hp
+	v.hp = was
+	return out
+
+## 0.12.0：特殊敌人、指挥官、削弱、出发点
+func special() -> void:
+	# --- 路线卡 ---
+	var bosses := {}
+	for i in 40:
+		var q := Expedition.new("town")
+		bosses[q.boss] = true
+		q.choose(0)
+		for st in 4:
+			q.finish(true, "", 1.0, 1, [], 1)
+			if q.due:
+				q.take(q.offers()[0])
+			if q.cards.size() == 2 and (q.cards.any(func(c: Dictionary) -> bool: return c.foes.is_empty() or c.cut == "" or (c.kind == "hold" and "radio" in c.foes)) or q.cards[0].foes[0] == q.cards[1].foes[0]):
+				ok(false, "路线卡上的特殊敌人不对 %s" % str(q.cards))
+			q.choose(randi() % q.cards.size())
+		if q.now.kind != "hq" or q.cuts.size() != 4 or ["armor", "where", "chase"].any(func(c: String) -> bool: return q.cuts.count(c) > 1):
+			ok(false, "削弱不对 %s" % str(q.cuts))
+	ok(bosses.size() == 2, "两名指挥官都会遇到")
+	var run := perks([])
+	run.humans = 1
+	ok(range(60).any(func(_i: int) -> bool: return "sync" in run.offers()), "有机器人队员时能抽到同步开火")
+	run.humans = 4
+	ok(not range(60).any(func(_i: int) -> bool: return "sync" in run.offers()), "四名真人时不给同步开火")
+	# --- 出发点 ---
+	for id in ["town", "port", "frost"]:
+		await load_map(id)
+		run = perks([], "raid")
+		run.now.map = id
+		await fresh(run, true)
+		var l: Array = g.ways_in()
+		ok(l.size() >= 2 and l.all(func(p: Vector3) -> bool: return g._around(p).size() >= 5 and l.all(func(o: Vector3) -> bool: return o == p or g._way(o, p) > 25.0)), "%s 有 %d 处出发点，站得下、隔得远" % [id, l.size()])
+		ok(g.start in l and mate(0).global_position.distance_to(g.start) < 4.0 and g.team_chars(0).all(func(c: Character) -> bool: return c.global_position.distance_to(g.start) > 18.0), "%s 小队从其中一处出发，周围没有敌人" % id)
+	# --- 盾兵 ---
+	await load_map("town")
+	run = perks([], "raid")
+	run.now.foes = ["shield"]
+	await fresh(run, true)
+	ok(g.team_chars(0).filter(func(c: Character) -> bool: return c.special == "shield").size() == 1 and g.xs != null, "这一关有一名盾兵")
+	await still()
+	var ln := lane(20.0)
+	var o: Vector3 = ln[0]
+	var d: Vector3 = ln[1]
+	var s: Character = g.team_chars(0).filter(func(c: Character) -> bool: return c.special == "shield")[0]
+	clear_foes([s, g.chief])
+	put(g.chief, o + Vector3.DOWN * 0.0 + d * 200.0, d)
+	put(g.player, o, d)
+	put(s, o + d * 10.0, -d)
+	s.armor = 0
+	s.helmet = false
+	await ticks(2)
+	ok(s.shield_up() and shoot(g.player, s, "k47", s.chest_pos()) == 0 and shoot(g.player, s, "k47", s.head_pos()) == 0, "正面打胸口、打头都被盾挡住")
+	ok(shoot(g.player, s, "k47", s.global_position + Vector3.UP * 0.17) > 0 or shoot(g.player, s, "k47", s.global_position + Vector3.UP * 0.17 + d.cross(Vector3.UP) * 0.1) > 0, "盾下面露出来的脚打得到")
+	ok(shoot(g.player, s, "n96", s.chest_pos()) > 0, "N96 打得穿")
+	put(s, o + d * 10.0, d)
+	ok(shoot(g.player, s, "k47", s.chest_pos()) > 0, "从背后打得到")
+	put(s, o + d * 10.0, d.cross(Vector3.UP))
+	ok(shoot(g.player, s, "k47", s.chest_pos()) > 0, "从侧面打得到")
+	put(s, o + d * 10.0, -d)
+	s.blind_t = 2.0
+	ok(shoot(g.player, s, "k47", s.chest_pos()) > 0, "被闪到就举不住盾")
+	s.blind_t = 0.0
+	s.model._reload = 1.0
+	ok(shoot(g.player, s, "k47", s.chest_pos()) > 0, "换子弹时盾是放下的")
+	s.model._reload = 0.0
+	ok(s.controller == null and s.cur == "g9", "盾兵只用手枪")
+	# --- 通讯兵：喊完才有增援；先打掉就没有 ---
+	for kill in [false, true]:
+		run = perks([], "raid")
+		run.now.foes = ["radio"]
+		await fresh(run, true)
+		await still()
+		var r: Character = g.foes.radio
+		ok(r != null and r.alive and r.special == "radio", "这一关有通讯兵")
+		var n := g.alive_foes()
+		g.alarm = 0.1
+		g._more = 0.0
+		await ticks(64 * 2)
+		ok(g.alive_foes() == n and g._queue == 0, "他不喊就没有增援")
+		g.foes.calling = ExpFoes.CALL_T - 1.0
+		await ticks(16)
+		ok(g.xs.call.size() == 2 and g.xs.call[0] == r.cid, "界面上看得到他在喊")
+		if kill:
+			g._kill(r, g.player, "r4", false, false, Vector3.FORWARD)
+		await ticks(64 * 3)
+		ok((g._queue + g.alive_foes() > n) != kill, "打掉他，增援就不来了" if kill else "喊完了，增援来了")
+		ok(g.foes.calling < 0.0, "不再喊")
+	# --- 猎手：先瞄后打，打完换地方（机器人自己来） ---
+	run = perks([], "raid")
+	run.now.foes = ["hunter"]
+	await fresh(run, true)
+	g.time_left = 0.0
+	await ticks(2)
+	var h: Character = g.team_chars(0).filter(func(c: Character) -> bool: return c.special == "hunter")[0]
+	for c in g.team_chars(1):
+		if c != g.player:
+			g.mems.erase(c)
+			g._bench(c)
+	clear_foes([h, g.chief])
+	g.chief.controller.queue_free()
+	g.chief.controller = null
+	put(g.chief, o + d * 200.0, d)
+	put(g.player, o, d)
+	put(h, o + d * 18.0, -d)
+	h.controller.lvl = 2
+	g.player.hp = 9000
+	g.alarm = 1.0
+	var t0 := -1.0
+	var fired := -1.0
+	for i in 64 * 12:
+		await get_tree().physics_frame
+		g.player.velocity = Vector3.ZERO
+		if t0 < 0.0 and not g.xs.lasers.is_empty():
+			t0 = g.clock
+		if g.foes.tally.shots > 0:
+			fired = g.clock
+			break
+	ok(t0 > 0.0 and fired - t0 > 1.2 and fired - t0 < 5.0, "先亮激光，%.1f 秒之后才开枪" % (fired - t0))
+	var from := h.global_position
+	await ticks(64 * 6)
+	ok(h.global_position.distance_to(from) > 5.0, "开完枪换了地方 %.0f 米" % h.global_position.distance_to(from))
+	# --- 指挥官 ---
+	for b: String in Expedition.BOSSES:
+		run = perks([], "hq")
+		run.stage = 4
+		run.boss = b
+		await fresh(run, true)
+		var full := g.alive_foes()
+		ok(g.chief.special == b and g.chief.display_name == Expedition.BOSSES[b].name and not g.chief_known, "%s坐镇，位置不明，共 %d 人" % [g.chief.display_name, full])
+		run = perks([], "hq")
+		run.stage = 4
+		run.boss = b
+		run.cuts = ["guards", "guards", "armor", "where"]
+		await fresh(run, true)
+		ok(g.chief_known and full - g.alive_foes() >= 3, "削弱之后：知道位置，人从 %d 减到 %d" % [full, g.alive_foes()])
+		ok(g.foes.bare if b == "tu" else g.chief.armor == 0, "护甲没了")
+	run = perks([], "hq")
+	run.stage = 4
+	run.boss = "tu"
+	await fresh(run, true)
+	await still()
+	clear_foes([g.chief])
+	put(g.player, o, d)
+	put(g.chief, o + d * 10.0, -d)
+	g.chief.hp = 250
+	var front := shoot(g.player, g.chief, "k47", g.chief.chest_pos())
+	put(g.chief, o + d * 10.0, d)
+	var back := shoot(g.player, g.chief, "k47", g.chief.chest_pos())
+	ok(front > 0 and back > front * 1.5, "屠夫正面 %d 点，背后 %d 点" % [front, back])
+	g._queue_t = 9.0
+	g.chief.hp = 120
+	await ticks(4)
+	ok(g.foes.second and g.foes.bare and g._queue > 0, "剩一半血：甲碎了，喊来护卫")
+	g._queue = 0
+	# --- 带伤进下一关 ---
+	run = perks([], "raid")
+	await fresh(run, true)
+	await still()
+	g._kill(g.player, g.chief, "k47", false, false, Vector3.FORWARD)
+	bleed()
+	g._kill(g.chief, mate(0), "k47", false, false, Vector3.FORWARD)
+	await ticks(2)
+	g.time_left = 0.0
+	await ticks(2)
+	ok(run.captain.hurt, "队长没被救起来，下一关也带着伤")
+	run = perks([], "raid")
+	await fresh(run, true)
+	await still()
+	g._kill(mate(1), g.chief, "k47", false, false, Vector3.FORWARD)
+	g._kill(g.chief, mate(0), "k47", false, false, Vector3.FORWARD)
+	await ticks(2)
+	g.time_left = 0.0
+	await ticks(2)
+	ok(run.members[1].alive and run.members[1].hurt, "打赢时还倒着的人抬回来，带着伤")
 
 func more() -> void:
 	# --- 路线与奖励 ---

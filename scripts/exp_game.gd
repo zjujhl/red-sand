@@ -989,7 +989,7 @@ func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vec
 	if v.team == 1 and a and a.team == 0:
 		loud_t = clock
 	if v.special != "":
-		dmg = maxi(1, roundi(dmg * foes.scale(v, id, dir)))
+		dmg = maxi(1, roundi(dmg * foes.scale(v, id, dir, grp)))
 		foes.hurt(v)
 	super(v, a, dmg, id, grp, dir, wallbang)
 

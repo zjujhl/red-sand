@@ -1066,3 +1066,9 @@ func _exp_page(v: VBoxContainer, g: GridContainer) -> void:
 		"走到医护兵身边会慢慢回血。"]:
 		var t2 := UiKit.label("·  " + t, 17, UiKit.DIM)
 		v.add_child(t2)
+	v.add_child(_spacer(4))
+	for d: Dictionary in Expedition.FOES.values() + Expedition.BOSSES.values():
+		var t3 := UiKit.label("%s：%s" % [d.name, d.text], 17, UiKit.BAD)
+		t3.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		t3.custom_minimum_size.x = 640
+		v.add_child(t3)

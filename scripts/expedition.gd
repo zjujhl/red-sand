@@ -235,11 +235,11 @@ func deal(only_map := "") -> void:
 			var cap := captives()
 			c.who = cap[0].name if not cap.is_empty() else ""
 		c.cut = cut_of(k)
-		c.foes = []                              # 两张卡先碰到的特殊敌人不一样；死守没有通讯兵，敌人本来就一波波来
-		for j in FOES.size():
-			var f: String = who[(j + i) % who.size()]
-			if c.foes.size() < (1 if stage < 2 else 2) and not (f == "radio" and k == "hold"):
-				c.foes.append(f)
+		# 两张卡打头的特殊敌人不一样；死守没有通讯兵，敌人本来就一波波来
+		var l := who.filter(func(f: String) -> bool: return not (f == "radio" and k == "hold"))
+		if not cards.is_empty() and l[0] == cards[0].foes[0]:
+			l.push_back(l.pop_front())
+		c.foes = l.slice(0, 1 if stage < 2 else 2)
 		cards.append(c)
 	cards.shuffle()
 
