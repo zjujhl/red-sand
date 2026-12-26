@@ -68,9 +68,12 @@ func _ready() -> void:
 	Settings.reset_binds()
 	# 每一页都要放得下（画布 1600×900）
 	for q: Array in [["常规", main.menu._show_settings], ["画面", main.menu._show_video], ["按键", main.menu._show_keys], ["说明", main.menu._show_help], ["远征说明", func() -> void:
-		main.menu._exp_help = true
+		main.menu._help_tab = 1
 		main.menu._show_help()
-		main.menu._exp_help = false], ["对局", main.menu._show_setup], ["训练场", main.menu._show_practice]]:
+		main.menu._help_tab = 0], ["敌人说明", func() -> void:
+		main.menu._help_tab = 2
+		main.menu._show_help()
+		main.menu._help_tab = 0], ["对局", main.menu._show_setup], ["训练场", main.menu._show_practice]]:
 		q[1].call()
 		await frames(4)
 		var r: Rect2 = main.menu._right.get_global_rect()
