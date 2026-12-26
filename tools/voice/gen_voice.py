@@ -3,7 +3,7 @@
 
     pip install sherpa-onnx numpy          # 另需 ffmpeg
     下载 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2 并解压
-    python3 tools/voice/gen_voice.py 模型目录 [语音识别模型目录]
+    python3 tools/voice/gen_voice.py 模型目录 [语音识别模型目录 [只做哪些台词]]
 
 输出 assets/sfx/vo_嗓音_台词_序号.ogg（单声道 22 kHz）。给了识别模型（sherpa-onnx 的 paraformer 中文）时
 会把每句再听写一遍，听错的换个语速重念，挑最像的一版。模型不进仓库。"""
@@ -12,9 +12,11 @@ import numpy as np
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "sfx")
 # 嗓音 -> (说话人, 语速, 变调, 失真量)。1-3 普通敌人，4 屠夫（低沉），5 老鹰（冷淡，不喊）
-WHO = {1: (58, 1.15, 1.06, 1.5), 2: (78, 1.25, 1.04, 1.5), 3: (98, 1.2, 1.05, 1.5), 4: (68, 1.12, .87, 1.9), 5: (60, 1.0, .97, .6)}
+WHO = {1: (58, 1.15, 1.06, 1.5), 2: (78, 1.25, 1.04, 1.5), 3: (98, 1.2, 1.05, 1.5), 4: (68, 1.12, .87, 1.9), 5: (60, 1.0, .97, .6),
+	6: (63, 1.15, 1.03, 1.0), 7: (90, 1.25, 1.03, 1.0), 8: (87, 1.25, 1.02, 1.0)}      # 6-8 小队队员
 # 与 scripts/voice.gd 的 LINES 对应：台词 -> (哪些嗓音, 几种说法)
 ALL = (1, 2, 3)
+MATES = (6, 7, 8)
 LINES = {
 	"spot": (ALL, ["发现敌人！", "在那边！", "这里有人！"]),
 	"nade": (ALL, ["吃我一雷！", "扔雷了！"]),
@@ -28,6 +30,21 @@ LINES = {
 	"courier": ((1,), ["快走！"]),
 	"boss_tu": ((4,), ["过来啊！", "就凭你们？", "我还没倒下！", "都给我上！"]),
 	"boss_ying": ((5,), ["别动。", "换个地方。", "你跑不掉。"]),
+	"m_brief": (MATES, ["准备好了，走吧。"]),
+	"m_see": (MATES, ["前面有敌人！"]),
+	"m_chief": (MATES, ["看到目标了！"]),
+	"m_kill": (MATES, ["放倒一个。", "解决了。", "倒了一个。"]),
+	"m_down": (MATES, ["我倒了！"]),
+	"m_lost": (MATES, ["有人倒了，快去救人！"]),
+	"m_save": (MATES, ["撑住，我来救你！"]),
+	"m_thanks": (MATES, ["谢了，兄弟！"]),
+	"m_defuse": (MATES, ["我来拆，掩护我！"]),
+	"m_reload": (MATES, ["换弹，掩护我！"]),
+	"m_nade": (MATES, ["扔雷了，小心！"]),
+	"m_roger": (MATES, ["收到！", "明白！"]),
+	"m_go": (MATES, ["马上过去！"]),
+	"m_clear": (MATES, ["这边安全了。"]),
+	"m_leave": (MATES, ["该撤了！"]),
 }
 
 
@@ -85,8 +102,11 @@ def main():
 	t = tts(sys.argv[1])
 	os.dup2(os.open(os.devnull, os.O_WRONLY), 2)      # 识别库每句都往外打日志
 	r = asr(sys.argv[2]) if len(sys.argv) > 2 else None
+	only = sys.argv[3] if len(sys.argv) > 3 else ""             # 第三个参数：只重做名字以它开头的台词
 	total = bad = 0
 	for key, (who, texts) in LINES.items():
+		if not key.startswith(only):
+			continue
 		for w in who:
 			sid, speed, pitch, drive = WHO[w]
 			for i, text in enumerate(texts):
