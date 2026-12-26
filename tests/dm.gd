@@ -22,7 +22,7 @@ func _binds() -> void:
 	Settings.reset_binds()
 	ok(Settings.key("reload") == "R" and Settings.key("fire") == "左键" and Settings.key("jump") == "空格", "默认按键名")
 	ok(key(KEY_C).is_action_pressed("crouch") and key(KEY_CTRL).is_action_pressed("crouch"), "蹲下有两个键")
-	ok(Settings.bind("reload", 0, KEY_F) == "" and key(KEY_F).is_action_pressed("reload") and not key(KEY_R).is_action_pressed("reload"), "换弹改到 F")
+	ok(Settings.bind("reload", 0, KEY_K) == "" and key(KEY_K).is_action_pressed("reload") and not key(KEY_R).is_action_pressed("reload"), "换弹改到 K")
 	ok(Settings.bind("jump", 1, KEY_E) == "use" and Settings.key("use") == "未设置" and key(KEY_E).is_action_pressed("jump") and key(KEY_SPACE).is_action_pressed("jump"), "冲突时从原动作移除")
 	Settings.bind("use", 0, -MOUSE_BUTTON_XBUTTON1)
 	ok(Settings.key("use") == "侧键 1", "绑定鼠标侧键")
@@ -35,7 +35,7 @@ func _binds() -> void:
 	Settings.binds = Settings.default_binds()
 	Settings._load_binds(cf2)
 	Settings.apply_binds()
-	ok(Settings.key("reload") == "F" and Settings.key("use") == "侧键 1", "存档往返")
+	ok(Settings.key("reload") == "K" and Settings.key("use") == "侧键 1", "存档往返")
 	var ids := {}
 	for a: Array in Settings.default_binds().values():
 		for c: int in a:

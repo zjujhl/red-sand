@@ -590,8 +590,8 @@ func _end_round(win_team: int, reason: String) -> void:
 		Net.host.ev(["banner", "%s 获胜" % TEAM_NAMES[win_team], sub, win_team])
 	if player:
 		Sfx.ui("round_win" if player.team == win_team else "round_lose", -4.0)
-	# 平在赛点（如 12:12）进入加时
-	if score[0] == target - 1 and score[1] == target - 1:
+	# 平在赛点（如 12:12）进入加时；新手试玩是短局，2:2 就一回合定胜负
+	if not intro and score[0] == target - 1 and score[1] == target - 1:
 		target += 3
 		next_swap = round_no
 
@@ -666,6 +666,7 @@ func _sight() -> void:
 func _practice_tick() -> void:
 	if not player.alive:
 		player.spawn(map.spawns(player.team)[0], map.spawn_yaw(player.team))
+		player.give("k47" if player.team == 0 else "r4")
 	player.money = MAX_MONEY
 	if _tick % 8 == 0:
 		_items_tick()
@@ -764,7 +765,8 @@ func _bomb_tick(dt: float) -> void:
 			if bomb.t > 0.0 or state == State.POST:
 				return
 			for c in chars:
-				if c.alive and c.team == 0 and c.global_position.distance_to(bomb.pos) < 1.2:
+				# 带包的人倒在箱子上时，站在箱子边也要捡得到
+				if c.alive and c.team == 0 and Vector2(c.global_position.x - bomb.pos.x, c.global_position.z - bomb.pos.z).length() < 1.5 and absf(c.global_position.y - bomb.pos.y) < 2.0 and _clear(c.eye(), bomb.pos + Vector3.UP * 0.35):
 					_clear_bomb()
 					c.has_bomb = true
 					Sfx.at("pickup", c.global_position, 12.0)

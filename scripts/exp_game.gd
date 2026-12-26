@@ -777,7 +777,7 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 		if a and a.team == 1:
 			if mems.has(a):
 				mems[a].kills += 1
-			if run.has("rush"):
+			if run.has("rush") and a.alive:          # 人倒下之后他扔的雷才炸死人，不算
 				a.hp = mini(max_hp(a), a.hp + 20)
 				a.haste = 1.28
 				a.set_meta("haste_t", clock + 4.0)

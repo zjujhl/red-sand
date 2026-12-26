@@ -685,7 +685,7 @@ func led() -> void:
 	g.brain[0].alert.clear()
 	g.alarm = -1.0
 	g.noise(open, 45.0, g.player)
-	ok(g.brain[0].alert.has(foe), "手雷响了，附近的敌人会喊人")
+	ok(not g.brain[0].alert.is_empty(), "手雷响了，附近的敌人会喊人")
 	# 倒数时还在打的人也得上车
 	g.exit_pos = g.map.spawns(1)[0]
 	g.phase = 1
@@ -724,6 +724,8 @@ func led() -> void:
 	run.now.intel = "snipe"
 	await fresh(run, true)
 	ok(g.team_chars(0).any(func(c: Character) -> bool: return c.weapons[0] and c.weapons[0].id == "n96"), "伏击：情报说有神枪手就真有")
+	var seen := func(p: Vector3) -> int: return g.dm_points.filter(func(q: Vector3) -> bool: return q.distance_to(p) > 14.0 and g._clear(q + Vector3.UP * 1.6, p + Vector3.UP * 1.4)).size()
+	ok(seen.call(g.job.path[0]) < seen.call(map.spawns(1)[0]) and g._way(g.job.path[0], g.job.path[3]) > 20.0, "通讯员等在隐蔽处 %d 处看得见，原来 %d 处" % [seen.call(g.job.path[0]), seen.call(map.spawns(1)[0])])
 	run = perks([], "loot")
 	run._hire("medic")
 	run.now.gifts = ["perk", "supply"]

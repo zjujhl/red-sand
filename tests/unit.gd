@@ -232,6 +232,22 @@ func _ready() -> void:
 	# --- 指令 ---
 	var br: TeamBrain = g.brain[0]
 	ok(g.chars[2].controller == null, "测试机器人无控制器")
+	# 下命令的人倒了，“原地防守”就作废；包掉在箱子上也捡得到
+	g._make_bot(g.chars[2])
+	g.chars[2].controller.on_spawn()
+	br.command(p, "hold")
+	ok(g.chars[2].controller._obey(0.01), "原地防守")
+	p.alive = false
+	ok(not g.chars[2].controller._obey(0.01) and br.order.is_empty(), "下命令的人倒了就各打各的")
+	b = g.chars[2]
+	b.global_position = map.spawns(0)[0]
+	for c in g.chars:
+		c.has_bomb = false
+	g._clear_bomb()
+	var top := b.global_position + Vector3(0.95, 1.25, 0)
+	g.bomb = {state = "dropped", node = g._bomb_node(top, 0.0), pos = top, t = 0.0}
+	g._bomb_tick(0.1)
+	ok(b.has_bomb, "站在箱子边捡得到箱子上的炸药包")
 	# --- 赛制与加时 ---
 	fresh(1)
 	g.set_length(5)
@@ -245,6 +261,16 @@ func _ready() -> void:
 	g.next_swap = 8
 	g._start_round()
 	ok(g.next_swap == 11 and g.chars[0].money == 10000, "加时每 3 回合换边，资金 10000")
+	g.free()
+	g = Game.new()
+	add_child(g)
+	g.setup(map)
+	g.start_intro()
+	g.score = [2, 1]
+	g.round_no = 4
+	g.state = Game.State.LIVE
+	g._end_round(1 if not g.swapped else 0, "elim")
+	ok(g.score == [2, 2] and g.target == 3, "新手试玩不打加时 %s 目标 %d" % [str(g.score), g.target])
 	# --- 阵亡信息与命中提示 ---
 	fresh(2)
 	g.state = Game.State.LIVE

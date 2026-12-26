@@ -143,6 +143,19 @@ func _ready() -> void:
 	if e.alive:
 		print("DBG hp ", e.hp, " p ", p.global_position, " e ", e.global_position, " clear ", g._clear(p.eye(), e.head_pos()), " ammo ", p.inst().ammo, " spread ", p.spread(), " ang ", rad_to_deg(p.aim_dir().angle_to(e.head_pos() - p.eye())))
 	ok(not e.alive and p.kills == 1, "瞄头单发击杀，击杀数 %d" % p.kills)
+	# 拉枪栓时按换弹也算数；再开枪就作废
+	p.give("n96"); p.draw_t = 0.0; await wait(0.05)
+	await tap("fire", 0.05)
+	await tap("reload")
+	ok(p.inst().ammo == 4 and p.reload_t <= 0.0 and p.next_fire > 0.5, "还在拉枪栓 %d 发 %.2f %.2f %s" % [p.inst().ammo, p.reload_t, p.next_fire, p.cur])
+	await wait(1.4)
+	ok(p.reload_t > 0.0, "枪栓拉完自动接着换弹")
+	p.give("s12"); p.draw_t = 0.0; await wait(0.05)
+	await tap("fire", 0.05)
+	await tap("reload")
+	await tap("fire", 0.05)
+	await wait(0.8)
+	ok(p.reload_t <= 0.0 and p.inst().ammo == 6, "按了换弹又开枪，就不换了")
 	# 下包
 	for c in g.chars: c.has_bomb = false
 	p.has_bomb = true
