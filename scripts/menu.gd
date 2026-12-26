@@ -1060,6 +1060,16 @@ func _show_help() -> void:
 
 ## 特殊敌人和指挥官怎么对付
 func _foe_page(v: VBoxContainer) -> void:
+	v.add_child(UiKit.label("普通敌人会互相配合，听他们喊什么就知道要干什么：", 17, UiKit.DIM))
+	for t: String in ["中了枪就找掩体，躲一下再探头。一个人躲，另一个人就朝你开枪。",
+		"喊“我从侧面绕”“包抄他们”：有人绕到你旁边来了，派队员盯住侧面，或者换个地方。",
+		"喊“压上去”：几个人凑齐了，先扔雷再一起冲。趁他们集合时先打，或者往后退。",
+		"喊“我中弹了”“往后撤”：受了重伤的在逃，追上去就能解决。"]:
+		var t5 := UiKit.label("·  " + t, 18)
+		t5.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		t5.custom_minimum_size.x = 640
+		v.add_child(t5)
+	v.add_child(_spacer(6))
 	for q: Array in [["每关会有一两名特殊敌人，路线卡和简报上写着是谁。", Expedition.FOES], ["最后一关的指挥官，出发时就定了。前几关打赢都会削弱他。", Expedition.BOSSES]]:
 		v.add_child(UiKit.label(q[0], 17, UiKit.DIM))
 		for d: Dictionary in q[1].values():
