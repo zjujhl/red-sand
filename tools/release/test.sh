@@ -23,6 +23,7 @@ res://tests/unit.tscn -- map=port
 res://tests/unit.tscn -- map=frost
 res://tests/exped.tscn -- flow
 --fixed-fps 64 res://tests/exped.tscn
+--fixed-fps 64 res://tests/hud.tscn
 res://tests/ui.tscn
 res://tests/guard.tscn
 res://tests/audio.tscn

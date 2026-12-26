@@ -232,13 +232,13 @@ func normal() -> void:
 		if not dm:
 			main.pc.c.global_position = Vector3(0, 0, 0)
 			g.buy_left = 0.0
-			var said := [""]
-			g.notice.connect(func(t: String) -> void: said[0] = t)
+			var why := [""]
+			g.notice.connect(func(t: String) -> void: why[0] = t)
 			var e := InputEventAction.new()
 			e.action = "buy"
 			e.pressed = true
 			main._input(e)
-			ok(said[0] == "购买时间已经过了" and not main.buy.visible, "买不了时说明原因")
+			ok(why[0] == "购买时间已经过了" and not main.buy.visible, "买不了时说明原因")
 			g.team_chars(1).filter(func(c: Character) -> bool: return c != g.player)[0].alive = false
 			g.team_chars(1)[0].has_bomb = true
 			g.team_chars(1)[-1].has_bomb = true
@@ -253,6 +253,13 @@ func normal() -> void:
 				longest = w
 		g._kill(g.player, g.team_chars(0)[0], longest, true, true, Vector3.FORWARD)
 		await look(kind + "_4dead")
+		main.hud.rep.rows = [0, 1, 2, 3, 4].map(func(i: int) -> Array: return [g.team_chars(0)[mini(i, g.team_chars(0).size() - 1)].cid] + main.hud.rep.rows[0].slice(1))
+		main.hud._rep_t = 0.0
+		g.notice.emit("购买时间已经过了")
+		await look(kind + "_4rows")
+		var said: Array = texts.filter(func(t: Array) -> bool: return t[1] == "购买时间已经过了")
+		var top: Array = texts.filter(func(t: Array) -> bool: return t[1] == "击倒了你")
+		ok(not said.is_empty() and not top.is_empty() and said[0][0].end.y + 10.0 < top[0][0].position.y - 12.0, "提示不压着阵亡面板")
 		await ticks(150)
 		await look(kind + "_5spec")
 		if not dm:

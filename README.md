@@ -143,6 +143,7 @@ godot --headless --fixed-fps 64 --path . res://tests/coop.tscn -- map=port   # �
 godot --headless --fixed-fps 64 --path . res://tests/dm.tscn -- map=port secs=60     # 死亡竞赛、统计、按键绑定
 godot --headless --path . res://tests/audio.tscn                   # 空间音频：录下混音结果，测量方位、遮挡、混响
 godot --headless --path . res://tests/ui.tscn                      # 菜单、改键、结算流程
+godot --headless --fixed-fps 64 --path . res://tests/hud.tscn       # 对局里的字有没有叠住、过时（加 -- shots=目录 截图）
 godot --headless --fixed-fps 64 --path . res://tests/squad.tscn -- map=port   # 队友沟通、跟随、回防、保枪、守包
 godot --headless --fixed-fps 64 --path . res://tests/exped.tscn                 # 小队远征的规则；加 -- flow 走一遍界面，加 -- sim=10 diff=1 让机器人自己打，再加 kind=ambush at=2 只打某一种任务
 godot --headless --path . res://tests/career.tscn                  # 生涯存档与挑战、新手试玩、一键重买

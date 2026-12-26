@@ -435,7 +435,7 @@ func _status(c: Character, s: Vector2) -> void:
 	if game.dm:
 		_text(Vector2(28, y - 15), bk + "换枪", 17, UiKit.DIM)
 		if c.spawn_protect > 0.0:
-			_text(Vector2(s.x * 0.5, s.y * 0.70), "重生保护  %.1f" % c.spawn_protect, 21, UiKit.GOOD, 1)
+			_text(Vector2(s.x * 0.5, minf(s.y * 0.70, _note_y(c, s) - 14.0)), "重生保护  %.1f" % c.spawn_protect, 21, UiKit.GOOD, 1)
 	elif not game.exped:
 		_text(Vector2(28, y - 14), "$ %d" % roundi(_money_shown), 25, UiKit.GOOD if ib else Color(UiKit.GOOD, 0.72))
 		if ib:
@@ -722,11 +722,18 @@ func _feed(s: Vector2) -> void:
 		_text(Vector2(x + 6, y + 23), vn, sz, Color(_team_col(f.vt), a), 0, false)
 		y += 37
 
+## 一行提示的高度：平时在准星下面；阵亡报告还在时挪到它上面，别叠在一起
+func _note_y(c: Character, s: Vector2) -> float:
+	if c.alive and (rep.is_empty() or _rep_t > 3.5):
+		return s.y * 0.76
+	var n := mini(rep.rows.size(), 5) if rep.has("rows") else 0
+	return minf(s.y * 0.56, s.y - 252.0 - (42.0 + n * 27.0 if n > 0 else 0.0))
+
 func _messages(c: Character, s: Vector2) -> void:
 	if note_t > 0.0:
 		var a := clampf(note_t, 0, 1)
 		var w := _w(note, 21) + 48
-		var ny := s.y * (0.76 if c.alive and (rep.is_empty() or _rep_t > 3.5) else 0.56)       # 阵亡报告在下面，别叠在一起
+		var ny := _note_y(c, s)
 		_panel(Rect2(s.x * 0.5 - w * 0.5, ny, w, 40), Color(0.05, 0.05, 0.05, 0.7 * a), 6)
 		_text(Vector2(s.x * 0.5, ny + 28), note, 21, Color(UiKit.TEXT, a), 1)
 	if game.state == Game.State.FREEZE and not game.exped:
