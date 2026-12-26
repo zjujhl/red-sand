@@ -1398,8 +1398,8 @@ func night() -> void:
 	ok(foes.any(func(c: Character) -> bool: return c.lamp) and foes.all(func(c: Character) -> bool: return c.lamp == (c.special not in ["hunter", "ying"] and c.cur != "n96")) and not mate(0).lamp, "敌人打着手电，猎手和队员不打")
 	var look := func() -> Array:
 		var e := map.environment
-		return [map.sun.light_energy, map.sun.light_color, e.tonemap_exposure, e.ambient_light_energy, e.sky.sky_material.get_shader_parameter("gain"), map._far_mat.get_shader_parameter("haze_col"), map._gi_mats[0].get_shader_parameter("gi_gain")]
-	for id: String in ["town", "port", "frost"]:
+		return [map.sun.light_energy, map.sun.light_color, e.tonemap_exposure, e.ambient_light_energy, e.sky.sky_material.get_shader_parameter("gain"), map._far_mat.get_shader_parameter("haze_col"), map._gi_mats[0].get_shader_parameter("gi_gain"), map._gi_mats[0].get_shader_parameter("gi_floor")]
+	for id: String in ["town", "port", "frost", "g1-5305-sand", "g1-30253-snow"]:
 		await load_map(id)
 		var day: Array = look.call()
 		Night.fall(map)
