@@ -31,7 +31,7 @@ var gone := false                # 通讯员出发了
 var captive := -1                # 还绑着的人
 var sync_t := 0.0                # 同步开火：还等几秒
 var perks: Array = []
-var squad: Array = []            # [代号, 兵种, 角色编号（没有为 -1）, 0 在场 1 倒下 2 没了, 玩家名（机器人为空）]
+var squad: Array = []            # [代号, 兵种, 角色编号（没有为 -1）, 0 在场 1 倒下 2 没了 3 打赢后抬了回来, 玩家名（机器人为空）, 带伤]
 var downed: Array = []           # [角色编号, 位置, 还剩几秒, 已救几秒, 正在救他的角色编号（没有为 -1）]
 var rings: Array = []            # [位置, 半径, 颜色]
 var scans := {}                  # 无人机标出的敌人：角色编号 -> 截止时刻
@@ -84,7 +84,7 @@ func pull(e: ExpGame) -> void:
 		for c: Character in e.mems:
 			if is_same(e.mems[c], m):
 				at = c.cid
-		var st := 0 if at >= 0 and e.chars[at].alive else (1 if e.downed.any(func(d: Dictionary) -> bool: return is_same(d.mem, m)) else 2)
+		var st := 0 if at >= 0 and e.chars[at].alive else (1 if e.downed.any(func(d: Dictionary) -> bool: return is_same(d.mem, m)) else (3 if e.state == Game.State.POST and e.win and m.alive else 2))
 		squad.append([m.name, m.role, at, st, e.chars[at].display_name if at >= 0 and e.chars[at].is_player else "", m.hurt])
 
 ## 变了才发。倒计时取整，免得每次都算变了
@@ -124,12 +124,12 @@ func unpack(a: Array) -> void:
 	var first := not ready
 	var hold := downed
 	var held := uses
-	var c := cap
+	var t := exit_t
 	for i in SEND.size():
 		set(SEND[i], a[i])
 	# 取整过的数只用来纠正，误差小就继续用自己数的，画面不跳
-	if absf(c - cap) < 0.6:
-		cap = c
+	if leaving and absf(t - exit_t) < 0.6:
+		exit_t = t
 	for d: Array in downed:
 		for o: Array in hold:
 			if o[0] == d[0]:
@@ -287,6 +287,8 @@ func scanned(c: Character) -> float:
 ## 目标：[位置, 字, 颜色, 离地多高]。HUD 和雷达用同一份
 func goals() -> Array:
 	var out := []
+	if g.state in [Game.State.POST, Game.State.OVER]:        # 打完了，不再指路
+		return out
 	match kind:
 		"raid", "hq":
 			if phase == 1:
