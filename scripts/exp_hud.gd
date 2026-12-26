@@ -327,6 +327,8 @@ func _brief() -> void:
 		lines.append(["情报：%s。%s" % [tip.name, tip.text], UiKit.BAD if tip.risk else UiKit.GOOD])
 	if x.kind != "hold":
 		lines.append(["没被发现时队员不会先开枪，等你开第一枪；叫他们自由行动就不等了。", UiKit.DIM])
+	if not x.tools.is_empty():
+		lines.append(["道具：" + "   ".join(x.tools.map(func(t: Array) -> String: return "[%s] %s" % [Settings.key("tool_" + t[0]), Expedition.PERKS[t[0]].name])), UiKit.ACC])
 	draw_rect(Rect2(o, Vector2(w, 158 + lines.size() * 28)), Color(0.05, 0.05, 0.05, 0.82))
 	draw_rect(Rect2(o, Vector2(w, 4)), UiKit.ACC)
 	_text(o + Vector2(24, 44), "第 %d / %d 关  %s" % [x.stage + 1, Expedition.LENGTH, d.name], 29, UiKit.TEXT)
