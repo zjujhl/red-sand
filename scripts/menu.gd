@@ -934,6 +934,7 @@ func _show_settings() -> void:
 	_row(v, "命中标记", _choice(["关", "开"], int(Settings.hit_marker), func(i: int) -> void: Settings.hit_marker = i == 1))
 	_row(v, "命中提示音", _choice(["关", "开"], int(Settings.hit_sound), func(i: int) -> void: Settings.hit_sound = i == 1))
 	_row(v, "远征按键提示", _choice(["关", "开"], int(Settings.key_tips), func(i: int) -> void: Settings.key_tips = i == 1))
+	_row(v, "敌人喊话字幕", _choice(["关", "开"], int(Settings.captions), func(i: int) -> void: Settings.captions = i == 1))
 	_row(v, "准星颜色", _choice(["绿", "青", "黄", "粉", "白"], Settings.crosshair_color, func(i: int) -> void: Settings.crosshair_color = i))
 	_row(v, "动态准星", _choice(["关", "开"], int(Settings.crosshair_dynamic), func(i: int) -> void: Settings.crosshair_dynamic = i == 1))
 

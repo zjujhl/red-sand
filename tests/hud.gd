@@ -99,6 +99,8 @@ func live(g: ExpGame) -> void:
 			c.controller.queue_free()
 			c.controller = null
 	g._more = 999.0
+	for t: String in ["我从侧面绕！", "别让他露头！"]:        # 敌人喊话的字幕一直在，看会不会压着别的
+		main.exp_hud._heard.append({t = 999.0, text = t, pos = g.player.global_position + Vector3(5, 0, 0)})
 
 func _ready() -> void:
 	for x in OS.get_cmdline_user_args():

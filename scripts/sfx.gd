@@ -1,4 +1,5 @@
 extends Node
+signal voiced(n: String, pos: Vector3)      # 听得见的一句人声，界面上配字幕
 ## 音效播放。世界里的声音走“双耳”总线：每个声源独占一条总线，按它相对头部的方位设置
 ## 两耳时间差、远侧耳的高频遮挡、前后上下的频谱差异；隔墙时变闷，远处的枪声换成远距离音色，
 ## 所有世界声音再按玩家所处空间（露天、巷道、室内）加混响。
@@ -166,6 +167,8 @@ func play(n: String, pos: Vector3, radius := 30.0, db := 0.0, pitch_var := 0.04)
 	if not enabled or muted:
 		return
 	if n.begins_with("vo_"):               # 人声有自己的音量，各人在自己的电脑上调
+		if _ear().origin.distance_to(pos) < radius:
+			voiced.emit(n, pos)
 		if Settings.voice <= 0.0:
 			return
 		db += linear_to_db(Settings.voice)

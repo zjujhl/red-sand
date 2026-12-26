@@ -247,7 +247,7 @@ func route(c: Character, at: Vector3) -> Array:
 	var nav := g.get_world_3d().navigation_map
 	var best := []
 	var bs := 55.0
-	for e: Vector3 in ends.slice(0, 5):
+	for e: Vector3 in ends.slice(0, 8):
 		var path := NavigationServer3D.map_get_path(nav, here, e, true)
 		var v := 0.0
 		var left := 0.0
@@ -269,7 +269,7 @@ func route(c: Character, at: Vector3) -> Array:
 func _flank(b: Bot, s: Dictionary, dt: float) -> bool:
 	if b.target or g.clock > s.t:
 		s.m = ""
-		s.wait = g.clock + (1.2 if b.target else 0.0)       # 绕到了：先开火，再找掩体
+		s.wait = g.clock + (0.8 if b.target and b.target.global_position.distance_to(b.c.global_position) < 16.0 else 0.0)       # 绕到近处了：先开火；还远就先找掩体
 		return false
 	if b._travel(s.way[0], dt, 1.2):
 		s.m = ""

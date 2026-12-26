@@ -7,6 +7,7 @@ var x: ExpState
 var pc: PlayerControl
 var font: Font
 var _put: Array = []         # 这一帧贴在画面边上的标记
+var _heard: Array = []       # 刚听见敌人喊的话 {t, text, pos}
 var _ban := {}               # 队员阵亡的大字 {t, name, how}
 
 func setup(game: Game, p: PlayerControl) -> void:
@@ -21,6 +22,10 @@ func setup(game: Game, p: PlayerControl) -> void:
 			return
 		_ban = {t = 5.0, m = m}
 		Sfx.ui("round_lose", -14.0))
+	Sfx.voiced.connect(func(n: String, pos: Vector3) -> void:
+		var t := Voice.text(n)
+		if t != "":
+			_heard = _heard.slice(-1) + [{t = 2.6, text = t, pos = pos}])
 	g.revived.connect(func(c: Character) -> void:
 		if c == pc.c:
 			pc.on_spawn())
@@ -32,6 +37,9 @@ func _process(dt: float) -> void:
 		_ban.t -= dt
 		if _ban.t <= 0.0:
 			_ban = {}
+	for q: Dictionary in _heard:
+		q.t -= dt
+	_heard = _heard.filter(func(q: Dictionary) -> bool: return q.t > 0.0)
 	queue_redraw()
 
 func _w(s: String, sz: int) -> float:
@@ -66,6 +74,8 @@ func _draw() -> void:
 	elif Settings.key_tips and g.state == Game.State.LIVE:
 		_keys()
 	_use()
+	if Settings.captions and g.state == Game.State.LIVE:
+		_captions()
 	if not _ban.is_empty() and g.state == Game.State.LIVE:
 		var a := minf(_ban.t, 1.0)
 		var y := size.y * 0.35             # 让开上面的横幅
@@ -340,6 +350,20 @@ func _use() -> void:
 		var far := g.team_chars(1).filter(func(o: Character) -> bool: return o.global_position.distance_to(x.exit_pos) >= ExpGame.EXIT_R + 2.0).size()
 		_text(Vector2(cx, y), "%.1f 秒后出发" % x.exit_t if x.leaving else ("等更多人到了再出发" if x.kind != "rescue" else "人到齐了再出发"), 25, UiKit.GOOD, 1)
 		_text(Vector2(cx, y + 28), "还有 %d 人没到。走出圈子可以等他们" % far if far > 0 else "人齐了，守住", 18, UiKit.BAD if far > 0 else UiKit.TEXT, 1)
+
+## 听见敌人喊话：写出喊的是什么、在哪一边
+func _captions() -> void:
+	var y := size.y * (0.885 if pc.c.alive else 0.80)
+	for q: Dictionary in _heard:
+		var to: Vector3 = q.pos - pc.cam.global_position
+		var a := wrapf(atan2(-to.x, -to.z) - pc.cam.global_rotation.y, -PI, PI)
+		var where := "前面" if absf(a) < 0.6 else ("后面" if absf(a) > 2.3 else ("左边" if a > 0.0 else "右边"))
+		var k := minf(q.t * 2.0, 1.0)
+		var s: String = "敌人（%s）：%s" % [where, q.text]
+		var w := _w(s, 18)
+		draw_rect(Rect2(size.x * 0.5 - w * 0.5 - 10, y - 19, w + 20, 27), Color(0.05, 0.05, 0.05, 0.6 * k))
+		_text(Vector2(size.x * 0.5, y), s, 18, Color(1.0, 0.72, 0.6, k), 1)
+		y += 29
 
 ## 右边一直列着指挥队员的键，设置里可以关
 func _keys() -> void:

@@ -65,9 +65,9 @@ func _ready() -> void:
 			await flow_day()
 		else:
 			await flow()
-	else:                                # 几段互不依赖，part=rules|party|more|led|foes|own|day|night|start 可以分开同时跑
+	else:                                # 几段互不依赖，part=rules|party|more|led|foes|own|day|night|start|tact 可以分开同时跑
 		await load_map("town")
-		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily], ["night", night], ["start", start_ok]]:
+		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily], ["night", night], ["start", start_ok], ["tact", tactics]]:
 			if a.get("part", p[0]) == p[0] and not (a.has("quick") and p[0] == "party"):
 				await p[1].call()
 		print("exped: 失败 ", fails)
@@ -1321,6 +1321,50 @@ func _gate(p: Vector3, cl: Array) -> Vector3:
 		l += d
 	return Vector3.INF
 
+
+## 敌人交火：找得到掩体、受压就躲、有人躲有人压、绕得到侧面、重伤后撤
+func tactics() -> void:
+	for k: String in Voice.LINES:
+		ok(Voice.TEXT.get(k, []).size() == Voice.LINES[k][1], "字幕 " + k)
+	ok(Voice.text("vo_2_flank1") == "我从侧面绕！" and Voice.text("vo_4_boss_tu2") == "就凭你们？" and Voice.text("vo_6_m_see1") == "", "录音对得上字幕")
+	for id in ["town", "port", "frost"]:
+		await load_map(id)
+		var run := perks([], "raid")
+		run.now.map = id
+		await fresh(run, true)
+		await still()
+		g.hush = false
+		var c: Character = g.team_chars(0).filter(func(o: Character) -> bool: return o != g.chief and o.special == "")[0]
+		var found := 0
+		var peeks := 0
+		var n := 0
+		var flank := 0
+		for z in 3:
+			for s: Dictionary in map.hold_spots(z):
+				for p in g.dm_points:
+					if n >= 40 or p.distance_to(s.pos) < 12.0 or p.distance_to(s.pos) > 40.0 or not g._clear(p + Vector3.UP * 1.6, s.pos + Vector3.UP * 1.5):
+						continue
+					n += 1
+					c.global_position = s.pos
+					var v := g.tact.find(c, p + Vector3.UP * 1.6, ExpTactics.REACH)
+					found += int(not v.is_empty() and not g._clear(p + Vector3.UP * 1.6, v.pos + Vector3.UP * 0.75))
+					peeks += int(not v.is_empty() and g._clear(p + Vector3.UP * 1.6, v.peek + Vector3.UP * 1.62))
+					flank += int(not g.tact.route(c, p).is_empty())
+					break
+		ok(n >= 12 and found >= n * 0.85 and peeks >= n * 0.6 and flank >= n * 0.35, "%s %d 处：有掩体 %d，能探头 %d，有侧路 %d" % [id, n, found, peeks, flank])
+	# 真打一场：看他们是不是真的会这几样
+	await load_map("town")
+	for i in 3:
+		var run := perks([], ["raid", "loot", "bomb"][i])
+		await fresh(run)
+		for j in 64 * 120:
+			await get_tree().physics_frame
+			if g.state == Game.State.OVER:
+				break
+		var t := g.tact.tally
+		ok(t.cover >= 5, "打一场 %s：躲 %d、绕 %d、后撤 %d、没地方躲 %d" % [run.now.kind, t.cover, t.flank, t.fall, t.none])
+		if i == 2:
+			ok(g.tact.st.keys().all(func(c: Character) -> bool: return c.team == 0), "只管敌人")
 
 ## 开局：出发的地方不会被远处的守军看见，头目和伏击的藏身处也不总在一处。part=start map=frost
 func start_ok() -> void:

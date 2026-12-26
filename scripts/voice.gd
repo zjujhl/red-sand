@@ -10,6 +10,15 @@ const LINES := {
 	"block": [2, 2], "laser": [3, 1], "courier": [1, 1],    # 盾兵、猎手、通讯员
 	"boss_tu": [4, 4], "boss_ying": [5, 3],                 # 屠夫、老鹰
 }
+## 敌人的话配字幕用的文字，与 tools/voice/gen_voice.py 里念的一致
+const TEXT := {
+	"spot": ["发现敌人！", "在那边！", "这里有人！"], "nade": ["吃我一雷！", "扔雷了！"], "reload": ["掩护我，换弹！"],
+	"down": ["倒了一个！", "我们的人倒了！"], "push": ["压上去！", "别让他们跑了！"],
+	"press": ["压住他！", "别让他露头！"], "flank": ["我从侧面绕！", "包抄他们！"], "hurt": ["我中弹了！", "往后撤！"],
+	"call": ["呼叫增援！", "快派人来！"], "called": ["增援马上到！"], "block": ["就这点本事？", "推上去！"],
+	"laser": ["看到你了。"], "courier": ["快走！"],
+	"boss_tu": ["过来啊！", "就凭你们？", "我还没倒下！", "都给我上！"], "boss_ying": ["别动。", "换个地方。", "你跑不掉。"],
+}
 ## 小队队员的话，三个嗓音（6-8）都有。text 与无线电文字逐字对应的才列在 SAME_TEXT 里，按文字选说法
 const MATE := {
 	"brief": 1, "see": 3, "chief": 1, "kill": 3, "down": 1, "lost": 1, "save": 1, "thanks": 1,
@@ -75,6 +84,12 @@ static func _ready_for(c: Character) -> bool:
 
 static func clip(who: int, key: String, n: int) -> String:
 	return "vo_%d_%s%d" % [who, key, n + 1]
+
+## 录音名字 -> 敌人喊的这句话；队员的话无线电里已经有文字，返回空
+static func text(n: String) -> String:
+	var k := n.get_slice("_", 2) if n.count("_") == 2 else n.substr(5)
+	var i := k.right(1).to_int() - 1
+	return TEXT.get(k.left(-1), [""])[maxi(i, 0)] if TEXT.has(k.left(-1)) else ""
 
 ## 全部录音的名字
 static func clips() -> PackedStringArray:
