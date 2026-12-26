@@ -79,7 +79,7 @@ func _use(dt: float) -> void:
 
 func _ambush() -> void:
 	var a := _hideout()
-	var mid: Vector3 = g.map.hold_spots(2).pick_random().pos
+	var mid: Vector3 = g._posts(2).pick_random().pos
 	path = [a, g.map.site_center(g.zone), mid, g.map.site_center(1 - g.zone)]
 	g.point = mid
 	g.chief = g._foe(a, {k = "march", pts = path, i = 1}, 1)
@@ -96,17 +96,16 @@ func _ambush() -> void:
 ## 通讯员出发前躲在哪：对面营地里，别处最难远远看见的地方
 func _hideout() -> Vector3:
 	var home: Array[Vector3] = g.map.spawns(1)
-	var l: Array = home + g.dm_points.filter(func(p: Vector3) -> bool: return g.map.area_name(p).begins_with("CT 出生点"))
-	var best := home[0]
-	var bs := INF
+	var l: Array = home + g.dm_points.filter(func(p: Vector3) -> bool: return g._way(p, home[0]) < 15.0)
+	var best := []
 	for p: Vector3 in l:
-		var s := randf() * 1.5
+		var s := randf() * 1.5 + (0.0 if g.dark(p) else 30.0)
 		for q in g.dm_points:
 			s += int(q.distance_to(p) > 14.0 and g._clear(q + Vector3.UP * 1.6, p + Vector3.UP * 1.4))
-		if s < bs:
-			bs = s
-			best = p
-	return best
+		best.append([s, p])
+	best.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	best = best.slice(0, 3).filter(func(q: Array) -> bool: return q[0] < best[0][0] + 6.0)
+	return best.pick_random()[1]
 
 ## 通讯员离终点还有多远
 func _left() -> float:

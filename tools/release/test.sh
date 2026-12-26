@@ -31,6 +31,9 @@ res://tests/exped.tscn -- flow=day
 --fixed-fps 64 res://tests/exped.tscn -- part=own
 --fixed-fps 64 res://tests/exped.tscn -- part=day
 --fixed-fps 64 res://tests/exped.tscn -- part=night
+--fixed-fps 64 res://tests/exped.tscn -- part=start map=town
+--fixed-fps 64 res://tests/exped.tscn -- part=start map=port
+--fixed-fps 64 res://tests/exped.tscn -- part=start map=frost
 res://tests/ui.tscn
 --fixed-fps 64 res://tests/hud.tscn
 res://tests/guard.tscn

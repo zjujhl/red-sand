@@ -157,6 +157,7 @@ func _begin_run(r: Expedition, party: Array) -> void:
 		_make_bot(c)
 		_bench(c)
 	_place_squad()
+	_hush()
 	brain[0].new_round()
 	brain[1].new_round()
 	match kind:
@@ -226,6 +227,8 @@ func _spot(dt: float) -> void:
 
 ## 夜里只看得清近处；枪口的火光、打着的手电老远就看得见
 func sight(e: Character) -> float:
+	if hush and e.team == 1:
+		return 18.0
 	if intel != "night" or clock - e.flash_t < 1.5:
 		return 95.0
 	return 45.0 if e.lamp else (24.0 if e.crouch < 0.5 else 17.0)
@@ -354,6 +357,45 @@ func _place_squad() -> void:
 		c.spawn(sp[i % sp.size()], y)
 		i += 1
 
+## 小队还在出发的地方、一枪没开：远处的敌人不会注意到，巡逻的走到跟前才会
+var hush := false
+var _eyes: Array = []            # 出发时能从哪些地方往外看：每个人站的位置，加上往目标走的头几步
+func _hush() -> void:
+	hush = kind != "hold"
+	_eyes = team_chars(1).map(func(c: Character) -> Vector3: return c.global_position)
+	var seg := NavigationServer3D.map_get_path(get_world_3d().navigation_map, start, point, true)
+	var l := 0.0
+	for i in range(1, seg.size()):
+		var d := seg[i].distance_to(seg[i - 1])
+		if l + d >= 7.0:
+			_eyes.append(seg[i - 1].lerp(seg[i], (7.0 - l) / d))
+			break
+		l += d
+
+func _hush_tick() -> void:
+	hush = hush and alarm < 0.0 and not team_chars(1).any(func(c: Character) -> bool: return c.global_position.distance_to(start) > 7.0 or clock - c.flash_t < 0.5)
+
+## 出发的地方看不见这里
+func dark(p: Vector3) -> bool:
+	return not _eyes.any(func(e: Vector3) -> bool: return _clear(e + Vector3.UP * 1.65, p + Vector3.UP * 1.5) or _clear(e + Vector3.UP * 1.65, p + Vector3.UP * 0.9))
+
+## 开局站人的位置：出发的地方看不见的排在前面，已经站了人的排在最后
+func _posts(z: int) -> Array:
+	var l := map.hold_spots(z)
+	l.shuffle()
+	var out := [[], [], []]
+	for s: Dictionary in l:
+		var full := team_chars(0).any(func(c: Character) -> bool: return c.global_position.distance_to(s.pos) < 1.2)
+		out[2 if full else 0 if dark(s.pos) else 1].append(s)
+	for s: Dictionary in out[1]:             # 这处会被一眼看见：换到旁边的暗处
+		for p in dm_points:
+			if p.distance_to(s.pos) < 14.0 and dark(p) and out[0].all(func(o: Dictionary) -> bool: return o.pos.distance_to(p) > 3.0):
+				s.pos = p
+				out[0].append(s)
+				break
+	out[1] = out[1].filter(func(s: Dictionary) -> bool: return not s in out[0])
+	return out[0] + out[1] + out[2]
+
 ## 小队能从哪几处进来：离两个包点都不近，守军站的地方看不见，彼此隔得远。第一处总是原来的出发点
 static var _ins := {}
 func ways_in() -> Array:
@@ -363,7 +405,7 @@ func ways_in() -> Array:
 	var out: Array = [floor_at(map.spawns(0)[0])]
 	var l := []
 	for p in dm_points:
-		if posts.any(func(s: Dictionary) -> bool: return s.pos.distance_to(p) < 20.0 or s.pos.distance_to(p) < 50.0 and _clear(p + Vector3.UP * 1.6, s.pos + Vector3.UP * 1.5)):
+		if posts.any(func(s: Dictionary) -> bool: return s.pos.distance_to(p) < 20.0 or s.pos.distance_to(p) < 95.0 and _clear(p + Vector3.UP * 1.6, s.pos + Vector3.UP * 1.5)):
 			continue
 		if minf(_way(p, map.site_center(0)), _way(p, map.site_center(1))) < 26.0 or _around(p).size() < 5:
 			continue
@@ -374,7 +416,7 @@ func ways_in() -> Array:
 		for p: Vector3 in l:
 			if far.call(p) > far.call(best):
 				best = p
-		if far.call(best) < 25.0:
+		if far.call(best) < 16.0:
 			break
 		out.append(best)
 		l.erase(best)
@@ -399,15 +441,17 @@ func _n(x: float) -> int:
 
 func _setup_raid() -> void:
 	var from := start
-	var spots := map.hold_spots(zone)
+	var spots := _posts(zone)
 	# 头目躲在深处：离得远，而且别处很难远远看见他
 	var hide := {}
 	for s: Dictionary in spots:
 		var n := 0
 		for p in dm_points:
 			n += int(p.distance_to(s.pos) > 18.0 and _clear(p + Vector3.UP * 1.6, s.pos + Vector3.UP * 1.5))
-		hide[s.pos] = _way(from, s.pos) - n * 4.0 + randf() * 8.0
+		hide[s.pos] = _way(from, s.pos) - n * 4.0 - (0.0 if dark(s.pos) else 99.0)
 	spots.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return hide[a.pos] > hide[b.pos])
+	spots = spots.slice(0, 5)                # 藏得最好的几处里随便挑，不然每次都在老地方
+	spots.shuffle()
 	chief = _foe(spots[0].pos, {k = "guard", spot = spots[0], stay = true}, 2)
 	chief.display_name = "头目"
 	chief.controller.lvl = difficulty
@@ -530,22 +574,23 @@ func _tell_name(c: Character) -> void:
 		Net.host.ev(Net.host.char_info(c))
 
 func _guards(z: int, n: int, used: Array) -> void:
-	var spots := map.hold_spots(z).filter(func(s: Dictionary) -> bool: return not s.pos in used)
-	spots.shuffle()
+	var spots := _posts(z).filter(func(s: Dictionary) -> bool: return not s.pos in used)
 	for i in mini(n, spots.size()):
 		_foe(spots[i].pos, {k = "guard", spot = spots[i], stay = i == 0})
 
 ## 两人一组在中路来回走
 func _patrols(n: int) -> void:
-	var spots := map.hold_spots(2) + map.hold_spots(1 - zone)
+	var spots := _posts(2) + _posts(1 - zone)
 	spots = spots.filter(func(s: Dictionary) -> bool: return team_chars(1).all(func(c: Character) -> bool: return s.pos.distance_to(c.global_position) > 30.0))
 	if spots.is_empty():
 		return
 	var pts := []
 	for i in n:
 		if i % 2 == 0:
-			spots.shuffle()
-			pts = spots.slice(0, 4).map(func(s: Dictionary) -> Vector3: return s.pos)
+			var a: Dictionary = spots[(i / 2) % spots.size()]
+			var more := spots.filter(func(s: Dictionary) -> bool: return s != a)
+			more.shuffle()
+			pts = [a.pos] + more.slice(0, 3).map(func(s: Dictionary) -> Vector3: return s.pos)
 		_foe(pts[0] + Vector3(randf_range(-0.8, 0.8), 0, randf_range(-0.8, 0.8)), {k = "patrol", pts = pts, i = 1 % pts.size()})
 
 ## 让一个替补上场。tier 越高装备越好
@@ -642,6 +687,7 @@ func _physics_process(dt: float) -> void:
 		_smoke_fire_tick()
 		_lamps()
 	time_left -= dt
+	_hush_tick()
 	match state:
 		State.FREEZE:
 			if time_left <= 0.0:

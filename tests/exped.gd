@@ -65,9 +65,9 @@ func _ready() -> void:
 			await flow_day()
 		else:
 			await flow()
-	else:                                # 几段互不依赖，part=rules|party|more|led|foes|own|day|night 可以分开同时跑
+	else:                                # 几段互不依赖，part=rules|party|more|led|foes|own|day|night|start 可以分开同时跑
 		await load_map("town")
-		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily], ["night", night]]:
+		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily], ["night", night], ["start", start_ok]]:
 			if a.get("part", p[0]) == p[0] and not (a.has("quick") and p[0] == "party"):
 				await p[1].call()
 		print("exped: 失败 ", fails)
@@ -853,7 +853,7 @@ func special() -> void:
 		run.now.map = id
 		await fresh(run, true)
 		var l: Array = g.ways_in()
-		ok(l.size() >= 2 and l.all(func(p: Vector3) -> bool: return g._around(p).size() >= 5 and l.all(func(o: Vector3) -> bool: return o == p or g._way(o, p) > 25.0)), "%s 有 %d 处出发点，站得下、隔得远" % [id, l.size()])
+		ok(l.size() >= 2 and l.all(func(p: Vector3) -> bool: return g._around(p).size() >= 5 and l.all(func(o: Vector3) -> bool: return o == p or g._way(o, p) > 16.0)), "%s 有 %d 处出发点，站得下、隔得远" % [id, l.size()])
 		ok(g.start in l and mate(0).global_position.distance_to(g.start) < 4.0 and g.team_chars(0).all(func(c: Character) -> bool: return c.global_position.distance_to(g.start) > 18.0), "%s 小队从其中一处出发，周围没有敌人" % id)
 	# --- 盾兵 ---
 	await load_map("town")
@@ -1322,6 +1322,38 @@ func _gate(p: Vector3, cl: Array) -> Vector3:
 	return Vector3.INF
 
 
+## 开局：出发的地方不会被远处的守军看见，头目和伏击的藏身处也不总在一处。part=start map=frost
+func start_ok() -> void:
+	await load_map(a.get("map", "town"))
+	var chief := {}
+	var from := {}
+	var bad := 0
+	var n := 24
+	for i in n:
+		await fresh(perks([], "raid" if i % 3 else ["bomb", "loot", "rescue", "ambush"][i / 3 % 4]))
+		from[g.start.round()] = 1
+		if g.kind == "raid":
+			var k := g.chief.global_position.round()
+			chief[k] = chief.get(k, 0) + 1
+		for c in g.team_chars(1):
+			c.controller.queue_free()
+			c.controller = null
+			c.cmd = Cmd.new()
+		g.time_left = 0.0
+		await ticks(64 * 2)
+		bad += int(g.alarm >= 0.0 or not g.brain[0].alert.is_empty())
+		ok(g.hush, "没动过")
+	ok(bad == 0, "站着不动被发现 %d / %d" % [bad, n])
+	ok(from.size() >= 2, "出发点 %d 处" % from.size())
+	ok(chief.values().max() <= 7 and chief.size() >= 5, "头目位置 %s" % str(chief.values()))
+	var hid := {}
+	for i in 12:
+		hid[g.job._hideout().round()] = 1
+	ok(hid.size() >= 2, "通讯员藏身处 %d 处" % hid.size())
+	g.team_chars(1)[0].global_position += Vector3(8, 0, 0)
+	g._hush_tick()
+	ok(not g.hush and g.sight(g.team_chars(1)[0]) > 90.0, "走出去就照常了")
+
 ## 0.13.0：每个人自己的专长、枪、强化、套装，和存盘
 ## 夜间行动：看得多远、谁打手电、天亮之后恢复原样
 func night() -> void:
@@ -1330,6 +1362,8 @@ func night() -> void:
 	await fresh(run, true)
 	await still()
 	var p := g.player
+	ok(g.sight(p) == 18.0, "没走出出发的地方，走到跟前才会被看见")
+	g.hush = false
 	g._lamps()
 	p.lamp = true
 	ok(g.sight(p) == 45.0, "开着手电 45 米能看见")
@@ -1343,6 +1377,7 @@ func night() -> void:
 	p.flash_t = -99.0
 	run = perks([], "raid")
 	await fresh(run, true)
+	g.hush = false
 	ok(g.sight(g.player) == 95.0, "白天照旧")
 	run = perks([], "raid")
 	run.now.intel = "night"
