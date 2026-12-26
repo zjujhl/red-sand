@@ -769,7 +769,7 @@ func special() -> void:
 			q.finish(true, "", 1.0, 1, [], 1)
 			if q.due:
 				q.take(q.offers()[0])
-			if q.cards.size() == 2 and (q.cards.any(func(c: Dictionary) -> bool: return c.foes.is_empty() or c.cut == "" or (c.kind == "hold" and "radio" in c.foes)) or q.cards[0].foes[0] == q.cards[1].foes[0]):
+			if q.cards.size() == 2 and (q.cards.any(func(c: Dictionary) -> bool: return c.foes.is_empty() or c.cut == "" or (c.kind == "hold" and "radio" in c.foes)) or q.cards[0].foes[0] == q.cards[1].foes[0] or (q.cards[0].cut == q.cards[1].cut and q.cuts.size() < 3)):
 				ok(false, "路线卡上的特殊敌人不对 %s" % str(q.cards))
 			q.choose(randi() % q.cards.size())
 		if q.now.kind != "hq" or q.cuts.size() != 4 or ["armor", "where", "chase"].any(func(c: String) -> bool: return q.cuts.count(c) > 1):

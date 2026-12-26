@@ -1068,7 +1068,13 @@ func _exp_page(v: VBoxContainer, g: GridContainer) -> void:
 		v.add_child(t2)
 	v.add_child(_spacer(4))
 	for d: Dictionary in Expedition.FOES.values() + Expedition.BOSSES.values():
-		var t3 := UiKit.label("%s：%s" % [d.name, d.text], 17, UiKit.BAD)
+		var h := HBoxContainer.new()
+		var t4 := UiKit.label(d.name, 17, UiKit.BAD)
+		t4.custom_minimum_size.x = 76
+		t4.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		var t3 := UiKit.label(d.text, 17, UiKit.DIM)
 		t3.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		t3.custom_minimum_size.x = 640
-		v.add_child(t3)
+		t3.custom_minimum_size.x = 560
+		h.add_child(t4)
+		h.add_child(t3)
+		v.add_child(h)

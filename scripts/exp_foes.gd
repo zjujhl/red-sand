@@ -106,11 +106,11 @@ func scale(v: Character, id: String, dir: Vector3, grp: int) -> float:
 		return 1.0
 	if id in ["he", "inc", "molly", "knife"]:
 		return 0.5
-	var k := 0.38
+	var k := 0.28
 	if boss == "tu":
-		k = 0.36
+		k = 0.27
 		if not bare and (Basis(Vector3.UP, v.yaw) * Vector3.FORWARD).dot(dir) < 0.2:
-			k = 0.2
+			k = 0.15
 	return k * (0.45 if grp == 0 else 1.0)          # 爆头照样划算，但不会一两枪就倒
 
 func hurt(v: Character) -> void:
