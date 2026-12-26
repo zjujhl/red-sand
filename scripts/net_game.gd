@@ -57,6 +57,9 @@ func start(d: Dictionary) -> void:
 		smokes[-1].born = -9.0
 	for f: Array in d.fires:
 		_event(["burn"] + f)
+	for i: int in d.open:
+		map.breaches[i].open = true
+		map.breaches[i].node.blow(map.breaches[i].pos + map.breaches[i].normal, true)
 	if xs:
 		_event(["exp", d.exp])
 		for i: int in d.scans:           # 断线前标出来的敌人还标着
@@ -457,6 +460,8 @@ func _event(e: Array) -> void:
 			fx.smoke_cloud(e[1], e[2])
 		"burn":
 			start_fire(e[1], e[2], e[3], e[4], chars[e[5]], clock - e[6])
+		"breach":
+			breach(e[1], e[2])
 		"burn_out":
 			for f: Dictionary in fires.duplicate():
 				if f.uid == e[1]:

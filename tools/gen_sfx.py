@@ -419,6 +419,22 @@ def distant():
     rng = keep
 
 
+def wall_break():
+    """墙塌：一声闷响，砖石一阵乱滚，最后几块零星落地"""
+    global rng
+    keep, rng = rng, np.random.default_rng(79)
+    d = 1.9
+    parts = [(thud(.5, 130, 46, .10, 700, .05, 1), 1.0, 0), (nz(.9, 180, 2600) * env(.9, .20, .012), .55, .02)]
+    for i in range(46):
+        at = .03 + rng.gamma(1.6, .22)
+        k = rng.uniform(.45, 1.5)
+        w = .10 / k
+        parts.append((mix(w * 2, (thud(w, 300 * k, 130 * k, .02 / k, 1800 * k, .012, .8), .7, 0), (nz(w, 700 * k, 5200 * k) * env(w, .012 / k), .6, 0)),
+                      rng.uniform(.15, .6) * np.exp(-at / .9), at))
+    save("wall_break", reverb(sat(mix(d, *parts), 1.2), .8, .16, .25)[:int(SR * d)], .9, .3)
+    rng = keep
+
+
 def surfaces():
     """木板、石板和铁皮上的脚步"""
     global rng
@@ -530,8 +546,8 @@ def noise_like(r, d):
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    only = [f for f in (guns, marks, ambience, distant, surfaces, snow, fire, carbine, shield) if f.__name__ in sys.argv[1:]]
-    for fn in only or (guns, carbine, handling, movement, impacts, nades, events, ambience, marks, distant, surfaces, snow, fire, shield):
+    only = [f for f in (guns, marks, ambience, distant, wall_break, surfaces, snow, fire, carbine, shield) if f.__name__ in sys.argv[1:]]
+    for fn in only or (guns, carbine, handling, movement, impacts, nades, events, ambience, marks, distant, wall_break, surfaces, snow, fire, shield):
         fn()
     files = sorted(f for f in os.listdir(OUT) if f.endswith(".wav"))
     print(len(files), "files", sum(os.path.getsize(os.path.join(OUT, f)) for f in files) // 1024, "KB")

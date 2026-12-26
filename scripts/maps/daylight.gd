@@ -7,16 +7,16 @@ const SET := {
 	sand = {
 		noon = {},
 		dusk = {
-			sun = [19.0, Color(1.0, 0.56, 0.27), 3.9], sky = ["dusk", 214.8, 0.62, Color(1.10, 0.90, 0.86), Color(0.40, 0.27, 0.20), Color(0.95, 0.56, 0.32), 0.62, Vector3(26, 13, 5)],
-			env = {ambient_light_color = Color(0.74, 0.62, 0.70), ambient_light_energy = 0.55, tonemap_exposure = 0.98, fog_light_color = Color(0.78, 0.52, 0.38), fog_density = 0.0022, volumetric_fog_density = 0.006, volumetric_fog_albedo = Color(1.0, 0.84, 0.66), volumetric_fog_anisotropy = 0.65},
-			far = {haze_col = Vector3(0.56, 0.36, 0.26), far_sky = Vector3(0.42, 0.38, 0.44), far_bounce = Vector3(0.50, 0.32, 0.22)},
-			grade = [Color(0.010, 0.006, 0.026), Color(0.246, 0.236, 0.270), Color(0.515, 0.488, 0.478), Color(0.780, 0.735, 0.690), Color(1.0, 0.965, 0.90)],
+			sun = [19.0, Color(1.0, 0.70, 0.45), 3.7], sky = ["dusk", 214.8, 0.60, Color(0.98, 0.94, 0.98), Color(0.36, 0.30, 0.26), Color(0.82, 0.62, 0.48), 0.32, Vector3(26, 15, 7)],
+			env = {ambient_light_color = Color(0.62, 0.66, 0.80), ambient_light_energy = 0.58, tonemap_exposure = 0.96, fog_light_color = Color(0.68, 0.56, 0.50), fog_density = 0.0012, volumetric_fog_density = 0.003, volumetric_fog_albedo = Color(1.0, 0.92, 0.82), volumetric_fog_anisotropy = 0.5, adjustment_saturation = 0.92},
+			far = {haze_col = Vector3(0.50, 0.40, 0.36), far_sky = Vector3(0.42, 0.38, 0.44), far_bounce = Vector3(0.50, 0.32, 0.22)},
+			grade = [Color(0.004, 0.010, 0.026), Color(0.236, 0.246, 0.272), Color(0.504, 0.496, 0.490), Color(0.772, 0.746, 0.715), Color(0.995, 0.972, 0.93)],
 		},
 		dawn = {
-			sun = [27.0, Color(1.0, 0.79, 0.60), 2.7], sky = ["dawn", 230.1, 0.92, Color(0.98, 0.97, 1.02), Color(0.36, 0.30, 0.28), Color(0.80, 0.70, 0.66), 0.72, Vector3(20, 15, 10)],
-			env = {ambient_light_color = Color(0.72, 0.70, 0.80), ambient_light_energy = 0.62, tonemap_exposure = 0.92, fog_light_color = Color(0.70, 0.64, 0.64), fog_density = 0.0068, volumetric_fog_density = 0.013, volumetric_fog_albedo = Color(1.0, 0.93, 0.88), volumetric_fog_anisotropy = 0.6},
+			sun = [27.0, Color(1.0, 0.86, 0.72), 2.8], sky = ["dawn", 230.1, 0.92, Color(0.98, 0.97, 1.02), Color(0.36, 0.30, 0.28), Color(0.72, 0.70, 0.70), 0.42, Vector3(20, 16, 12)],
+			env = {ambient_light_color = Color(0.72, 0.70, 0.80), ambient_light_energy = 0.62, tonemap_exposure = 0.92, fog_light_color = Color(0.64, 0.64, 0.68), fog_density = 0.0036, volumetric_fog_density = 0.0065, volumetric_fog_albedo = Color(0.98, 0.96, 0.94), volumetric_fog_anisotropy = 0.5, adjustment_saturation = 0.95},
 			far = {haze_col = Vector3(0.52, 0.47, 0.47), haze_k = Vector3(0.0085, 18.0, 0.90), far_sky = Vector3(0.46, 0.47, 0.56), far_bounce = Vector3(0.44, 0.36, 0.30)},
-			grade = [Color(0.010, 0.012, 0.028), Color(0.246, 0.250, 0.272), Color(0.505, 0.496, 0.498), Color(0.765, 0.742, 0.728), Color(0.99, 0.97, 0.945)],
+			grade = [Color(0.006, 0.012, 0.026), Color(0.238, 0.248, 0.268), Color(0.500, 0.498, 0.500), Color(0.765, 0.748, 0.732), Color(0.99, 0.975, 0.95)],
 		},
 	},
 	snow = {
@@ -28,10 +28,10 @@ const SET := {
 		},
 		dusk = {},
 		dawn = {
-			sun = [16.0, Color(1.0, 0.66, 0.58), 2.6], sky = ["dawn", 230.1, 0.80, Color(1.06, 0.92, 1.08), Color(0.44, 0.44, 0.56), Color(0.88, 0.70, 0.74), 0.70, Vector3(20, 12, 10)],
-			env = {ambient_light_color = Color(0.62, 0.64, 0.90), tonemap_exposure = 0.92, fog_light_color = Color(0.72, 0.66, 0.76), fog_density = 0.0060, volumetric_fog_density = 0.011, volumetric_fog_albedo = Color(1.0, 0.92, 0.94)},
-			far = {haze_col = Vector3(0.58, 0.54, 0.64), haze_k = Vector3(0.0040, 40.0, 0.70), far_sky = Vector3(0.44, 0.48, 0.70), far_bounce = Vector3(0.40, 0.37, 0.46)},
-			grade = [Color(0.006, 0.010, 0.034), Color(0.232, 0.238, 0.278), Color(0.500, 0.494, 0.512), Color(0.770, 0.748, 0.742), Color(1.0, 0.98, 0.965)],
+			sun = [17.0, Color(1.0, 0.74, 0.62), 3.0], sky = ["dawn", 230.1, 0.90, Color(0.96, 0.98, 1.08), Color(0.46, 0.49, 0.56), Color(0.82, 0.74, 0.76), 0.42, Vector3(20, 14, 12)],
+			env = {ambient_light_color = Color(0.62, 0.72, 0.90), tonemap_exposure = 1.12, fog_light_color = Color(0.68, 0.69, 0.76), fog_density = 0.0032, volumetric_fog_density = 0.0055, volumetric_fog_albedo = Color(1.0, 0.95, 0.96), adjustment_saturation = 1.0},
+			far = {haze_col = Vector3(0.55, 0.57, 0.65), haze_k = Vector3(0.0040, 40.0, 0.70), far_sky = Vector3(0.44, 0.48, 0.70), far_bounce = Vector3(0.40, 0.37, 0.46)},
+			grade = [Color(0.002, 0.012, 0.030), Color(0.226, 0.242, 0.270), Color(0.496, 0.500, 0.508), Color(0.772, 0.756, 0.738), Color(1.0, 0.985, 0.965)],
 		},
 	},
 }

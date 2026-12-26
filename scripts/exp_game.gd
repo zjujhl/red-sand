@@ -1228,6 +1228,7 @@ func blast(p: Vector3, by: Character = null, power := 130.0, reach := 7.0) -> vo
 	_fx("explosion", [p + Vector3.UP * 0.3, false])
 	Sfx.at("he_explode", p, 180.0, 6.0)
 	_shake(p, 26.0, 0.9)
+	breach_near(p, reach * 0.5)
 	for c in chars:
 		if not c.alive:
 			continue

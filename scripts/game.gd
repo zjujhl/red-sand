@@ -152,6 +152,9 @@ func take_over(p: Character, b: Character) -> bool:
 
 func setup(m: GameMap) -> void:
 	map = m
+	for b: Dictionary in map.breaches:          # 同一张图重新开打，墙都补回去
+		b.open = false
+		b.node.mend()
 	fx = Effects.new()
 	add_child(fx)
 
@@ -1273,6 +1276,7 @@ func nade_pop(n: Nade) -> void:
 			Sfx.at("he_explode", p, 150.0, 5.0)
 			_shake(p, 18.0, 0.7)
 			noise(p, 45.0, n.thrower)
+			breach_near(p, 2.6)
 			for c in chars:
 				if not c.alive or (c.team == n.thrower.team and c != n.thrower):
 					continue
@@ -1465,6 +1469,27 @@ func shy(_c: Character) -> float:
 ## 使用键现在另有用处，不去捡地上的枪
 func use_taken(c: Character) -> bool:
 	return can_defuse(c) or xs != null and not (xs.near_down(c.global_position).is_empty() and xs.near_use(c.global_position).is_empty())
+
+## 炸开第 i 处封死的门洞；at 是炸点，碎块往另一侧飞。谁都可以调用，加入者的机器由房主通知
+func breach(i: int, at: Vector3) -> void:
+	if map.breaches[i].open:
+		return
+	if Net.host:
+		Net.host.ev(["breach", i, at])
+	var b: Dictionary = map.breaches[i]
+	b.open = true
+	b.node.blow(at)
+	Sfx.play("wall_break", b.pos + Vector3.UP * 1.2, 120.0, 3.0)
+	fx.rubble(b.pos, b.normal * (-1.0 if (at - b.pos).dot(b.normal) > 0.0 else 1.0), map.snowy)
+
+## 在 p 爆炸：炸开 reach 米内、中间没有挡着的门洞
+func breach_near(p: Vector3, reach: float) -> void:
+	for i in map.breaches.size():
+		var b: Dictionary = map.breaches[i]
+		var o: Vector3 = b.pos + Vector3.UP * 1.2
+		o += b.normal * (0.3 if (p - o).dot(b.normal) > 0.0 else -0.3)
+		if not b.open and p.distance_to(o) < reach and _clear(p + Vector3.UP * 0.1, o):
+			breach(i, p)
 
 func radar_marks() -> Array:
 	return xs.radar() if xs else []

@@ -35,6 +35,7 @@ uniform float age_k = 1.0;
 uniform float tint_k = 1.0;
 uniform bool bump = true;
 uniform float chroma = 0.6;
+uniform float crisp = 1.7;     // 灰泥墙面贴图的反差
 #ifdef SNOW
 uniform sampler2D snow_nrm : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 const vec3 SNOW_COL = vec3(0.76, 0.80, 0.86);
@@ -159,7 +160,7 @@ void fragment() {
 		Tile t = tile(uv, a_size, n(uv * 0.031 + 0.17));
 		vec3 s = TEX(a_alb, t).rgb / a_mean;
 		vec3 o = TEX(a_orh, t).rgb;
-		col = tint * pow(s, vec3(1.7));
+		col = tint * pow(s, vec3(crisp));
 		// 褪色与补灰：大片明度、色相漂移
 		col *= 0.84 + 0.32 * n1;
 		col = mix(col, vec3(lum(col)) * vec3(1.10, 1.02, 0.90), 0.35 * smoothstep(0.45, 0.70, n2));

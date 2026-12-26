@@ -106,11 +106,13 @@ static func _height(m: GameMap) -> Array:
 		level.call(r, true)
 	for b: Dictionary in m._blocks:
 		var r := Rect2i(b.x * 4, b.z * 4, b.w * 4, b.h * 4)
-		if b.roofed:
+		if b.get("roofed", false):
 			a.fill_rect(r, Color(0, GameMap.ROOF_Y, b.y))
 		else:
 			a.fill_rect(r, Color(b.y, 0, 0))
 			c.fill_rect(r, Color(b.tint.r * 0.74, b.tint.g * 0.72, b.tint.b * 0.70))
+	for r: Array in m.gi_lids:
+		a.fill_rect(Rect2i(r[0] * 4, r[1] * 4, r[2] * 4, r[3] * 4), Color(0, r[4], r[5]))
 	for r: Array in m.lintels:
 		a.fill_rect(Rect2i(roundi(r[0] * 4), roundi(r[1] * 4), maxi(1, roundi(r[2] * 4)), maxi(1, roundi(r[3] * 4))), Color(0, r[4], r[5]))
 	for p: Array in m._prop_rects:
