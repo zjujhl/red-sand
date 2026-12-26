@@ -325,8 +325,10 @@ func set_exped(on: bool) -> String:
 			i += 1
 	lobby.exped = on
 	Settings.net_exp = on
-	if on and run == null:
-		new_run()
+	if on:
+		lobby.map = Settings.map_id
+		if run == null or run.map_id() != lobby.map:       # 切回对战期间换过地图
+			new_run()
 	push_lobby()
 	return ""
 
@@ -417,6 +419,7 @@ func end_match() -> void:
 	host = null
 	lobby.started = false
 	if lobby.exped:
+		lobby.map = Settings.map_id           # 新的一队从选好的地图开始，不是刚打完的那张
 		new_run()
 	for p: Dictionary in lobby.players:
 		p.ready = p.peer == 1
