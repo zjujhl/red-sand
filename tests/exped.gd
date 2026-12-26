@@ -1368,13 +1368,13 @@ func own() -> void:
 	ok(looks.size() == 3, "三名队员三副长相")
 	# --- 存盘 ---
 	run.save(true)
-	var back := Expedition.saved(true)
+	var back := Expedition.saved("room")
 	ok(back != null and var_to_str(back.captain) == var_to_str(run.captain) and var_to_str(back.members) == var_to_str(run.members) and back.stage == run.stage and var_to_str(back.cards) == var_to_str(run.cards) and back.boss == run.boss, "存下来再读出来一样")
 	run.over = true
 	run.save(true)
-	ok(Expedition.saved(true) == null, "打完了就不再接着")
-	var f := FileAccess.open(Expedition._file(false), FileAccess.WRITE)
+	ok(Expedition.saved("room") == null, "打完了就不再接着")
+	var f := FileAccess.open(Expedition._file("solo"), FileAccess.WRITE)
 	f.store_string("{坏掉的")
 	f.close()
-	ok(Expedition.saved(false) == null, "坏掉的存档当没有")
-	Expedition.forget(false)
+	ok(Expedition.saved("solo") == null, "坏掉的存档当没有")
+	Expedition.forget("solo")

@@ -337,6 +337,7 @@ func new_run() -> void:
 	var old := run
 	run = Expedition.new(Settings.map_id)
 	run.diff = old.diff if old else Settings.difficulty
+	run.ladder = old.ladder if old else 0
 	run.gun = Settings.exp_gun
 	run.captain.spec = Settings.exp_spec
 	share_run()
@@ -406,7 +407,7 @@ func settle_votes() -> void:
 
 ## 房主：接着上次没打完的那一轮
 func resume_run() -> void:
-	var r := Expedition.saved(true)
+	var r := Expedition.saved("room")
 	if r == null:
 		return
 	run = r

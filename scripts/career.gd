@@ -8,10 +8,11 @@ const WEB := "red-sand-career"   # 网页版另存一份到 localStorage：写�
 const VER := 1
 const HEAD := "RSC1."
 const KEEP := 30
+const DAYS := 60                 # 每日远征的成绩留多少天
 const TIERS := ["铜", "银", "金"]
 
-const TOTAL := ["matches", "wins", "rounds", "kills", "deaths", "assists", "heads", "shots", "hits", "dmg", "plants", "defuses", "mvps", "multi3", "multi5", "secs", "hard_wins", "dm_matches", "dm_first", "dm_kills", "dm_secs"]
-const BEST := ["kills", "rating", "longest", "multi", "streak", "dm_kills"]
+const TOTAL := ["matches", "wins", "rounds", "kills", "deaths", "assists", "heads", "shots", "hits", "dmg", "plants", "defuses", "mvps", "multi3", "multi5", "secs", "hard_wins", "dm_matches", "dm_first", "dm_kills", "dm_secs", "exp_runs", "exp_wins", "exp_stages", "exp_kills", "exp_days"]
+const BEST := ["kills", "rating", "longest", "multi", "streak", "dm_kills", "exp_ladder", "exp_score"]
 
 ## [名称, 说明, 三档目标, 算进度]
 static var CHALLENGES: Array = [
@@ -34,6 +35,10 @@ static var CHALLENGES: Array = [
 	["匕首", "用匕首击杀 %d 人", [1, 5, 20], func() -> float: return _by(["knife"])],
 	["投掷手", "用手雷或火焰击杀 %d 人", [3, 15, 50], func() -> float: return _by(["he", "molly", "inc"])],
 	["千里之外", "从 %d 米外击杀", [30, 45, 60], func() -> float: return floorf(data.best.longest)],
+	["远征队长", "打赢 %d 轮小队远征", [1, 5, 20], func() -> float: return data.total.exp_wins],
+	["每天一局", "完成 %d 天的每日远征", [1, 7, 30], func() -> float: return data.total.exp_days],
+	["层层加码", "解锁加码第 %d 级", [1, 3, 5], func() -> float: return data.best.exp_ladder],
+	["老练的小队", "远征里累计打完 %d 关", [5, 40, 150], func() -> float: return data.total.exp_stages],
 	["乱战之王", "死亡竞赛拿 %d 次第一", [1, 5, 20], func() -> float: return data.total.dm_first],
 ]
 
@@ -48,7 +53,7 @@ static func _by(ids: Array) -> int:
 	return n
 
 static func blank() -> Dictionary:
-	var d := {v = VER, total = {}, best = {}, guns = {}, maps = {}, last = [], streak = 0}
+	var d := {v = VER, total = {}, best = {}, guns = {}, maps = {}, last = [], streak = 0, daily = {}}
 	for k: String in TOTAL:
 		d.total[k] = 0
 	for k: String in BEST:
@@ -87,6 +92,15 @@ static func clean(raw: Variant) -> Dictionary:
 			if x is Dictionary and x.get("map") is String:
 				d.last.append({map = x.map.substr(0, 12), dm = x.get("dm") is bool and x.dm, win = x.get("win") is bool and x.win, k = int(_num(x.get("k"), 999)), d = int(_num(x.get("d"), 999)), r = float(_num(x.get("r"), 99))})
 	d.streak = int(_num(raw.get("streak"), 100000))
+	if raw.get("daily") is Dictionary:       # 日期 -> 那天第一次的成绩；score 为 -1 是打了一半
+		var days: Array = raw.daily.keys().filter(func(k: Variant) -> bool: return k is String and k.length() == 10 and raw.daily[k] is Dictionary)
+		days.sort()
+		for k: String in days.slice(-DAYS):
+			var r := {day = k}
+			for f: String in ["stages", "left", "kills", "secs"]:
+				r[f] = int(_num(raw.daily[k].get(f), 9999))
+			r.score = -1 if raw.daily[k].get("score") is float and raw.daily[k].score < 0 or raw.daily[k].get("score") is int and raw.daily[k].score < 0 else int(_num(raw.daily[k].get("score"), 16383))
+			d.daily[k] = r
 	return d
 
 static func _read(path: String) -> Variant:
@@ -224,6 +238,64 @@ static func record(g: Game, win: bool, diff: int) -> Array:
 	if not save():
 		out.append(["没能保存生涯数据", false])
 	return out.slice(0, 5)
+
+# ---------- 小队远征 ----------
+
+## 打完（或输掉）一轮远征。kills 是自己打倒的人数。返回要显示的几行，格式同上
+static func record_exp(run: Expedition, kills: int) -> Array:
+	if data.is_empty():
+		load_file()
+	if locked:
+		return [[note, false]]
+	if run.practice:
+		return [["这一轮是练习，不计成绩", false]]
+	var before := _done()
+	var out := []
+	var r := run.result()
+	data.total.exp_runs += 1
+	data.total.exp_wins += int(run.won)
+	data.total.exp_stages += r.stages
+	data.total.exp_kills += kills
+	if run.won and run.diff >= 1 and run.daily == "" and run.ladder >= data.best.exp_ladder and data.best.exp_ladder < Expedition.LADDER.size():
+		data.best.exp_ladder = run.ladder + 1
+		out.append(["解锁加码第 %d 级：%s" % [run.ladder + 1, Expedition.LADDER[run.ladder]], true])
+	if run.daily != "":
+		data.daily[run.daily] = r
+		data.total.exp_days += 1
+		if r.score > data.best.exp_score:
+			if data.best.exp_score > 0:
+				out.append(["新纪录：每日远征 %d 分" % r.score, true])
+			data.best.exp_score = r.score
+	var after := _done()
+	for i in after.size():
+		if after[i] > before[i]:
+			out.push_front(["完成挑战：%s · %s" % [CHALLENGES[i][0], TIERS[after[i] - 1]], true])
+	if not save():
+		out.append(["没能保存生涯数据", false])
+	return out.slice(0, 4)
+
+## 今天的每日远征：空为还没打，score 为 -1 是打了一半
+static func daily(day: String) -> Dictionary:
+	if data.is_empty():
+		load_file()
+	return data.daily.get(day, {})
+
+## 一开打就记下，之后重开只能算练习
+static func daily_begun(day: String) -> void:
+	if not data.daily.has(day) and not locked:
+		data.daily[day] = {day = day, score = -1, stages = 0, left = 0, kills = 0, secs = 0}
+		save()
+
+## 到今天为止连着打了几天
+static func daily_streak(day: String) -> int:
+	var t := int(Time.get_unix_time_from_datetime_string(day))
+	var n := 0
+	if daily(day).get("score", -1) < 0:         # 今天还没打完，从昨天数起
+		t -= 86400
+	while daily(Time.get_date_string_from_unix_time(t)).get("score", -1) >= 0:
+		n += 1
+		t -= 86400
+	return n
 
 # ---------- 存档码：换浏览器、换电脑、网页版和 Windows 版互转 ----------
 

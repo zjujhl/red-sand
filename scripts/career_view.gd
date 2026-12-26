@@ -9,7 +9,7 @@ func setup(p: int) -> void:
 	page = p
 	font = get_theme_default_font()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	custom_minimum_size = Vector2(900, 520 if p == 0 else 596)
+	custom_minimum_size = Vector2(900, 552 if p == 0 else 604)
 
 func _t(x: float, y: float, s: String, sz: int, col := UiKit.TEXT, align := 0) -> void:
 	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
@@ -77,6 +77,10 @@ func _overview() -> void:
 		_t(w * 0.5 + 104, y + 24, Weapons.d(id).name, 18)
 		_t(w, y + 24, "击杀 %d" % x.k + ("，命中 %.0f%%" % (100.0 * x.h / x.s) if x.s > 0 else ""), 17, UiKit.DIM, 2)
 		y += 34
+	var e := "还没打完过小队远征" if t.exp_runs == 0 else "小队远征：打了 %d 轮，打赢 %d 轮，过了 %d 关，打倒 %d 人" % [t.exp_runs, t.exp_wins, t.exp_stages, t.exp_kills]
+	if t.exp_days > 0:
+		e += "；每日远征 %d 天，最高 %d 分" % [t.exp_days, b.exp_score]
+	_t(4, 534, e, 17, UiKit.DIM)
 
 const MEDAL := [Color(1, 1, 1, 0.14), Color(0.78, 0.50, 0.30), Color(0.78, 0.80, 0.84), Color(0.98, 0.78, 0.30)]
 
@@ -84,18 +88,18 @@ func _challenges() -> void:
 	var cw := (size.x - 16.0) / 2.0
 	for i in Career.CHALLENGES.size():
 		var c: Array = Career.CHALLENGES[i]
-		var o := Vector2((i % 2) * (cw + 16.0), (i / 2) * 60.0)
+		var o := Vector2((i % 2) * (cw + 16.0), (i / 2) * 50.0)
 		var n := Career.tier(c)
 		var v: float = c[3].call()
 		var goal: int = c[2][mini(n, 2)]
-		draw_rect(Rect2(o, Vector2(cw, 54)), Color(1, 1, 1, 0.04 if n < 3 else 0.075))
+		draw_rect(Rect2(o, Vector2(cw, 45)), Color(1, 1, 1, 0.04 if n < 3 else 0.075))
 		for k in 3:
-			draw_circle(o + Vector2(20 + k * 17, 28), 6.5, MEDAL[k + 1] if k < n else MEDAL[0], true, -1.0, true)
-		_t(o.x + 74, o.y + 23, c[0], 18, UiKit.TEXT)
-		_t(o.x + 74, o.y + 43, c[1] % goal, 15, UiKit.DIM)
+			draw_circle(o + Vector2(20 + k * 17, 23), 6.5, MEDAL[k + 1] if k < n else MEDAL[0], true, -1.0, true)
+		_t(o.x + 74, o.y + 20, c[0], 17, UiKit.TEXT)
+		_t(o.x + 74, o.y + 38, c[1] % goal, 15, UiKit.DIM)
 		if n < 3:
-			_t(o.x + cw - 12, o.y + 24, "%d / %d" % [int(v), goal], 16, UiKit.DIM, 2)
-			draw_rect(Rect2(o.x + cw - 112, o.y + 36, 100, 5), Color(1, 1, 1, 0.10))
-			draw_rect(Rect2(o.x + cw - 112, o.y + 36, 100.0 * clampf(v / goal, 0.0, 1.0), 5), UiKit.ACC)
+			_t(o.x + cw - 12, o.y + 21, "%d / %d" % [int(v), goal], 16, UiKit.DIM, 2)
+			draw_rect(Rect2(o.x + cw - 112, o.y + 31, 100, 5), Color(1, 1, 1, 0.10))
+			draw_rect(Rect2(o.x + cw - 112, o.y + 31, 100.0 * clampf(v / goal, 0.0, 1.0), 5), UiKit.ACC)
 		else:
-			_t(o.x + cw - 12, o.y + 34, "全部完成", 16, MEDAL[3], 2)
+			_t(o.x + cw - 12, o.y + 29, "全部完成", 16, MEDAL[3], 2)

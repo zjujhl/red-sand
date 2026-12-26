@@ -3,7 +3,7 @@ extends RefCounted
 ## 远征一关里界面与预测需要知道的一切。单机和房主从 ExpGame 取（pull），变了就发给其他人；
 ## 加入者收到后（unpack）自己接着倒计时。HUD、雷达只读这里，所以各台机器看到的一样。
 
-const SEND := ["kind", "stage", "zone", "point", "exit_pos", "phase", "alarmed", "chief_known", "chief", "wave", "waves", "cap", "exit_t", "leaving", "bags", "kits", "squad", "downed", "rings", "ready", "intel", "things", "uses", "got", "ends", "gone", "captive", "sync_t", "call", "lasers", "boss", "boss_k", "bare", "from", "foes", "cuts"]
+const SEND := ["kind", "stage", "zone", "point", "exit_pos", "phase", "alarmed", "chief_known", "chief", "wave", "waves", "cap", "exit_t", "leaving", "bags", "kits", "squad", "downed", "rings", "ready", "intel", "things", "uses", "got", "ends", "gone", "captive", "sync_t", "call", "lasers", "boss", "boss_k", "bare", "from", "foes", "cuts", "down_max", "ladder"]
 
 var g: Game
 var ready := false
@@ -39,6 +39,8 @@ var boss_k := 0.0                # 他还剩几成血
 var bare := false                # 屠夫的重甲没了
 var from := Vector3.INF          # 小队从哪进来
 var foes: Array = []             # 这一关有哪几种特殊敌人
+var down_max := 25.0             # 倒下的人最多等几秒
+var ladder := 0                  # 加码到第几级
 var cuts := ""                   # 指挥官被削弱成什么样
 var kits := {}                   # 每个真人的强化和专长：角色编号 -> [强化, 专长]。-1 是机器人队员，跟队长一样
 var perks: Array:                # 自己的强化
@@ -108,6 +110,8 @@ func pull(e: ExpGame) -> void:
 	from = e.start if e.kind != "hold" else Vector3.INF
 	foes = e.run.now.get("foes", [])
 	cuts = e.run.cuts_text()
+	down_max = e.run.down_time()
+	ladder = e.run.ladder
 	kits = {-1: [e.run.perks, ""]}
 	for id: int in e.souls:
 		if e.chars[id].is_player:

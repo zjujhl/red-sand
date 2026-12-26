@@ -42,16 +42,17 @@ func _member(v: Container, x: Dictionary, text: String) -> void:
 
 func show_start(keep := false) -> void:
 	var old := run
-	if not keep or run == null or run.stage > 0 or run.cards.size() < 2:     # 打过的那一队不能接着用
+	if not keep or run == null or run.stage > 0 or run.cards.size() < 2 or run.daily != "":     # 打过的那一队不能接着用
 		run = Expedition.new(m.exp_map.call())
-		run.diff = old.diff if old else Settings.difficulty
+		run.diff = old.diff if old and old.daily == "" else Settings.difficulty
+		run.ladder = old.ladder if old else 0
 		run.gun = Settings.exp_gun
 		run.captain.spec = Settings.exp_spec
 	net = false
 	var v := m._panel("小队远征（测试中）")
 	v.add_theme_constant_override("separation", 5)
 	_line(v, "你带三名队员连打五关，以少打多。倒下的人 25 秒内能救，每关一次，没救回来就没了。")
-	var old_run := Expedition.saved(false)
+	var old_run := Expedition.saved("solo")
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 8)
 	v.add_child(top)
@@ -59,6 +60,9 @@ func show_start(keep := false) -> void:
 		var ob := UiKit.button("接着上次：" + old_run.progress(), func() -> void: _resume(old_run), 18)
 		ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(ob)
+	var today := Expedition.today()
+	var got := Career.daily(today)
+	top.add_child(UiKit.button("每日远征" + ("" if got.is_empty() else ("（打了一半）" if got.score < 0 else "（%d 分）" % got.score)), func() -> void: show_daily.call_deferred(), 17))
 	top.add_child(UiKit.button("换一队人", func() -> void: show_start.call_deferred(), 17))
 	var team := HBoxContainer.new()
 	team.add_theme_constant_override("separation", 14)
@@ -74,7 +78,7 @@ func show_start(keep := false) -> void:
 		team.add_child(c)
 	v.add_child(team)
 	loadout_rows(v)
-	m._row(v, "难度", m._choice(Expedition.DIFFS, run.diff, func(i: int) -> void: run.diff = i))
+	_diff_rows(v, run, func() -> void: show_start.call_deferred(true))
 	_boss_line(v)
 	_line(v, "第 1 关  挑一条路", 21, UiKit.TEXT)
 	v.add_child(_road_row(run.cards, func(i: int) -> void: run.choose(i, true), run.cards.find(run.cards.filter(func(c: Dictionary) -> bool: return c.kind == run.now.kind)[0])))
@@ -115,6 +119,101 @@ func _gun_row(v: VBoxContainer) -> void:
 			run.gun = Expedition.GUNS[i]
 			Settings.exp_gun = run.gun
 			Settings.save()))
+
+## 难度，和打赢过之后解锁的加码
+func _diff_rows(v: VBoxContainer, r: Expedition, again: Callable) -> void:
+	if Career.data.is_empty():
+		Career.load_file()
+	var top: int = Career.data.best.exp_ladder
+	r.ladder = mini(r.ladder, top) if r.diff > 0 else 0
+	m._row(v, "难度", m._choice(Expedition.DIFFS, r.diff, func(i: int) -> void:
+		var was := r.diff
+		r.diff = i
+		if top > 0 and (i == 0) != (was == 0):
+			again.call()))
+	if top == 0 or r.diff == 0:
+		return
+	m._row(v, "加码", m._choice(["不加"] + range(1, top + 1).map(func(i: int) -> String: return str(i)), r.ladder, func(i: int) -> void:
+		r.ladder = i
+		r.deal(r.now.map)                    # 路线卡上的敌人跟着变
+		r.choose(0 if Expedition.INTEL[r.cards[0].intel].risk == 0 else 1, true)
+		again.call()))
+	if r.ladder > 0:
+		_line(v, "；".join(Expedition.LADDER.slice(0, r.ladder)) + "。", 15, UiKit.BAD)
+
+# ---------- 每日远征 ----------
+
+func show_daily(paste := "") -> void:
+	var day := Expedition.today()
+	var got := Career.daily(day)
+	net = false
+	var v := m._panel("每日远征  " + _day(day))
+	v.add_theme_constant_override("separation", 7)
+	_line(v, "同一天里，每个人碰到的队员、路线、敌情和指挥官都一样，难度固定为普通。每天第一次的成绩算数，之后再打是练习。")
+	_line(v, "过一关 1000 分，过得快最多再加 240；活着的队员每人 150，每打倒一人 10。", 16)
+	run = Expedition.new("", day)
+	run.captain.spec = Settings.exp_spec
+	run.gun = Settings.exp_gun
+	_boss_line(v)
+	_line(v, "队员：" + "、".join(run.members.map(func(x: Dictionary) -> String: return x.name + " " + Expedition.ROLES[x.role].name)), 17)
+	var old := Expedition.saved("daily")
+	if old and old.daily != day:                 # 昨天没打完的不再算
+		Expedition.forget("daily")
+		old = null
+	var streak := Career.daily_streak(day)
+	if streak > 1:
+		_line(v, "已经连着打了 %d 天" % streak, 17, UiKit.GOOD)
+	if old:
+		m._start_button(v, "接着打：" + old.progress(), func() -> void: _resume(old))
+	else:
+		loadout_rows(v)
+		if got.is_empty():
+			_line(v, "第 1 关  挑一条路", 19, UiKit.TEXT)
+			v.add_child(_road_row(run.cards, func(i: int) -> void: run.choose(i, true), run.cards.find(run.cards.filter(func(c: Dictionary) -> bool: return c.kind == run.now.kind)[0])))
+			m._start_button(v, "开始今天的远征", func() -> void: m.exp_requested.emit(run))
+		else:
+			_line(v, "你今天的成绩：" + (Expedition.result_text(got) if got.score >= 0 else "打到一半没打完"), 18, UiKit.ACC)
+			if got.score >= 0:
+				v.add_child(share_button(got))
+			run.practice = true
+			v.add_child(UiKit.button("再练一次（不计成绩）", func() -> void: m.exp_requested.emit(run), 19))
+	var e := m._edit("", "粘贴朋友的成绩码，和自己比一比", 400, func(_t: String) -> void: pass)
+	v.add_child(e)
+	var tip := _line(v, "", 17)
+	e.text_changed.connect(func(t: String) -> void: _compare(tip, t))
+	if paste != "":
+		e.text = paste
+		_compare(tip, paste)
+	v.add_child(UiKit.button("返回小队远征", func() -> void: show_start.call_deferred(), 17))
+
+static func _day(day: String) -> String:
+	return "%d 月 %d 日" % [int(day.get_slice("-", 1)), int(day.get_slice("-", 2))]
+
+func _compare(tip: Label, text: String) -> void:
+	var col := UiKit.DIM
+	var r := Expedition.read_code(text)
+	if text.strip_edges() == "":
+		tip.text = ""
+	elif r.is_empty():
+		tip.text = "这里面没有完整的成绩码（形如 RSD-XXXXX-XXXXX-XXX）。"
+		col = UiKit.BAD
+	else:
+		var mine := Career.daily(r.day)
+		tip.text = "朋友 %s：%s。" % [_day(r.day), Expedition.result_text(r)]
+		if mine.get("score", -1) < 0:
+			tip.text += "你那天还没有成绩。"
+		else:
+			var d: int = mine.score - r.score
+			tip.text += "你那天 %d 分，%s。" % [mine.score, "高 %d 分" % d if d > 0 else ("低 %d 分" % -d if d < 0 else "一样多")]
+			col = UiKit.GOOD if d > 0 else UiKit.ACC
+	tip.add_theme_color_override("font_color", col)
+
+func share_button(r: Dictionary) -> Button:
+	var b := UiKit.button("复制成绩，发给朋友", func() -> void: pass, 19)
+	b.pressed.connect(func() -> void:
+		Web.copy("赤砂行动 每日远征 %s：%s。成绩码 %s（在“小队远征 → 每日远征”里粘贴可以比分）" % [_day(r.day), Expedition.result_text(r), Expedition.code(r)])
+		b.text = "已复制")
+	return b
 
 ## 最后要对付谁、已经怎么削弱了他
 func _boss_line(v: Container) -> void:
@@ -184,11 +283,10 @@ func _road_row(cards: Array, picked: Callable, cur := 0) -> Control:
 ## 房主的选项
 func room_rows(v: VBoxContainer) -> void:
 	run = Net.run
-	m._row(v, "难度", m._choice(Expedition.DIFFS, run.diff, func(i: int) -> void:
-		Net.run.diff = i
+	_diff_rows(v, run, func() -> void:
 		Net.share_run()
-		Net.push_lobby.call_deferred()))
-	var old := Expedition.saved(true)
+		Net.push_lobby.call_deferred())
+	var old := Expedition.saved("room")
 	if old and run.stage == 0:
 		v.add_child(UiKit.button("接着上次：" + old.progress(), Net.resume_run, 17))
 	if run.cards.is_empty():
@@ -251,7 +349,7 @@ func room_slots(v: VBoxContainer) -> void:
 var net := false
 var _wait: Label                  # 联机：还在等谁
 
-func show_result(r: Expedition, online := false) -> void:
+func show_result(r: Expedition, online := false, news := []) -> void:
 	run = r
 	net = online
 	var own := not net or Net.is_host()
@@ -299,6 +397,10 @@ func show_result(r: Expedition, online := false) -> void:
 			m._left.add_child(cl)
 	if run.over:
 		m._left.add_child(m._spacer(20))
+		for l: Array in news:
+			var nl := m._para(l[0], 17, UiKit.GOOD if l[1] else UiKit.DIM)
+			nl.custom_minimum_size.x = 330
+			m._left.add_child(nl)
 		_summary(all)
 		return
 	_have = (Net.mine() if net else run.captain).get("perks", [])
@@ -445,7 +547,14 @@ func _card(p: String) -> Button:
 # ---------- 总结 ----------
 
 func _summary(kills: int) -> void:
-	if not net:
+	if run.daily != "":
+		if not run.practice:
+			m._left.add_child(share_button(run.result()))
+		m._left.add_child(UiKit.button("回到每日远征", func() -> void:
+			m.quit_to_menu.emit()
+			show_daily.call_deferred()))
+		m._left.add_child(UiKit.button("返回主菜单", func() -> void: m.quit_to_menu.emit()))
+	elif not net:
 		m._left.add_child(UiKit.button("再来一次", func() -> void:
 			show_start()
 			m.exp_requested.emit(run), 24))
@@ -463,6 +572,8 @@ func _summary(kills: int) -> void:
 	var v := m._panel("这一队人")
 	v.add_theme_constant_override("separation", 7)
 	var home := run.alive().size()
+	if run.daily != "":
+		_line(v, "%s：%s" % [_day(run.daily), Expedition.result_text(run.result())], 18, UiKit.ACC)
 	if not net:
 		_line(v, "%d 人出发，%d 人活着回来。全队打倒 %d 人，其中你 %d 人。" % [run.members.size(), home, kills, run.captain.kills])
 	else:

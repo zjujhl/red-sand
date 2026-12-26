@@ -173,7 +173,7 @@ func _squad() -> void:
 				if d[0] == q[2]:
 					left = d[2]
 			_text(Vector2(224, y + 21), "待救 %d 秒" % ceili(left), 15, UiKit.BAD, 2)
-			_bar(Vector2(36, y + 29), 188, 4, left / ExpGame.DOWN_TIME, UiKit.BAD)
+			_bar(Vector2(36, y + 29), 188, 4, left / x.down_max, UiKit.BAD)
 		elif q[3] == 3:
 			_text(Vector2(224, y + 21), "已救回", 15, UiKit.GOOD, 2)
 		else:
@@ -370,6 +370,8 @@ func _brief() -> void:
 			lines.append(["前几关的成果：%s" % x.cuts, UiKit.GOOD])
 	for f: String in x.foes:
 		lines.append(["%s：%s" % [Expedition.FOES[f].name, Expedition.FOES[f].text], UiKit.BAD])
+	if x.ladder > 0:
+		lines.append(["加码 %d 级：" % x.ladder + "，".join(Expedition.LADDER.slice(0, x.ladder)), UiKit.ACC])
 	if x.kind != "hold":
 		lines.append(["没被发现时队员不会先开枪，等你开第一枪；叫他们自由行动就不等了。", UiKit.DIM])
 	if not x.tools.is_empty():

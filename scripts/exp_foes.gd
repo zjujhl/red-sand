@@ -105,12 +105,14 @@ func scale(v: Character, id: String, dir: Vector3, grp: int) -> float:
 	if v != g.chief or boss == "" or id in ["bomb", "fall"]:
 		return 1.0
 	if id in ["he", "inc", "molly", "knife"]:
-		return 0.5
+		return 0.375 if g.run.hard(5) else 0.5
 	var k := 0.28
 	if boss == "tu":
 		k = 0.27
+	k *= 0.75 if g.run.hard(5) else 1.0
+	if boss == "tu":
 		if not bare and (Basis(Vector3.UP, v.yaw) * Vector3.FORWARD).dot(dir) < 0.2:
-			k = 0.15
+			k *= 0.56
 	return k * (0.45 if grp == 0 else 1.0)          # 爆头照样划算，但不会一两枪就倒
 
 func hurt(v: Character) -> void:
@@ -154,7 +156,7 @@ func tick(dt: float) -> void:
 		if calling >= CALL_T:
 			calling = -1.0
 			tally.came += 1
-			_cd = 34.0 * (0.55 if g.intel == "fast" else 1.0)
+			_cd = 34.0 * (0.55 if g.intel == "fast" else 1.0) * (0.65 if g.run.hard(4) else 1.0)
 			g._queue += g._n(3.0)
 			g.tell("通讯兵叫来了增援")
 			Voice.say(radio, "called", 45.0)

@@ -318,6 +318,8 @@ func _start_exp(run: Expedition) -> void:
 	add_child(g)
 	g.setup(map)
 	g.map_id = map_id
+	if run.daily != "" and not run.practice:
+		Career.daily_begun(run.daily)
 	g.start_run(run)
 	_enter()
 	_ahead(run)
@@ -537,7 +539,11 @@ func _on_over(winner_group: int, late := false) -> void:
 			Net.push_lobby()
 		elif not game.net:
 			game.run.save(false)
-		menu.exp.show_result(Net.run if Net.is_host() else (Expedition.from(Net.lobby.exp) if game.net else game.run), game.net)
+		var run: Expedition = Net.run if Net.is_host() else (Expedition.from(Net.lobby.exp) if game.net else game.run)
+		var news := []
+		if run.over and not late:
+			news = Career.record_exp(run, int(Net.mine().get("kills", 0)) if game.net else run.captain.kills)
+		menu.exp.show_result(run, game.net, news)
 		return
 	var mine := game.group(pc.c)
 	if _hints and is_instance_valid(_hints):

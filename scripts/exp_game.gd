@@ -94,6 +94,8 @@ func start_party(r: Expedition, party: Array) -> void:
 
 func _begin_run(r: Expedition, party: Array) -> void:
 	run = r
+	if r.daily != "":                       # 每日远征：包点、出发点、敌人站位也都一样
+		seed(hash("%s %d" % [r.daily, r.stage]))
 	xs = ExpState.new(self)
 	kind = r.kind()
 	difficulty = r.diff
@@ -174,6 +176,8 @@ func _begin_run(r: Expedition, party: Array) -> void:
 	for c in team_chars(1):
 		if mems.has(c) and mems[c].hurt:
 			c.hp = HURT_HP
+	if r.daily != "":
+		randomize()
 	brain[1]._brief()
 	state = State.FREEZE
 	time_left = PREP
@@ -552,9 +556,9 @@ func _foe(pos: Vector3, todo: Dictionary, tier := -1) -> Character:
 			c.weapons[0] = Weapons.Inst.new("s12")
 		elif r > 0.22:
 			c.weapons[0] = Weapons.Inst.new("v10")
-		if tier >= 2 or intel == "armor" or randf() < 0.25 + 0.15 * run.heat():
+		if tier >= 2 or intel == "armor" or run.hard(1) or randf() < 0.25 + 0.15 * run.heat():
 			c.armor = 100
-			c.helmet = tier >= 2 or intel == "armor" or randf() < 0.4
+			c.helmet = tier >= 2 or intel == "armor" or run.hard(1) or randf() < 0.4
 		if randf() < (1.0 if intel == "nades" else 0.3):
 			c.nades.append(["he", "flash", "molly"].pick_random())
 		c.controller.lvl = [0, 0 if randf() < 0.5 - run.heat() * 0.1 else 1, [0, 1, 1, 1, 1, 2, 2][clampi(int(randf() * 6.0 + run.heat() * 0.6), 0, 6)]][difficulty]
@@ -726,7 +730,7 @@ func trickle(dt: float, gap: float, n: float) -> void:
 		return
 	_more -= dt
 	if _more <= 0.0:
-		_more = gap * (0.55 if intel == "fast" else 1.0)
+		_more = gap * (0.55 if intel == "fast" else 1.0) * (0.65 if run.hard(4) else 1.0)
 		_queue += _n(n)
 		tell("敌人的增援到了")
 
@@ -932,10 +936,10 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 		return
 	var mem: Dictionary = mems.get(v, {})
 	if not mem.is_empty() and not mem.saved and state == State.LIVE:
-		downed.append({c = v, mem = mem, pos = v.global_position, yaw = v.yaw, t = DOWN_TIME, k = 0.0, info = info, gear = kept, by = null})
+		downed.append({c = v, mem = mem, pos = v.global_position, yaw = v.yaw, t = run.down_time(), k = 0.0, info = info, gear = kept, by = null})
 		for c in chars:
 			if c.is_player and c != v:
-				tell("%s 倒下了，%d 秒内还能救" % [call_name(v), int(DOWN_TIME)], c)
+				tell("%s 倒下了，%d 秒内还能救" % [call_name(v), int(run.down_time())], c)
 	else:
 		_gone(mem, info)
 

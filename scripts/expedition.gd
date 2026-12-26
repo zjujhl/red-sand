@@ -86,8 +86,20 @@ const CUT_OF := {"raid": "guards", "hold": "chase", "bomb": "chase", "ambush": "
 const MATES := 4                 # 队员最多几名（不算队长）
 const GUNS := ["r4", "c9", "s12", "n96"]
 const DIFFS := ["简单", "普通", "困难"]
+## 加码：打赢一次普通或困难就解锁下一级，逐级叠加
+const LADDER := [
+	"敌人全都有护甲和头盔",
+	"每关多一名特殊敌人",
+	"倒下的人只能等 15 秒",
+	"敌人的增援来得更快",
+	"指挥官更耐打，身边多两名护卫",
+]
 
 var diff := 1
+var ladder := 0                  # 加码到第几级
+var daily := ""                  # 每日远征的日期；同一天所有人的路线、指挥官、队员都一样
+var practice := false            # 每日远征打过之后再练，不计成绩
+var dice := RandomNumberGenerator.new()
 var gun: String:                 # 队长的枪、强化，单机时就是你的
 	get: return captain.gun
 	set(x): captain.gun = x
@@ -112,9 +124,11 @@ var over := false
 var won := false
 var _names := Game.NAMES.duplicate()
 
-func _init(first_map := "town") -> void:
-	_names.shuffle()
-	boss = BOSSES.keys().pick_random()
+func _init(first_map := "town", day := "") -> void:
+	daily = day
+	_roll("start")
+	_mix(_names)
+	boss = _one(BOSSES.keys())
 	captain = _new("队长", "lead")
 	captain.gun = "r4"
 	captain.spec = "assault"
@@ -122,6 +136,34 @@ func _init(first_map := "town") -> void:
 		_hire(r)
 	deal(first_map)
 	choose(0 if INTEL[cards[0].intel].risk == 0 else 1, true)      # 默认走稳的那条
+
+# ---------- 骰子：每日远征的每一步都从日期算出来 ----------
+
+func _roll(what: String) -> void:
+	if daily == "":
+		dice.randomize()
+	else:
+		dice.seed = hash("%s %d %s" % [daily, stage, what])
+
+func _one(l: Array) -> Variant:
+	return l[dice.randi() % l.size()]
+
+func _mix(l: Array) -> void:
+	for i in range(l.size() - 1, 0, -1):
+		var j := dice.randi() % (i + 1)
+		var x: Variant = l[i]
+		l[i] = l[j]
+		l[j] = x
+
+static func today() -> String:
+	return Time.get_date_string_from_system()
+
+func hard(n: int) -> bool:
+	return ladder >= n
+
+## 倒下的人等多久
+func down_time() -> float:
+	return 15.0 if hard(3) else 25.0
 
 static func _new(who: String, role: String) -> Dictionary:
 	return {name = who, role = role, alive = true, kills = 0, rank = 0, died = {}, who = "", by = "", hurt = false, saved = false, perks = [], due = false, offer = [], gun = "", spec = "", set_up = false}
@@ -160,7 +202,7 @@ func _missing() -> String:
 
 # ---------- 联机：真人与队员 ----------
 
-const SENT := ["diff", "stage", "now", "cards", "stock", "captain", "members", "recruits", "humans", "boss", "cuts", "log", "over", "won"]
+const SENT := ["diff", "ladder", "daily", "practice", "stage", "now", "cards", "stock", "captain", "members", "recruits", "humans", "boss", "cuts", "log", "over", "won"]
 
 ## 发给其他人看的一份（不含身份）
 func dump() -> Dictionary:
@@ -183,41 +225,44 @@ static func from(d: Dictionary) -> Expedition:
 
 const FORMAT := 1
 
-static func _file(online: bool) -> String:
-	return "user://expedition_%s.save" % ("room" if online else "solo")
+static func _file(slot: String) -> String:         # solo、room、daily
+	return "user://expedition_%s.save" % slot
 
 func save(online: bool) -> void:
+	var slot := "room" if online else ("daily" if daily != "" else "solo")
+	if practice:
+		return
 	if over:
-		forget(online)
+		forget(slot)
 		return
 	var d := {}
 	for k: String in SENT:
 		d[k] = get(k)
 	var text := var_to_str({format = FORMAT, version = Net.version, run = d})
 	if Web.on:                                # 网页版写进 localStorage：存完马上关页面也不丢
-		JavaScriptBridge.eval("(()=>{try{localStorage.setItem('%s',%s)}catch(e){}})()" % [_key(online), JSON.stringify(text)])
+		JavaScriptBridge.eval("(()=>{try{localStorage.setItem('%s',%s)}catch(e){}})()" % [_key(slot), JSON.stringify(text)])
 		return
-	var f := FileAccess.open(_file(online), FileAccess.WRITE)
+	var f := FileAccess.open(_file(slot), FileAccess.WRITE)
 	if f:
 		f.store_string(text)
 
-static func _key(online: bool) -> String:
-	return "red-sand-expedition-" + ("room" if online else "solo")
+static func _key(slot: String) -> String:
+	return "red-sand-expedition-" + slot
 
-static func _read(online: bool) -> String:
+static func _read(slot: String) -> String:
 	if Web.on:
-		return str(JavaScriptBridge.eval("(()=>{try{return localStorage.getItem('%s')||''}catch(e){return ''}})()" % _key(online)))
-	return FileAccess.get_file_as_string(_file(online)) if FileAccess.file_exists(_file(online)) else ""
+		return str(JavaScriptBridge.eval("(()=>{try{return localStorage.getItem('%s')||''}catch(e){return ''}})()" % _key(slot)))
+	return FileAccess.get_file_as_string(_file(slot)) if FileAccess.file_exists(_file(slot)) else ""
 
-static func forget(online: bool) -> void:
+static func forget(slot: String) -> void:
 	if Web.on:
-		JavaScriptBridge.eval("(()=>{try{localStorage.removeItem('%s')}catch(e){}})()" % _key(online))
-	if FileAccess.file_exists(_file(online)):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(_file(online)))
+		JavaScriptBridge.eval("(()=>{try{localStorage.removeItem('%s')}catch(e){}})()" % _key(slot))
+	if FileAccess.file_exists(_file(slot)):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(_file(slot)))
 
 ## 上次没打完的那一轮；没有、坏了、或者是旧格式都返回 null
-static func saved(online: bool) -> Expedition:
-	var text := _read(online)
+static func saved(slot: String) -> Expedition:
+	var text := _read(slot)
 	if text == "":
 		return null
 	var d: Variant = str_to_var(text)
@@ -227,7 +272,7 @@ static func saved(online: bool) -> Expedition:
 
 ## 一句话说明打到哪了
 func progress() -> String:
-	return "第 %d 关，%d 名队员，%s" % [stage + 1, alive().size(), DIFFS[diff]]
+	return "第 %d 关，%d 名队员，%s" % [stage + 1, alive().size(), DIFFS[diff] + (" 加码 %d" % ladder if ladder > 0 else "")]
 
 ## 这名玩家这一关是谁：自己的队员还在就是他；没了就是补充兵；新来的人接一名机器人队员。
 ## here 是现在房间里所有人的身份，走掉的人留下的队员可以给别人
@@ -333,32 +378,55 @@ func heat() -> float:
 ## 发下一关的路线卡：一张稳，一张险。only_map 不为空时两张都在这张图（第一关用已经载入的）
 func deal(only_map := "") -> void:
 	var maps: Array = GameMap.LIST.map(func(m: Dictionary) -> String: return m.id)
-	maps.shuffle()
+	if daily != "":
+		_plan(maps)
+		return
+	_roll("deal")
+	_mix(maps)
 	if not now.is_empty():                   # 尽量换个地方
 		maps.erase(now.map)
 		maps.append(now.map)
 	if stage >= LENGTH - 1:
-		cards = [{kind = "hq", map = maps[0], intel = "", gifts = [], foes = ["shield", "radio"], cut = ""}]
+		cards = [{kind = "hq", map = maps[0], intel = "", gifts = [], foes = ["shield", "radio"] + (["hunter"] if hard(2) else []), cut = ""}]
 		return
 	var pool := ["raid", "hold", "bomb", "ambush", "loot", "rescue"]
 	if alive().size() >= MATES:
 		pool.erase("rescue")
 	pool.erase(now.get("kind", ""))
-	pool.shuffle()
+	_mix(pool)
 	if not captives().is_empty() and "rescue" in pool:       # 有自己人在他们手里，总有一张是去救他
 		pool.erase("rescue")
-		pool.insert(randi() % 2, "rescue")
+		pool.insert(dice.randi() % 2, "rescue")
+	_cards(pool, [only_map, only_map] if only_map != "" else maps)
+
+## 每日远征：任务按日期排好，不看前面怎么选的，所以每个人看到的路都一样
+func _plan(maps: Array) -> void:
+	var at := stage
+	stage = 0
+	_roll("plan")
+	stage = at
+	_mix(maps)
+	var pool := ["raid", "hold", "bomb", "ambush", "loot"]
+	_mix(pool)
+	var m: String = maps[stage % 3]
+	_roll("deal")
+	if stage >= LENGTH - 1:
+		cards = [{kind = "hq", map = m, intel = "", gifts = [], foes = ["shield", "radio"] + (["hunter"] if hard(2) else []), cut = ""}]
+		return
+	_cards([pool[stage * 2 % 5], pool[(stage * 2 + 1) % 5]], [m, m])
+
+func _cards(pool: Array, maps: Array) -> void:
 	cards = []
 	var who := FOES.keys()
-	who.shuffle()
+	_mix(who)
 	for i in 2:
 		var k: String = pool[i]
-		var c := {kind = k, map = only_map if only_map != "" else maps[i], intel = "", gifts = ["person" if k == "rescue" else "perk"]}
+		var c := {kind = k, map = maps[i], intel = "", gifts = ["person" if k == "rescue" else "perk"]}
 		if i == 1:
 			var l: Array = INTEL.keys().filter(func(x: String) -> bool: return INTEL[x].risk == 1 and not (x == "fast" and k in ["hold", "ambush"]))
-			c.intel = l.pick_random()
-			c.gifts.append(_gift(c.gifts))
-		elif k not in ["hold", "ambush"] and randf() < 0.5:
+			c.intel = _one(l)
+			c.gifts.append(_gift(c.gifts) if daily == "" else _one(["supply", "recruit"]))
+		elif k not in ["hold", "ambush"] and dice.randf() < 0.5:
 			c.intel = "calm"
 		if k == "rescue":
 			var cap := captives()
@@ -369,14 +437,14 @@ func deal(only_map := "") -> void:
 			if c.cut != "guards":
 				c.cut = "guards"
 			elif not rest.is_empty():
-				c.cut = rest.pick_random()
+				c.cut = _one(rest)
 		# 两张卡打头的特殊敌人不一样；死守没有通讯兵，敌人本来就一波波来
 		var l := who.filter(func(f: String) -> bool: return not (f == "radio" and k == "hold"))
 		if not cards.is_empty() and l[0] == cards[0].foes[0]:
 			l.push_back(l.pop_front())
-		c.foes = l.slice(0, 1 if stage < 2 else 2)
+		c.foes = l.slice(0, (1 if stage < 2 else 2) + int(hard(2)))
 		cards.append(c)
-	cards.shuffle()
+	_mix(cards)
 
 func cut_of(k: String) -> String:
 	var c: String = CUT_OF.get(k, "")
@@ -406,7 +474,7 @@ func _gift(have: Array) -> String:
 	if l.is_empty() and "perk" in have:         # 都给过了：直接再送一样强化
 		var o := offers().filter(func(p: String) -> bool: return not "perk:" + p in have)
 		return "perk:" + o[0] if not o.is_empty() else ""
-	return l.pick_random() if not l.is_empty() else ""
+	return _one(l) if not l.is_empty() else ""
 
 ## 走哪条路。peek 只是先看着（还能改），牌留着
 func choose(i: int, peek := false) -> void:
@@ -418,7 +486,13 @@ func choose(i: int, peek := false) -> void:
 func offers(m := captain) -> Array:
 	var own: Array = m.perks
 	var l: Array = PERKS.keys().filter(func(p: String) -> bool: return not p in own and not (p == "sync" and humans > alive().size()))      # 全是真人时没有队员能同时开枪
-	l.shuffle()
+	if daily != "":
+		_roll("offer")
+		l = PERKS.keys()                      # 先按日期洗好整副牌，再去掉已经有的
+		_mix(l)
+		l = l.filter(func(p: String) -> bool: return not p in own)
+	else:
+		_mix(l)
 	var out := l.slice(0, 3)
 	if not own.is_empty():
 		var mine: Array = own.map(func(p: String) -> String: return PERKS[p].style)
@@ -470,6 +544,11 @@ func finish(win: bool, why: String, secs: float, kills: int, lost: Array, got :=
 			"recruit":
 				if alive().size() < MATES:
 					e.new = _hire(_missing()).name
+				elif daily != "":                    # 队伍满了，换成治伤的补给
+					stock = true
+					gifts[gifts.find("recruit")] = "supply"
+					for m: Dictionary in alive() + [captain]:
+						m.hurt = false
 	for p: String in gifts:
 		if p.begins_with("perk:"):
 			for m: Dictionary in crew():          # 已经有这样的人换一样别的
@@ -525,3 +604,71 @@ static func fate(m: Dictionary) -> String:
 	else:
 		s += {"bomb": "被炸药包炸死", "fall": "摔死"}.get(d.get("w", ""), "被爆炸波及")
 	return s
+
+# ---------- 每日远征的成绩 ----------
+
+## 过一关 1000 分，过得快最多再加 240；活着的队员每人 150，每打倒一人 10
+func score() -> int:
+	var n := 0
+	for l: Dictionary in log:
+		n += int(l.kills) * 10
+		if l.win:
+			n += 1000 + clampi(240 - int(l.secs), 0, 240)
+	return n + alive().size() * 150
+
+func result() -> Dictionary:
+	var out := {day = daily, score = score(), stages = log.filter(func(l: Dictionary) -> bool: return l.win).size(), left = alive().size(), kills = 0, secs = 0}
+	for l: Dictionary in log:
+		out.kills += int(l.kills)
+		out.secs += int(l.secs)
+	return out
+
+const DIGITS := "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"          # 去掉容易看错的 0 O 1 I
+const FIELDS := [["day", 14], ["score", 14], ["stages", 3], ["left", 3], ["kills", 8], ["secs", 13]]
+const EPOCH := 1767225600        # 2026-01-01
+
+static func _day_no(day: String) -> int:
+	return int(Time.get_unix_time_from_datetime_string(day) - EPOCH) / 86400
+
+static func _check(bits: int) -> int:
+	return hash("red sand %d" % bits) & 0xff
+
+## 成绩码 RSD-XXXXX-XXXXX-XXX：55 位成绩加 8 位校验。只防抄错，不防作假
+static func code(r: Dictionary) -> String:
+	var bits := 0
+	for f: Array in FIELDS:
+		bits = bits << int(f[1]) | clampi(_day_no(r.day) if f[0] == "day" else r[f[0]], 0, (1 << int(f[1])) - 1)
+	var all := bits << 8 | _check(bits)
+	var s := ""
+	for i in 13:
+		s = DIGITS[all & 31] + s
+		all = all >> 5 & 0x07ffffffffffffff
+	return "RSD-%s-%s-%s" % [s.left(5), s.substr(5, 5), s.right(3)]
+
+## 从一段话里找出成绩码；不对则为空
+static func read_code(text: String) -> Dictionary:
+	var t := text.to_upper()
+	var at := t.find("RSD-")
+	if at < 0:
+		return {}
+	var s := t.substr(at + 4, 15).replace("-", "")
+	if s.length() != 13:
+		return {}
+	var all := 0
+	for ch in s:
+		var n := DIGITS.find(ch)
+		if n < 0:
+			return {}
+		all = all << 5 | n
+	var bits := all >> 8 & 0x00ffffffffffffff
+	if _check(bits) != all & 0xff:
+		return {}
+	var out := {}
+	for i in range(FIELDS.size() - 1, -1, -1):
+		out[FIELDS[i][0]] = bits & (1 << int(FIELDS[i][1])) - 1
+		bits = bits >> int(FIELDS[i][1])
+	out.day = Time.get_date_string_from_unix_time(EPOCH + out.day * 86400)
+	return out
+
+static func result_text(r: Dictionary) -> String:
+	return "%d 分，%s，用时 %d 分 %02d 秒，打倒 %d 人，%d 名队员活着" % [r.score, "五关全过" if r.stages >= LENGTH else "过了 %d 关" % r.stages, r.secs / 60, int(r.secs) % 60, r.kills, r.left]

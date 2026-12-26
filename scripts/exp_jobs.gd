@@ -274,7 +274,7 @@ func _rescue_tick(dt: float) -> void:
 func _hq() -> void:
 	g._setup_raid()
 	g.foes.make(g.chief, g.run.boss)
-	g._guards(g.zone, g._n(3), [g.chief.global_position])
+	g._guards(g.zone, g._n(3) + (2 if g.run.hard(5) else 0), [g.chief.global_position])
 	for i in g.run.cuts.count("guards") * 2:          # 前几关打掉的护卫
 		var l := g.team_chars(0).filter(func(c: Character) -> bool: return c != g.chief)
 		if l.size() > 3:

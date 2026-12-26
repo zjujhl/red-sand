@@ -1148,7 +1148,7 @@ func _exp_first() -> void:
 	var was: Dictionary = run.captain.duplicate(true)
 	Net.end_match()
 	await wait(1.5)
-	ok(Net.run != run and Net.run.stage == 0 and Expedition.saved(true) != null, "回到房间是新的一队，上次的还存着")
+	ok(Net.run != run and Net.run.stage == 0 and Expedition.saved("room") != null, "回到房间是新的一队，上次的还存着")
 	Net.resume_run()
 	ok(Net.run.stage == 1 and str(Net.run.captain.perks) == str(was.perks) and Net.lobby.exp.seats.size() == 3, "接着上次的打 %s" % str(Net.lobby.exp.seats))
 	await wait(0.5)
