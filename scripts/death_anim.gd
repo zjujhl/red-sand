@@ -72,12 +72,15 @@ var _q1: Array[Quaternion] = []              # 最终
 var _p0: PackedVector3Array = []             # 起始：胯、手（胸的坐标系里相对肩）、脚、膝向、肘向
 var _p1: PackedVector3Array = []
 var _low: PackedFloat32Array = []            # 手脚处的地面高度
+var _pt := PhysicsPointQueryParameters3D.new()
+var _base := 0.0                             # 身下的地面
 var _mid := Vector3.ZERO                     # 骨架里 胯骨 -> 两髋中点
 
 ## space 可以为空（没有地图时按平地处理）
 func start(r: HumanRig, body: Transform3D, space: PhysicsDirectSpaceState3D, dir: Vector3, grp: int, id: String, vel: Vector3, sd: int) -> void:
 	rig = r
 	_space = space
+	_pt.collision_mask = 1
 	_to_world = body
 	_rng.seed = sd
 	done = false
@@ -242,6 +245,7 @@ func _lie(f: Vector3, want: float) -> void:
 	var at := f * shift
 	var side := f.cross(Vector3.UP)
 	at.y = maxf(_floor(at - f * 0.1), _floor(at + f * 0.12))
+	_base = minf(at.y, h0)
 	# 躯干贴着地面的坡度；台阶按最高的那一级
 	var slope := -0.42
 	for x: float in [0.28, 0.50, 0.78]:
@@ -294,10 +298,12 @@ func _lie(f: Vector3, want: float) -> void:
 		if p.y < sh.y - 0.35:                    # 悬在边上：垂下去
 			p.y = sh.y - 0.35
 		p = sh + (p - sh).limit_length(ARM)
+		var fix := _clear(k, sh, p, (out * 0.8 - f * 0.6 + Vector3.UP * 0.25) if o.x > -0.3 else (out + Vector3.UP * 0.12), out)
+		p = fix[0]
+		_p1[7 + k] = fix[1]
 		_p1[1 + k] = p - sh
 		var up := Vector3.UP if pose == 0 and lift < 0.1 else Vector3.DOWN
 		_q1.append(Quaternion(rig.hand_turn(k, ((p - sh) * Vector3(1, 0.3, 1)).normalized() + out * 0.2, up + out * -0.25).orthonormalized()))
-		_p1[7 + k] = (out * 0.8 - f * 0.6 + Vector3.UP * 0.25) if o.x > -0.3 else (out + Vector3.UP * 0.12)
 	for k in 2:
 		var q := 1.0 if k == 0 else -1.0
 		var out := (pb.x * q * Vector3(1, 0, 1)).normalized() if pose != 2 else face
@@ -322,10 +328,9 @@ func _lie(f: Vector3, want: float) -> void:
 		if p.y < hip.y - 0.55:
 			p.y = hip.y - 0.55
 		p = hip + (p - hip).limit_length(LEGS)
-		# 膝盖不能陷进台阶里
-		var mid := hip.lerp(p, 0.5) + (pole - (p - hip).normalized() * pole.dot((p - hip).normalized())).normalized() * sqrt(maxf(0.0, 0.195 - (p - hip).length_squared() * 0.25))
-		if mid.y < _floor(mid, mid.y + 0.6) + 0.05:
-			pole = Vector3.UP + out * 0.4
+		var fix := _clear(2 + k, hip, p, pole.normalized(), out)
+		p = fix[0]
+		pole = fix[1]
 		_p1[3 + k] = p
 		_p1[5 + k] = pole.normalized()
 		var fb := pb
@@ -345,6 +350,7 @@ func _sit(f: Vector3, w: float) -> void:
 	var r := _rng
 	var at := f * clampf(w - 0.24, -0.2, 0.46)
 	at.y = _floor(at)
+	_base = at.y
 	var fwd := -f
 	var tilt := r.randf_range(0.14, 0.26)                 # 上身往后靠多少
 	var sag := r.randf_range(-0.22, 0.22)                 # 往一边歪
@@ -366,9 +372,11 @@ func _sit(f: Vector3, w: float) -> void:
 		_low[k] = _floor(p) + 0.035
 		p.y = maxf(_low[k], sh.y - 0.48)
 		p = sh + (p - sh).limit_length(ARM)
+		var fix := _clear(k, sh, p, (out * 0.9 + f * 0.15).normalized(), out)
+		p = fix[0]
+		_p1[7 + k] = fix[1]
 		_p1[1 + k] = p - sh
 		_q1.append(Quaternion(rig.hand_turn(k, (fwd * 0.8 + out * 0.5 + Vector3.DOWN * 0.25).normalized(), Vector3.UP if r.randf() < 0.5 else -out).orthonormalized()))
-		_p1[7 + k] = (out * 0.9 + f * 0.5).normalized()
 	for k in 2:
 		var q := 1.0 if k == 0 else -1.0
 		var out := base.x * q
@@ -377,8 +385,9 @@ func _sit(f: Vector3, w: float) -> void:
 		var p := _reach(hip, hip + fwd * (r.randf_range(0.42, 0.55) if knee else r.randf_range(0.76, 0.84)) + out * r.randf_range(0.02, 0.2), LEGS)
 		_low[2 + k] = _floor(p) + 0.05
 		p.y = maxf(_low[2 + k] + (0.03 if knee else 0.01), hip.y - 0.6)
-		_p1[3 + k] = hip + (p - hip).limit_length(LEGS)
-		_p1[5 + k] = (Vector3.UP + out * (0.35 if knee else 0.7)).normalized()
+		var fix := _clear(2 + k, hip, hip + (p - hip).limit_length(LEGS), Vector3.UP + out * (0.35 if knee else 0.7), out)
+		_p1[3 + k] = fix[0]
+		_p1[5 + k] = fix[1]
 		_q1.append(Quaternion((base * Basis(Vector3.UP, -q * r.randf_range(0.1, 0.5)) * Basis(Vector3.RIGHT, 0.0 if knee else 0.95)).orthonormalized()))
 
 ## 从 a 伸到 p：不超过 most，碰到墙就收回来
@@ -391,6 +400,33 @@ func _reach(a: Vector3, p: Vector3, most: float) -> Vector3:
 	if h < to.length() + 0.12:
 		to = n * maxf(h - 0.12, 0.02)
 	return a + to
+
+## 手脚与肘膝都不能卡在实体里：先换弯曲的方向，都不行就把手脚往回收
+func _clear(k: int, root: Vector3, end: Vector3, pole: Vector3, out: Vector3) -> Array:
+	if _space == null:
+		return [end, pole]
+	var m := rig.limbs[k]
+	var alts := [pole, pole + Vector3.UP, Vector3.UP + out * 0.3, Vector3.UP - out * 0.4, -pole + Vector3.UP * 0.6]
+	for n in 5:
+		var to := end - root
+		var d := clampf(to.length(), 0.05, m.l1 + m.l2 - 0.002)
+		var ax := to.normalized()
+		if n == 4 or not _solid(end):
+			var x := (m.l1 * m.l1 - m.l2 * m.l2 + d * d) / (2.0 * d)
+			var h := sqrt(maxf(m.l1 * m.l1 - x * x, 0.0))
+			for a: Vector3 in alts:
+				var side := (a - ax * a.dot(ax)).normalized()
+				var mid := root + ax * x + side * h
+				if not _solid(mid) and not _solid(mid.lerp(end, 0.5)) and not _solid(mid.lerp(root, 0.4)):
+					return [end, side]
+		end = Vector3(lerpf(end.x, root.x, 0.28), end.y, lerpf(end.z, root.z, 0.28))
+		end.y = maxf(end.y, _floor(end, root.y + 0.4) + 0.06)
+	return [end, Vector3.UP]
+
+func _solid(p: Vector3) -> bool:
+	_pt.position = _to_world * p
+	rays += 1
+	return not _space.intersect_point(_pt, 1).is_empty()
 
 # ---------- 每帧 ----------
 
@@ -454,7 +490,11 @@ func step(t: float) -> void:
 		var hip := rig.pose[rig.par[m.a]] * rig.local[m.a].origin
 		var p := _p0[3 + i].lerp(_p1[3 + i], k[6])
 		p.y = maxf(p.y + k[7] * (1.0 if i == 0 else 0.7), _low[2 + i] - 0.03)
-		var end := rig.limb(2 + i, hip, p, _p0[5 + i].slerp(_p1[5 + i], clampf(k[6], 0, 1)) if _p0[5 + i].dot(_p1[5 + i]) > -0.98 else _p1[5 + i])
+		var pole := _p0[5 + i].slerp(_p1[5 + i], clampf(k[6], 0, 1)) if _p0[5 + i].dot(_p1[5 + i]) > -0.98 else _p1[5 + i]
+		var end := rig.limb(2 + i, hip, p, pole)
+		var sink := _base + 0.06 - rig.pose[m.b].origin.y
+		if sink > 0.0 and t < 1.2:              # 跪下时膝盖不穿地：往外、往上撇
+			end = rig.limb(2 + i, hip, p, pole + Vector3(0.25 if i == 0 else -0.25, sink * 8.0, 0))
 		rig.set_pose(m.c, Transform3D(Basis(_q0[5 + i].slerp(_q1[5 + i], clampf(k[6], 0, 1))) * m.rc, end))
 	var belly := hips + cq * Vector3(0, 0.16, -0.20)
 	for i in 2:
