@@ -78,7 +78,7 @@ func _use(dt: float) -> void:
 # ---------- 伏击 ----------
 
 func _ambush() -> void:
-	var a: Vector3 = g.map.spawns(1)[0]
+	var a := _hideout()
 	var mid: Vector3 = g.map.hold_spots(2).pick_random().pos
 	path = [a, g.map.site_center(g.zone), mid, g.map.site_center(1 - g.zone)]
 	g.point = mid
@@ -92,6 +92,21 @@ func _ambush() -> void:
 	g._patrols(g._n(2))
 	g._ring(path[-1], 3.0, UiKit.BAD)
 	_far = _left()
+
+## 通讯员出发前躲在哪：对面营地里，别处最难远远看见的地方
+func _hideout() -> Vector3:
+	var home: Array[Vector3] = g.map.spawns(1)
+	var l: Array = home + g.dm_points.filter(func(p: Vector3) -> bool: return g.map.area_name(p).begins_with("CT 出生点"))
+	var best := home[0]
+	var bs := INF
+	for p: Vector3 in l:
+		var s := randf() * 1.5
+		for q in g.dm_points:
+			s += int(q.distance_to(p) > 14.0 and g._clear(q + Vector3.UP * 1.6, p + Vector3.UP * 1.4))
+		if s < bs:
+			bs = s
+			best = p
+	return best
 
 ## 通讯员离终点还有多远
 func _left() -> float:
