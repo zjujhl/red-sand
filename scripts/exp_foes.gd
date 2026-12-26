@@ -113,7 +113,7 @@ func seen(e: Character, by: Character) -> void:
 	if e.special == "" or _told.has(e.special) or Expedition.BOSSES.has(e.special):
 		return
 	_told[e.special] = true
-	var b := g.brain[1]
+	var b: ExpBrain = g.brain[1]
 	b._later(by if by and not by.is_player else b._talker(), "special", {"radio": "通讯兵！别让他叫人", "hunter": "有猎手，小心红色激光", "shield": "盾兵！打他的脚，或者绕过去"}[e.special], 0.2, 6.0, true)
 
 # ---------- 每帧 ----------

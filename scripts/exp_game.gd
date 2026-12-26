@@ -345,7 +345,7 @@ func _setup_bomb() -> void:
 ## 撤离点：离这些地方都别太近
 func set_exit(from: Array) -> void:
 	var near := func(e: Vector3) -> float: return from.map(func(p: Vector3) -> float: return _way(p, e)).min()
-	var ends := ways_in() + [map.spawns(1)[0]]
+	var ends := (ways_in() + [map.spawns(1)[0]]).filter(func(e: Vector3) -> bool: return kind == "hold" or e.distance_to(start) > 15.0)      # 不回到出发的地方
 	var ok := ends.filter(func(e: Vector3) -> bool: return near.call(e) >= 30.0)
 	exit_pos = ok.pick_random() if not ok.is_empty() else (ends[0] if near.call(ends[0]) > near.call(ends[1]) else ends[1])
 
