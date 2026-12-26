@@ -785,7 +785,7 @@ func _same() -> void:
 	await wait(1.2)
 
 func _plain(x: ExpState) -> Dictionary:
-	return {kind = x.kind, stage = x.stage, zone = x.zone, phase = x.phase, alarmed = x.alarmed, chief = x.chief, known = x.chief_known, wave = x.wave, waves = x.waves, tools = x.tools, intel = x.intel, got = x.got, gone = x.gone, captive = x.captive, bound = x.g.chars.filter(func(c: Character) -> bool: return c.bound).map(func(c: Character) -> int: return c.cid), uses = x.uses.map(func(u: Array) -> Array: return [u[0], u[1]]), things = x.things.map(func(t: Array) -> Array: return [t[0], t[3]]), drawn = x._nodes.size(), ends = x.ends.size(), perks = x.perks, squad = x.squad, leaving = x.leaving,
+	return {kind = x.kind, stage = x.stage, zone = x.zone, phase = x.phase, alarmed = x.alarmed, chief = x.chief, known = x.chief_known, wave = x.wave, waves = x.waves, tools = x.tools, intel = x.intel, got = x.got, gone = x.gone, captive = x.captive, bound = x.g.chars.filter(func(c: Character) -> bool: return c.bound).map(func(c: Character) -> int: return c.cid), uses = x.uses.map(func(u: Array) -> Array: return [u[0], u[1]]), things = x.things.map(func(t: Array) -> Array: return [t[0], t[3]]), drawn = x._nodes.size(), foes = x.foes, cuts = x.cuts, boss = x.boss, bare = x.bare, from = x.from != Vector3.INF, caller = x.call[0] if not x.call.is_empty() else -1, lasers = x.lasers, special = x.g.chars.filter(func(c: Character) -> bool: return c.special != "" and c.model.kit != null).map(func(c: Character) -> Array: return [c.cid, c.special, c.display_name]), ends = x.ends.size(), perks = x.perks, squad = x.squad, leaving = x.leaving,
 		rings = x.rings.size(), down = x.downed.map(func(d: Array) -> int: return d[0]), chief_name = x.the_chief().display_name if x.the_chief() else "", goals = x.goals().map(func(q: Array) -> String: return q[1])}
 
 func _cmp_all() -> void:
@@ -943,6 +943,7 @@ func _now(run: Expedition, kind: String, m: String, intel := "") -> void:
 func _exp_new(run: Expedition) -> void:
 	run.perks = ["charge", "decoy", "sync"]
 	_now(run, "rescue", "town", "nades")
+	run.now.foes = ["radio", "hunter"]
 	Net.start_match()
 	ok(await until(func() -> bool: return main.game != null and Net.host and Net.host.live.size() == 2, 60), "开局")
 	var g: ExpGame = main.game
@@ -956,6 +957,18 @@ func _exp_new(run: Expedition) -> void:
 	for c in g.team_chars(0):
 		_put(c, c.global_position + Vector3(0, -30, 0))
 		c.process_mode = Node.PROCESS_MODE_DISABLED
+	# 特殊敌人：朋友那边也看得到谁在喊增援、谁被激光照着
+	var hu: Character = g.team_chars(0).filter(func(c: Character) -> bool: return c.special == "hunter")[0]
+	g.alarm = 1.0
+	g.foes.calling = 0.5
+	g.foes.st[hu].aim = 1.0
+	await _same()
+	ok(g.xs.call.size() == 2 and g.xs.lasers.size() == 1, "通讯兵在喊，猎手在瞄")
+	g.foes.calling = -1.0
+	g.foes.radio = null
+	g.foes.had_radio = false
+	g.foes.st[hu].aim = 0.0
+	g.alarm = -1.0
 	var cap: Character = g.job.captive
 	Net.say("tool")
 	ok(await until(func() -> bool: return g.gear.charges.size() == 1, 10), "一号放下炸药")

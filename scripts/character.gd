@@ -710,7 +710,7 @@ func die(dir: Vector3, grp := 1, id := "") -> void:
 # ---------- 命中判定（解析几何，不依赖物理帧） ----------
 
 const SHIELD_Y := Vector2(0.42, 1.86)      # 盾遮住的高度，站着时；下面露出脚
-const SHIELD_Z := 0.46
+const SHIELD_Z := 0.66
 
 ## 盾举着没有：换子弹、被闪到时放下
 func shield_up() -> bool:
