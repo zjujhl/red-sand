@@ -189,6 +189,15 @@ func helmet_spark(pos: Vector3, dir: Vector3) -> void:
 	for i in 9:
 		puff(pos, (-dir + Vector3(randf_range(-1, 1), randf_range(-0.5, 1), randf_range(-1, 1))) * randf_range(1.5, 4.5), 0.012, 0, randf_range(0.1, 0.25), Color(1, 0.8, 0.45), 1.0, 8.0, 1.0, 1.0)
 
+## 子弹打在盾牌上：一簇往回弹的火星和一点碎屑
+func shield_spark(pos: Vector3, dir: Vector3) -> void:
+	for i in 12:
+		var v := (-dir + Vector3(randf_range(-1, 1), randf_range(-0.6, 1.0), randf_range(-1, 1)) * 0.9) * randf_range(2.0, 6.5)
+		puff(pos, v, randf_range(0.008, 0.015), 0, randf_range(0.10, 0.28), Color(1, 0.82, 0.48), 1.5, 9.0, 1.0, 1.0)
+	puff(pos - dir * 0.03, -dir * 0.6, 0.05, 0.5, 0.05, Color(1.0, 0.86, 0.6, 0.9), 0.0, 0.0, 1.0)
+	puff(pos - dir * 0.05, -dir * 0.8, 0.05, 0.4, 0.35, Color(0.55, 0.55, 0.57, 0.30), 3.0, -0.2)
+	light(pos - dir * 0.15, Color(1.0, 0.8, 0.5), 0.8, 3.0, 0.05)
+
 func tracer(from: Vector3, to: Vector3) -> void:
 	var l := from.distance_to(to)
 	if l < 4.0:

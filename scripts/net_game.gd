@@ -2,7 +2,7 @@ class_name NetGame
 extends Game
 ## 加入者机器上的对局：显示房主发来的状态，本地预测自己的移动与射击。
 
-const FX := ["impact", "tracer", "muzzle", "blood", "helmet_spark", "explosion", "flash_burst", "light"]
+const FX := ["impact", "tracer", "muzzle", "blood", "helmet_spark", "explosion", "flash_burst", "light", "shield_spark"]
 
 var _snaps: Array = []           # 按时刻排序的快照 [tick, 角色数组]
 var _new := {}                   # 尚未处理的最新快照头
@@ -78,7 +78,7 @@ func on_events(b: PackedByteArray) -> void:
 	_events.append([m[0], m[1]])
 	for e: Array in m[1]:               # 自己倒下不等插值延迟
 		if e[0] == "kill" and e[1] == player.cid and player.alive:
-			player.die(e[7])
+			player.die(e[7], e[8], e[3])
 
 func on_snapshot(b: PackedByteArray) -> void:
 	var s := StreamPeerBuffer.new()
@@ -382,7 +382,7 @@ func _event(e: Array) -> void:
 		"block":
 			chars[e[1]].model.on_block(e[2])
 		"flinch":
-			chars[e[1]].model.on_hurt()
+			chars[e[1]].model.on_hurt(e[2] & 3, Vector3.BACK.rotated(Vector3.UP, (e[2] >> 2) * TAU / 64.0))
 		"hurt":
 			player.hurt.emit(e[1], e[2])
 		"dealt":
@@ -392,7 +392,7 @@ func _event(e: Array) -> void:
 		"kill":
 			var v := chars[e[1]]
 			if v.alive:
-				v.die(e[7])
+				v.die(e[7], e[8], e[3])
 			killed.emit({victim = v, attacker = chars[e[2]] if e[2] >= 0 else null, weapon = e[3], head = e[4], wall = e[5], assist = chars[e[6]] if e[6] >= 0 else null})
 		"gone":
 			var v := chars[e[1]]

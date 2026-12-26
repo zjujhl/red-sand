@@ -68,9 +68,14 @@ func set_weapon(id: String) -> void:
 func on_fire() -> void:
 	_kick = 1.0
 
-func on_hurt() -> void:
+## 中弹：group 0 头 1 胸 2 腹 3 腿，dir 为子弹方向（世界坐标）
+func on_hurt(_group := 1, _dir := Vector3.ZERO) -> void:
 	_flinch = 1.0
 	_flinch_side = 1.0 if randf() < 0.5 else -1.0
+
+## 盾牌挡下一枪：往后一顿
+func on_block(_dir := Vector3.ZERO) -> void:
+	_kick = 0.6
 
 func play_reload(t: float) -> void:
 	_reload = t
@@ -231,7 +236,7 @@ func _hand(k: int, gx: Transform3D, p: Vector3, f: Vector3, n: Vector3) -> void:
 	var s := 1.0 if k == 0 else -1.0
 	rig.arm(k, _shoulder(k), rig.wrist(k, gx * p, r), r, Vector3((0.75 if k == 0 else 0.45) * s, -1.0, 0.12))
 
-func die(dir: Vector3, yaw: float) -> void:
+func die(dir: Vector3, yaw: float, _grp := 1, _id := "", _vel := Vector3.ZERO) -> void:
 	_die_yaw = yaw
 	var d := dir
 	d.y = 0

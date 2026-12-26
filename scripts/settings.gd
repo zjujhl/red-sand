@@ -8,6 +8,7 @@ const PATH := "user://settings.cfg"
 var sensitivity := 1.6      # 与 CS 相同的换算：每个鼠标计数 0.022 度 * 灵敏度
 var zoom_sens := 1.0
 var volume := 0.8
+var voice := 1.0            # 人声音量，乘在总音量上；0 为关
 var fov := 74.0             # 垂直视角
 var quality := 1            # 0 低 1 中 2 高
 var render_scale := 100     # 3D 画面分辨率占屏幕的百分比；界面始终为原生分辨率
@@ -42,7 +43,7 @@ const CROSS_COLORS: Array[Color] = [Color(0.35, 1.0, 0.45), Color(0.3, 0.95, 1.0
 const SCALES: Array[int] = [50, 60, 75, 85, 100]
 const LENGTHS: Array[int] = [5, 7, 9, 13]
 const CAPS: Array[int] = [60, 120, 144, 240, 0]
-const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "key_tips", "headphones", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "net_exp", "last_ip", "intro_done"]
+const _KEYS := ["sensitivity", "zoom_sens", "volume", "voice", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "key_tips", "headphones", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "net_exp", "last_ip", "intro_done"]
 
 func _ready() -> void:
 	binds = default_binds()
@@ -68,7 +69,7 @@ func _ready() -> void:
 
 ## 设置文件损坏或被改过时，把越界的值拉回来
 func _check() -> void:
-	var lim := {sensitivity = [0.1, 8.0], zoom_sens = [0.2, 2.0], volume = [0.0, 1.0], fov = [60.0, 90.0], quality = [0, 2], crosshair_color = [0, CROSS_COLORS.size() - 1], difficulty = [0, 2], team = [0, 2], bots_per_team = [1, 5], practice_mode = [0, 2], practice_count = [1, 8]}
+	var lim := {sensitivity = [0.1, 8.0], zoom_sens = [0.2, 2.0], volume = [0.0, 1.0], voice = [0.0, 1.0], fov = [60.0, 90.0], quality = [0, 2], crosshair_color = [0, CROSS_COLORS.size() - 1], difficulty = [0, 2], team = [0, 2], bots_per_team = [1, 5], practice_mode = [0, 2], practice_count = [1, 8]}
 	for k: String in lim:
 		var v: Variant = get(k)
 		if v is float and not is_finite(v):
