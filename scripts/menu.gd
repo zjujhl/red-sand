@@ -1099,6 +1099,6 @@ func _exp_page(v: VBoxContainer, g: GridContainer) -> void:
 		"没被发现时队员不会先开枪，等你开第一枪。",
 		"队员倒下后，走到旁边按住 %s 救他，超过 %d 秒就救不回来了。" % [k.call("use"), int(ExpGame.DOWN_TIME)],
 		"拆弹：爆破手 5 秒，别人 10 秒。撤离时进圈等倒数，没赶上的队员会被俘。",
-		"走到医护兵身边会慢慢回血。"]:
+		"走到医护兵身边会慢慢回血。用普通或困难打赢一轮，会解锁更难的“加码”。"]:
 		var t2 := UiKit.label("·  " + t, 17, UiKit.DIM)
 		v.add_child(t2)

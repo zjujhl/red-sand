@@ -60,8 +60,11 @@ func _ready() -> void:
 		await sim()
 	elif a.has("gates"):
 		await gates()
-	elif a.has("flow"):
-		await flow()
+	elif a.has("flow"):                  # flow=day 只走每日远征，可以和另一半同时跑
+		if a.flow == "day":
+			await flow_day()
+		else:
+			await flow()
 	else:                                # 几段互不依赖，part=rules|party|more|led|foes|own|day 可以分开同时跑
 		await load_map("town")
 		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily]]:
@@ -167,6 +170,8 @@ func flow() -> void:
 	Settings.map_id = "town"
 	Settings.intro_done = true
 	Career.load_file()
+	for slot in ["solo", "room", "daily"]:       # 上次测试半途停下会留着存档
+		Expedition.forget(slot)
 	var played: int = Career.data.total.matches
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
@@ -234,6 +239,57 @@ func flow() -> void:
 	await ticks(10)
 	main.to_menu()
 	print("exped flow: 失败 ", fails)
+
+## 每日远征从主菜单走到成绩
+func flow_day() -> void:
+	Settings.intro_done = true
+	Career.load_file()
+	var main: Node = load("res://scenes/main.tscn").instantiate()
+	add_child(main)
+	await ticks(4)
+	var run: Expedition
+	# 每日远征：打到一半退出，接着打，打完有成绩，再打是练习
+	var day := Expedition.today()
+	Career.data.daily.erase(day)
+	Expedition.forget("daily")
+	await press(main, "每日远征")
+	await press(main, "开始今天的远征")
+	ok(await until(func() -> bool: return main.game is ExpGame) and main.game.run.daily == day and main.game.run.diff == 1, "开始每日远征")
+	ok(Career.daily(day).score == -1, "开打就记下")
+	await ticks(6)
+	main._pause()
+	await get_tree().process_frame
+	await press(main, "返回主菜单（下次")
+	await press(main, "每日远征")
+	await press(main, "接着打：")
+	ok(await until(func() -> bool: return main.game is ExpGame) and main.game.run.retries == 1, "接着打，记一次重打")
+	run = main.game.run
+	for st in 5:
+		g = main.game
+		await ticks(6)
+		g.time_left = 0.0
+		await ticks(6)
+		g._finish(true, "测试")
+		g.time_left = 0.0
+		await until(func() -> bool: return main.menu.visible and main.game.state == Game.State.OVER)
+		await get_tree().process_frame
+		if st < 4:
+			if run.due:
+				await press(main, Expedition.PERKS[main.menu.exp._cards.keys()[0]].name)
+			if run.cards.size() > 1:
+				main.menu.exp._roads[0].pressed.emit()
+			await press(main, "出发：")
+			await until(func() -> bool: return main.game is ExpGame and main.game != g)
+	ok(run.won and Career.daily(day).score == run.score() and run.score() > 5000 and Expedition.saved("daily") == null, "每日成绩 %d" % run.score())
+	ok(buttons(main, "复制成绩").size() == 1, "能复制成绩")
+	await press(main, "回到每日远征")
+	ok(main.game == null and buttons(main, "再练一次").size() == 1 and buttons(main, "开始今天").is_empty(), "当天只能再练")
+	await press(main, "再练一次")
+	ok(await until(func() -> bool: return main.game is ExpGame) and main.game.run.practice, "练习")
+	await ticks(6)
+	main.to_menu()
+	ok(Career.daily(day).score == run.score() and Expedition.saved("daily") == null, "练习不动成绩也不存盘")
+	print("exped flow_day: 失败 ", fails)
 
 ## 只留规则，机器人都不动
 func still() -> void:

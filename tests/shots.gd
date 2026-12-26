@@ -637,6 +637,7 @@ func set_exp() -> void:
 	run.captain.hurt = true
 	run.members[1].hurt = true
 	run.now = {kind = "raid", map = main.map_id, intel = "snipe", gifts = ["perk"]}
+	run.ladder = 5                         # 简报里字最多的情况
 	await main.start_exp(run)
 	var g: ExpGame = main.game
 	await frames(3)
