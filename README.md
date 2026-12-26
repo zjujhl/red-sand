@@ -12,7 +12,7 @@
 
 **直接玩：<https://zjujhl.github.io/red-sand/>**（电脑上的 Chrome 或 Edge）。
 
-- 内容和 Windows 版相同，画面与声音按 Windows 版逐处调齐。第一次打开要下载约 100 MB，以后从浏览器缓存读取；其他地图选到时才下载。
+- 内容和 Windows 版相同，画面与声音按 Windows 版逐处调齐。第一次打开要下载约 50 MB，进游戏后会在后台再下约 45 MB 更清晰的贴图；以后都从浏览器缓存读取；其他地图选到时才下载。
 - **单文件版**：在[发布页](https://github.com/zjujhl/red-sand/releases)下载 `RedSand-版本号.html`（约 200 MB），双击用浏览器打开。单机不需要联网。
 - 联机用邀请码：一人“联机对战 → 创建房间 → 邀请朋友”，把邀请链接发给朋友；朋友打开后几秒内就会得到回应码（不用等游戏下载完），发回来，房主粘贴即连上。每位朋友用一张邀请，可以同时发出几张，慢慢传也没关系。两台电脑直接相连，不经过服务器；邀请码里有网络地址，请只发给认识的人。少数网络之间（部分公司网、手机热点）无法直连。只能和网页版一起玩，双方版本要相同。
 - 帧率低时在“设置 → 画面”里先降渲染分辨率，再降画质；并确认浏览器开着“图形加速”。还是卡的话，在同一页做一次“画面测试”，再点“复制性能报告”，贴到[问题反馈](https://github.com/zjujhl/red-sand/issues)里。
@@ -94,7 +94,7 @@
 godot --headless --path . --export-release Windows build/RedSand/RedSand.exe
 ```
 
-生成网页版（需要 python3 的 numpy 与 Pillow）：
+生成网页版（需要 python3 的 numpy 与 Pillow，以及 vorbis-tools 里的 oggenc）：
 
 ```bash
 sh tools/web/make.sh

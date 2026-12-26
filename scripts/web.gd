@@ -6,6 +6,9 @@ var js: JavaScriptObject
 var on := false
 var first := ""             # 启动时已经载入的地图
 var _mounted := {}
+var _finer: Array = []        # 等着换成原尺寸的贴图：[素材, 文件]
+var _held: PackedStringArray = []        # 到了但所属地图包还没装上的高清包；先装它会被地图包里的小图盖掉
+var _turn := 0
 
 func _init() -> void:
 	if not OS.has_feature("web"):
@@ -54,6 +57,33 @@ func fetch(id: String, say: Callable) -> String:
 	js.setMap(id)
 	return ""
 
+## 首包里人物、武器贴图先是一半尺寸的，原尺寸的随后才到：原地换上，用着它的材质不用动。每隔几帧换一张，免得卡
+func _sharpen() -> void:
+	_turn += 1
+	if _turn % 6 != 0:
+		return
+	if _finer.is_empty():
+		var s := str(js.takeFresh())
+		if s != "":
+			_held.append(s)
+		for h in _held:
+			var l := h.split(";")
+			var of := l[0].substr(3, l[0].length() - 5)               # hi-包名-a
+			if of != "base" and not _mounted.has(of):
+				continue
+			_held.remove_at(_held.find(h))
+			ProjectSettings.load_resource_pack("/packs/%s.pck" % l[0])      # 以后再读取的直接就是原尺寸
+			for i in range(1, l.size()):
+				_finer.append(l[i].split(","))
+			break
+		return
+	var x: PackedStringArray = _finer.pop_front()
+	var path := "res://" + x[0]
+	if ResourceLoader.has_cached(path):
+		var t := load(path) as CompressedTexture2D
+		if t:
+			t.load("res://" + x[1])
+
 ## 鼠标锁定被浏览器解除（玩家按了 Esc、切走窗口）
 func lost_mouse() -> bool:
 	return on and bool(js.takeLost())
@@ -62,6 +92,7 @@ func _process(_dt: float) -> void:
 	if not on:
 		set_process(false)
 		return
+	_sharpen()
 	var box := get_viewport().gui_get_focus_owner() as LineEdit
 	if box:
 		var t := str(js.takePaste()).strip_edges()

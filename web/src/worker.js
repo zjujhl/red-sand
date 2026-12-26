@@ -1,9 +1,20 @@
-// 后台线程：把 WebP 解成像素，再压成显卡格式并生成各级缩小图
-let ready = null;
+// 后台线程：把 WebP 解成像素，再压成显卡格式并生成各级缩小图；也负责 LZMA 解压
+let ready = null, lz = null;
+async function unlzma(data, raw) {                 // 每次用新的内存，用完整块还给系统
+	const x = (await WebAssembly.instantiate(await lz, {})).exports;
+	x.reset();
+	const src = x.alloc(data.length), out = x.alloc(raw);
+	if (!src || !out) throw new Error('内存不足');
+	new Uint8Array(x.memory.buffer).set(data, src);
+	const bad = x.unlzma(src, data.length, out, raw);
+	if (bad) throw new Error('数据解不开（' + bad + '）');
+	return new Uint8Array(x.memory.buffer).slice(out, out + raw);
+}
 onmessage = async (e) => {
-	const { id, wasm, data, w, h, m, k, p } = e.data;
-	if (wasm) { ready = WebAssembly.instantiate(wasm, {}); ready.catch(() => 0); return; }
+	const { id, wasm, data, w, h, m, k, p, raw } = e.data;
+	if (wasm) { ready = WebAssembly.instantiate(wasm, {}); lz = WebAssembly.compile(e.data.lz); ready.catch(() => 0); lz.catch(() => 0); return; }
 	try {
+		if (raw !== undefined) { const res = await unlzma(data, raw); postMessage({ id, res }, [res.buffer]); return; }
 		const bc = (await ready).instance.exports;       // 任务可能比模块先到
 		const img = await createImageBitmap(new Blob([data], { type: 'image/webp' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
 		const ih = p ? h * p : h;

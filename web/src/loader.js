@@ -33,7 +33,8 @@ async function fromPage(f, got) {
 }
 
 const STALL = 20000;                             // 这么久没有收到任何数据，就断开重连
-async function fromNet(f, size, got) {
+const gentle = () => window.RS_RTC && RS_RTC.links.size;     // 正在联机：后台下载限到每秒 400 KB，别挤占对局的网络
+async function fromNet(f, size, got, back) {
 	let cache = null;
 	try { cache = await caches.open('red-sand'); const r = await cache.match(f); if (r) { const b = new Uint8Array(await r.arrayBuffer()); if (b.length === size) { got(size); return b; } } } catch (e) { /* 没有缓存功能 */ }
 	const out = new Uint8Array(size);
@@ -53,7 +54,8 @@ async function fromNet(f, size, got) {
 				const { done, value } = await rd.read();
 				if (done) break;
 				if (at + value.length > size) { at = 0; throw new Error('文件大小不对'); }
-				out.set(value, at); at += value.length; got(at); tries = 0; RS.slow = ''; alive();
+				out.set(value, at); at += value.length; got(at); tries = 0; if (!back) RS.slow = ''; alive();
+				if (back && gentle()) await new Promise((r) => setTimeout(r, value.length / 400));
 			}
 			if (at === size) break;
 			throw new Error('连接中断');
@@ -61,7 +63,7 @@ async function fromNet(f, size, got) {
 			if (e.stale) throw e;
 			const why = ctl.signal.aborted ? '网络长时间没有数据' : e.message;
 			if (tries >= 5) throw new Error('下载失败（' + why + '）。请检查网络后重试，已经下载的部分不会白费');
-			RS.slow = '网络不稳，正在重新连接…';
+			if (!back) RS.slow = '网络不稳，正在重新连接…';
 			await new Promise((r) => setTimeout(r, 600 * (tries + 1)));
 		} finally { clearTimeout(t); }
 	}
@@ -69,7 +71,7 @@ async function fromNet(f, size, got) {
 	return out;
 }
 const forget = async (f) => { try { await (await caches.open('red-sand')).delete(f); } catch (e) { /* 没有缓存功能 */ } };
-const get = (f, size, got) => (inline[f] ? fromPage(f, got) : fromNet(f, size, got));
+const get = (f, size, got, back) => (inline[f] ? fromPage(f, got) : fromNet(f, size, got, back));
 
 async function tidy() {                          // 清掉旧版本留下的缓存
 	try {
@@ -82,7 +84,7 @@ async function tidy() {                          // 清掉旧版本留下的缓�
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 class Pool {
 	constructor(n) {
-		const url = URL.createObjectURL(new Blob([CFG.worker], { type: 'text/javascript' })), wasm = b64(CFG.bc);
+		const url = URL.createObjectURL(new Blob([CFG.worker], { type: 'text/javascript' })), wasm = b64(CFG.bc), lz = b64(CFG.lz);
 		this.wait = []; this.jobs = new Map(); this.id = 0;
 		this.idle = [];
 		this.all = Array.from({ length: n }, () => {
@@ -93,7 +95,7 @@ class Pool {
 				if (e.data.err) j.no(new Error(e.data.err)); else j.ok(e.data.res);
 			};
 			w.onerror = (e) => { for (const j of this.jobs.values()) j.no(new Error(e.message || '后台线程出错')); this.jobs.clear(); };
-			w.postMessage({ wasm });
+			w.postMessage({ wasm, lz });
 			this.idle.push(w);
 			return w;
 		});
@@ -109,11 +111,6 @@ class Pool {
 	close() { this.all.forEach((w) => w.terminate()); }
 }
 
-async function gunzip(b, sink) {
-	const rd = new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
-	for (;;) { const { done, value } = await rd.read(); if (done) return; sink(value); }
-}
-
 // tail：末尾多留一段，给每版都变的那部分
 async function unpack(b, pool, got, tail) {
 	const dv = new DataView(b.buffer, b.byteOffset);
@@ -121,21 +118,13 @@ async function unpack(b, pool, got, tail) {
 	const n = dv.getUint32(4, true), meta = JSON.parse(new TextDecoder().decode(b.subarray(8, 8 + n)));
 	const out = new Uint8Array(meta.size + (tail || 0)), wavs = {};
 	let at = 8 + n;
-	// 其余部分按顺序填进贴图之间的空隙，后面接着声音
-	const spans = [];
-	let last = 0;
-	for (const t of meta.tex) { spans.push([out, last, t.o]); last = t.o + t.z; }
-	spans.push([out, last, meta.size]);
-	for (const [name, len] of meta.wav) { const w = new Uint8Array(len); wavs[name] = w.buffer; spans.push([w, 0, len]); }
-	let si = 0, pos = spans[0][1];
-	const rest = gunzip(b.subarray(at, at + meta.gz), (v) => {
-		for (let i = 0; i < v.length;) {
-			while (pos >= spans[si][2]) { si++; pos = spans[si][1]; }
-			const s = spans[si], c = Math.min(v.length - i, s[2] - pos);
-			s[0].set(v.subarray(i, i + c), pos); i += c; pos += c;
-		}
+	// 其余部分按顺序填进贴图之间的空隙
+	const rest = pool.run({ data: b.slice(at, at + meta.lz), raw: meta.raw }).then((v) => {
+		let last = 0, i = 0;
+		for (const t of [...meta.tex, { o: meta.size, z: 0 }]) { out.set(v.subarray(i, i + t.o - last), last); i += t.o - last; last = t.o + t.z; }
+		if (i !== v.length) throw new Error('素材包已损坏，请刷新页面重试');
 	});
-	at += meta.gz;
+	at += meta.lz;
 	await Promise.all([rest, ...meta.tex.map((t) => {
 		const data = b.slice(at, at + t.n); at += t.n;
 		return pool.run({ data, w: t.w, h: t.h, m: t.m, k: t.k, p: t.p }).then((r) => {
@@ -143,6 +132,7 @@ async function unpack(b, pool, got, tail) {
 			out.set(r, t.o); got(t.z);
 		});
 	})]);
+	for (const [name, len] of meta.wav) { wavs[name] = b.slice(at, at + len).buffer; at += len; }
 	return { pck: out, wavs };
 }
 
@@ -150,13 +140,15 @@ async function unpack(b, pool, got, tail) {
 const RS = window.RS = {
 	version: CFG.version, single: !!CFG.single, engine: null, done: {}, fail: {}, slow: '', times: {},
 	// 每个素材包的进度：[已下载, 总量, 已还原, 总量]；正在进行的任务，几张地图共用的包只做一次
-	prog: {}, job: {}, _pool: null, _using: 0,
+	prog: {}, job: {}, _pool: null, _using: 0, fresh: [], _late: null, _calm: false,
 	bring(names) { return Promise.all(names.filter((n) => !this.done[n]).map((n) => this.job[n] || (this.job[n] = this.one(n).finally(() => { delete this.job[n]; })))); },
+	pool() { return this._pool = this._pool || new Pool(Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1))); },
+	free() { if (!--this._using) { this._pool.close(); this._pool = null; } },
 	async one(n) {
-		const c = CFG.packs[n], x = c.x, p = this.prog[n] = [0, c.n + (x ? x.n : 0), 0, c.t], got = [0, 0];
-		const load = (k, d) => get(d.f, d.n, (v) => { got[k] = v; p[0] = got[0] + got[1]; });
-		this._using++;
-		const pool = this._pool = this._pool || new Pool(Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1)));
+		const c = CFG.packs[n], x = c.x, back = n.startsWith('hi-'), p = this.prog[n] = [0, c.n + (x ? x.n : 0), 0, c.t], got = [0, 0];
+		const load = (k, d) => get(d.f, d.n, (v) => { got[k] = v; p[0] = got[0] + got[1]; }, back);
+		if (!back) this._using++;
+		const pool = back ? new Pool(1) : this.pool();        // 后台的只用一个线程，不跟游戏抢处理器
 		try {
 			let have;
 			for (let again = 0; ; again++) {
@@ -179,13 +171,23 @@ const RS = window.RS = {
 			have.pck = null;
 			await RS_AUDIO.load(have.wavs);
 			this.done[n] = 1;
-		} finally { if (!--this._using) { this._pool.close(); this._pool = null; } }
+			if (c.up) this.fresh.push(n);
+		} finally { if (back) pool.close(); else this.free(); }
 	},
+	// 进了游戏以后，把先放了小图的贴图换成原尺寸的：一包一包下，断了就算了，下次打开接着来
+	later() {
+		if (this._late || !this._calm) return;
+		const n = Object.keys(this.done).flatMap((g) => CFG.later[g] || []).find((x) => !this.done[x] && !this.fail[x]);
+		if (!n) return;
+		this._late = this.bring([n]).catch((e) => { this.fail[n] = e.message; }).then(() => { this._late = null; setTimeout(() => this.later(), 50); });
+	},
+	// 游戏来取刚到的一包：'包名;素材,文件;素材,文件…'
+	takeFresh() { const n = this.fresh.shift(); return n ? n + ';' + CFG.packs[n].up.map((x) => x.join(',')).join(';') : ''; },
 	need(map) {
 		const names = (CFG.maps[map] || []).filter((n) => !this.done[n] && !this.job[n]);
 		if (!names.length) return;
 		delete this.fail[map];
-		this.bring(CFG.maps[map]).catch((e) => { this.fail[map] = e.message; note(e.message); });
+		this.bring(CFG.maps[map]).then(() => this.later()).catch((e) => { this.fail[map] = e.message; note(e.message); });
 	},
 	// 供游戏查询："" 就绪；"!" 开头为出错；其余为进度文字
 	status(map) {
@@ -207,6 +209,7 @@ const RS = window.RS = {
 			'显卡 ' + (this.gpu || '未知'),
 			`载入：下载并还原 ${s(t.packs)} 秒   启动引擎 ${s(t.start - t.packs)} 秒   准备画面 ${s(t.ready - t.start)} 秒   ${t.cached ? '来自缓存' : '首次下载'}`,
 			`设备内存 ${navigator.deviceMemory || '?'} GB 以上   网页占用 ${m ? Math.round(m.usedJSHeapSize / 1048576) + ' / ' + Math.round(m.jsHeapSizeLimit / 1048576) + ' MB' : '未知'}   像素比 ${devicePixelRatio}`];
+		const hi = Object.keys(this.done).flatMap((g) => CFG.later[g] || []); if (hi.length) l.push(`后台素材：到了 ${hi.filter((x) => this.done[x]).length} / ${hi.length} 包` + (hi.some((x) => this.fail[x]) ? '，有的没下成' : ''));
 		const r = window.RS_RTC && RS_RTC.info(); if (r) l.push('联机：' + r);
 		for (const e of errs) l.push('错误 ' + e);
 		return l.join('\n');
@@ -280,7 +283,7 @@ const consent = (msg) => new Promise((go) => {
 });
 
 function unfit() {
-	if (!window.WebAssembly || !window.DecompressionStream || !window.OffscreenCanvas || !window.Worker) return '浏览器版本太旧，请用最新版的 Chrome 或 Edge 打开';
+	if (!window.WebAssembly || !window.OffscreenCanvas || !window.Worker) return '浏览器版本太旧，请用最新版的 Chrome 或 Edge 打开';
 	const gl = document.createElement('canvas').getContext('webgl2');
 	if (!gl) return '这个浏览器没有开启 WebGL 2（硬件加速）。请在浏览器设置里打开“使用图形加速”，或换用最新版的 Chrome / Edge';
 	const info = gl.getExtension('WEBGL_debug_renderer_info');
@@ -337,9 +340,15 @@ async function boot() {
 	try { RS.times.cached = !!(await (await caches.open('red-sand')).match(CFG.packs.base.f)); } catch (e) { /* 没有缓存功能 */ }
 	RS_AUDIO.create();
 	const real = window.fetch.bind(window);
-	const wasm = get(CFG.engine.f, CFG.engine.n, (v) => { eng[0] = v; });
+	const wasm = get(CFG.engine.f, CFG.engine.n, (v) => { eng[0] = v; }).then(async (b) => {
+		RS._using++;
+		try { return await RS.pool().run({ data: b, raw: CFG.engine.raw }); }
+		catch (e) { await forget(CFG.engine.f); throw new Error('引擎文件不完整，请重新载入'); }
+		finally { RS.free(); }
+	});
+	wasm.catch(() => 0);
 	// 引擎只会按文件名去取 wasm：把已经拿到的数据给它
-	window.fetch = (u, o) => (u === 'red-sand.wasm' ? wasm.then((b) => new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip')), { headers: { 'content-type': 'application/wasm' } })) : real(u, o));
+	window.fetch = (u, o) => (u === 'red-sand.wasm' ? wasm.then((b) => new Response(new Blob([b]), { headers: { 'content-type': 'application/wasm' } })) : real(u, o));
 	const args = ['--main-pack', '/packs/base.pck', '--audio-driver', 'Dummy', ...(q.get('eargs') || '').split(' ').filter(Boolean), '--'].concat((q.get('args') || '').split(' ').filter(Boolean), ['webmap=' + map]);
 	const engine = RS.engine = new Engine({ args, canvas: $('canvas'), canvasResizePolicy: 2, executable: 'red-sand', focusCanvas: true, persistentPaths: ['/userfs'], unloadAfterInit: true, onExit() { RS.exit(); } });
 	RS.ready = engine.init('red-sand');
@@ -351,6 +360,8 @@ async function boot() {
 	await engine.start({});
 	RS.times.start = performance.now() - t0;
 	tidy();
+	RS._calm = true;
+	RS.later();
 }
 RS.exit = () => { if (document.exitPointerLock) document.exitPointerLock(); location.reload(); };
 document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && RS.want) { RS.want = false; RS.lost = true; } });

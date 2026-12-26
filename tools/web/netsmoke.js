@@ -46,6 +46,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright-core');
 	while (!(done.host && done.guest) && !bad.length && Date.now() - t0 < 400000) await new Promise((r) => setTimeout(r, 200));
 	over = true;
 	for (const k in page) await page[k].screenshot({ path: `${dir}/net_${k}.png`, timeout: 60000 }).catch(() => {});
+	for (const k in page) console.log(k, await page[k].evaluate(() => { const l = Object.values(RS_CONFIG.later || {}).flat(); return `后台包到了 ${l.filter((x) => RS.done[x]).length} / ${l.length}`; }).catch(() => ''));
 	await Promise.all(all.map((b) => b.close()));
 	if (kind === 'exp' && !/远征/.test(done.host + done.guest)) bad.push('没有进入远征');
 	if (!(done.host && done.guest) || bad.length) { console.error('联机没有通过\n' + bad.join('\n').slice(0, 3000)); process.exit(1); }
