@@ -9,7 +9,8 @@ const GATHER := 24.0             # 援兵在离小队这么远的地方先停下
 
 var g: ExpGame
 var st := {}                     # Character -> {m = 在做什么, ...}
-var tally := {cover = 0, none = 0, flank = 0, fall = 0, push = 0}      # 统计，自动测试看难度用
+var tally := {cover = 0, none = 0, flank = 0, fall = 0, push = 0, wall = 0}      # 统计，自动测试看难度用
+var _blast := 0.0                # 这之前不再炸墙
 var _next := 0.0                 # 找掩体要打不少射线：全体轮流来，一次只算一个人
 
 func _init(game: ExpGame) -> void:
@@ -36,6 +37,10 @@ func think(b: Bot, dt: float) -> bool:
 	var at := foe.global_position if foe else b.last_seen
 	if s.m == "" and foe == null:
 		_taken(b, s)
+	if s.m == "" and foe == null and _start_wall(b, s):
+		return true
+	if s.m == "wall":
+		return _wall(b, s, dt)
 	if s.m == "" and foe == null and (_come_round(b, s) or _gather(b, s)):
 		return true
 	if s.m == "gather":
@@ -360,6 +365,78 @@ func _flank(b: Bot, s: Dictionary, dt: float) -> bool:
 		var at: Vector3 = g.brain[0].seen_pos
 		b.last_seen_t = -99.0
 		g.brain[0].jobs[b.c] = {k = "hunt", at = at, t = g.clock + 8.0}
+	return true
+
+# ---------- 炸墙 ----------
+
+## 去的地方隔着一道能炸的墙，炸开近得多、或者能从他们没防的一边进去：炸
+func _start_wall(b: Bot, s: Dictionary) -> bool:
+	var c := b.c
+	var br: ExpBrain = g.brain[0]
+	if g.map.breaches.is_empty() or g.clock < _blast or g.clock < _next or s.get("wall_t", 0.0) > g.clock or c.special != "" or c == g.chief or count("wall") > 0:
+		return false
+	var j: Dictionary = br.jobs.get(c, {})
+	var goal: Vector3 = j.pos if j.get("k", "") == "rush" else br.seen_pos
+	if j.get("k", "") not in ["rush", "hunt"] or goal == Vector3.INF or j.k == "hunt" and g.clock - br.seen_t > 12.0:
+		return false
+	s.wall_t = g.clock + 3.0
+	_next = g.clock + 0.04
+	var here := c.global_position
+	if here.distance_to(goal) < 9.0:
+		return false
+	var best := -1
+	var near := Vector3.INF
+	var bs := 45.0
+	for i in g.map.breaches.size():
+		var w: Dictionary = g.map.breaches[i]
+		if w.open or w.pos.distance_to(goal) > 26.0 or w.pos.distance_to(here) > 34.0:
+			continue
+		for k: float in [1.0, -1.0]:
+			var p: Vector3 = w.pos + w.normal * 1.8 * k
+			var far := g._way(w.pos - w.normal * 1.8 * k, goal)
+			var to := g._way(here, p)
+			if to + far < bs and far < 28.0 and far < g._way(p, goal) - 8.0:       # 炸开要真的近一截
+				bs = to + far
+				best = i
+				near = p
+	if best < 0:
+		return false
+	tally.wall += 1
+	_blast = g.clock + 14.0
+	s.merge({m = "wall", i = best, near = near, fuse = -1.0, t = g.clock + 16.0, goal = goal}, true)
+	return true
+
+func _wall(b: Bot, s: Dictionary, dt: float) -> bool:
+	var c := b.c
+	var w: Dictionary = g.map.breaches[s.i]
+	if b.target or g.clock > s.t or w.open:
+		s.m = ""
+		return false
+	if s.fuse < 0.0:
+		if b._travel(s.near, dt, 0.7):
+			s.fuse = g.clock + 1.9
+			Voice.say(c, "wall", 45.0)
+		return true
+	# 安好了：退开两步，蹲下等它响
+	var back: Vector3 = (s.near - w.pos).normalized()
+	b._go(NavigationServer3D.map_get_closest_point(g.get_world_3d().navigation_map, w.pos + back * 5.0 + back.cross(Vector3.UP) * 2.5), dt, 0.5)
+	b._cmd.crouch = s.fuse - g.clock < 0.6
+	b._look_soft(w.pos + Vector3.UP * 1.3, dt, 8.0)
+	if g.clock > s.fuse:
+		g.breach(s.i, w.pos + back * 0.6)
+		g._fx("explosion", [w.pos + back * 0.4 + Vector3.UP, false])
+		Sfx.at("he_explode", w.pos + Vector3.UP, 150.0, 2.0)
+		s.m = ""
+		# 炸墙的人和正在外面等着的，一起从新口子进去
+		var br: ExpBrain = g.brain[0]
+		for o: Character in g.team_chars(0):
+			if o == c or st.has(o) and st[o].m == "gather" and o.global_position.distance_to(w.pos) < 22.0:
+				of(o).m = ""
+				st[o].push = g.clock + 9.0
+				if br.jobs.get(o, {}).get("k", "") == "rush":
+					br.jobs[o].via = []
+				else:
+					br.jobs[o] = {k = "hunt", at = s.goal, t = g.clock + 9.0}
 	return true
 
 # ---------- 后撤 ----------
