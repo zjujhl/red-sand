@@ -3,15 +3,17 @@ extends RefCounted
 ## 新镇子的名册：编号形如 g1-种子-外观（1 是布局算法的版本）。编号就是整座镇子，
 ## 存档、联机、每日远征都只传它。对战、训练仍只用 GameMap.LIST 里的手工图。
 
-## pack 是网页版要下载哪张手工图的素材包
+## pack 是网页版要下载哪张手工图的素材包，ink 是屋门招牌的字色
 const LOOKS := {
-	sand = {name = "沙漠", pack = "town", script = "res://scripts/maps/gen.gd", suits = ["泥灰老墙", "白墙蓝窗", "土坯寨子", "玫瑰墙", "红砖坊", "彩墙"]},
+	sand = {name = "沙漠", pack = "town", script = "res://scripts/maps/gen.gd", suits = ["泥灰老墙", "白墙蓝窗", "土坯寨子", "玫瑰墙", "红砖坊", "彩墙"], ink = Color(0.16, 0.12, 0.10)},
+	snow = {name = "雪岭", pack = "frost", script = "res://scripts/maps/gen_frost.gd", suits = ["老原木", "白灰墙", "红漆木屋", "彩漆木屋", "灰石寨", "新松木"], ink = Color(0.80, 0.78, 0.72)},
 }
 const TIMES := {noon = "正午", dusk = "黄昏", dawn = "清晨"}
 const STYLES := ["窄巷老城", "一条长街", "大集市", "高低错落"]
 
 const NAMES := {
 	sand = ["枣盐驼沙石风铜陶井羊麦灰赤青杏榴鹰狐棘苇砾云泥甘", "泉口寨营集关坡原湾堡渡岗窑屯埠沟台谷桥滩梁门"],
+	snow = ["霜雪冰松杉白寒银鹿熊狼鸦钟桦云雾灰石鹰羊柴", "岭峰谷坡湖溪口营堡林渡台关崖原坳桥垭窝冲泉"],
 }
 
 
@@ -85,12 +87,27 @@ static func note(id: String) -> String:
 # ───────────────────────── 布局搬进地图 ─────────────────────────
 
 const YARDS := {
-	market = ["集市", "布市", "香料市", "骆驼市"], well = ["水井场", "甜井", "老井台"], garage = ["修车场", "车马店", "停车场"],
-	garden = ["椰枣园", "棕榈园", "石榴园"], yard = ["货场", "盐场", "卸货场"], ruin = ["塌楼", "旧城墙", "老宅院"], post = ["哨卡", "检查站", "岗楼前"],
+	sand = {
+		market = ["集市", "布市", "香料市", "骆驼市"], well = ["水井场", "甜井", "老井台"], garage = ["修车场", "车马店", "停车场"],
+		garden = ["椰枣园", "棕榈园", "石榴园"], yard = ["货场", "盐场", "卸货场"], ruin = ["塌楼", "旧城墙", "老宅院"], post = ["哨卡", "检查站", "岗楼前"],
+	},
+	snow = {
+		market = ["冬集", "圣诞市", "皮货市", "鱼市"], well = ["喷泉场", "老井台", "小广场"], garage = ["停车坪", "雪橇场", "车马店"],
+		garden = ["冷杉林", "松树园", "墓园"], yard = ["原木场", "锯木场", "煤场"], ruin = ["柴垛场", "采石场", "羊圈"], post = ["哨卡", "雪墙", "岗亭前"],
+	},
 }
-const HALLS := {home = ["石匠家", "老宅", "民宅", "祖屋"], shop = ["茶馆", "布庄", "药铺", "面包房"], store = ["粮仓", "货仓", "地窖", "油坊"], work = ["铁匠铺", "陶坊", "染坊", "裁缝铺"]}
-const STREETS := ["驼铃街", "铜匠街", "朝圣街", "香料街", "长街", "盐商街", "织工街", "星月街", "河滩街", "骆驼街", "旧税街", "金匠街"]
-const ALLEYS := ["水井巷", "风铃巷", "猫巷", "磨刀巷", "陶罐巷", "枣树巷", "驴巷", "暗巷", "油灯巷", "石阶巷", "鸽子巷", "窄巷", "晾衣巷", "酱菜巷", "后墙巷", "羊圈巷", "药渣巷", "木梯巷", "回声巷", "断墙巷", "灰墙巷", "铁门巷", "井绳巷", "盲巷"]
+const HALLS := {
+	sand = {home = ["石匠家", "老宅", "民宅", "祖屋"], shop = ["茶馆", "布庄", "药铺", "面包房"], store = ["粮仓", "货仓", "地窖", "油坊"], work = ["铁匠铺", "陶坊", "染坊", "裁缝铺"]},
+	snow = {home = ["猎人小屋", "牧人家", "老木屋", "护林站"], shop = ["酒馆", "面包房", "皮货店", "杂货铺"], store = ["干草仓", "奶酪窖", "柴房", "粮仓"], work = ["木匠铺", "铁匠铺", "钟表铺", "雪橇铺"]},
+}
+const STREETS := {
+	sand = ["驼铃街", "铜匠街", "朝圣街", "香料街", "长街", "盐商街", "织工街", "星月街", "河滩街", "骆驼街", "旧税街", "金匠街"],
+	snow = ["冷杉街", "雪橇街", "长街", "矿工街", "猎人街", "修道院街", "木匠街", "驿站街", "山口街", "冰河街", "磨坊街", "老兵街"],
+}
+const ALLEYS := {
+	sand = ["水井巷", "风铃巷", "猫巷", "磨刀巷", "陶罐巷", "枣树巷", "驴巷", "暗巷", "油灯巷", "石阶巷", "鸽子巷", "窄巷", "晾衣巷", "酱菜巷", "后墙巷", "羊圈巷", "药渣巷", "木梯巷", "回声巷", "断墙巷", "灰墙巷", "铁门巷", "井绳巷", "盲巷"],
+	snow = ["冰凌巷", "柴火巷", "壁炉巷", "雪堆巷", "松针巷", "鹿角巷", "暗巷", "风口巷", "石阶巷", "乌鸦巷", "窄巷", "蜡烛巷", "酒桶巷", "后墙巷", "羊圈巷", "铃铛巷", "木梯巷", "回声巷", "断墙巷", "烟囱巷", "铁门巷", "滑板巷", "狐狸巷", "盲巷"],
+}
 const GATES := ["北门", "东门", "南门", "西门"]
 
 
@@ -99,18 +116,21 @@ static func fit(m: GameMap, p: TownPlan) -> void:
 	m.gw = p.gw
 	m.gh = p.gh
 	for k: String in ["carve", "fill", "platforms", "ramps", "lintels", "spawn_pts", "spawn_yaws", "buy_rects", "site_rects", "site_centers", "plant_pts", "route_pts", "hold_pts"]:
-		m.set(k, p.get(k))
+		m.set(k, p.get(k).duplicate())
+	for b: Array in p.breaches:                 # 封死的门洞上面还是墙
+		m.lintels.append([b[0], b[1] + 0.05, 1, 0.9, Breach.HIGH, 4.6] if b[2] else [b[0] + 0.05, b[1], 0.9, 1, Breach.HIGH, 4.6])
 	m.start_pts = p.starts
 	m.buttresses = []
 	m.weak_pts = [[], [], []]
 	m.areas = _areas(p, m.map_id)
-	m.signs = _signs(p, m.areas)
+	m.signs = _signs(p, m.areas, LOOKS[look_of(m.map_id)].ink)
 
 
 ## 给每处起名字：不影响布局，所以另用一串随机数
 static func _areas(p: TownPlan, id: String) -> Array:
 	var g := RandomNumberGenerator.new()
 	g.seed = p.turn * 100 + p.carve.size() + p.covers.size() * 1000
+	var look := look_of(id)
 	var used := {}
 	var one := func(l: Array) -> String:
 		var i := g.randi() % l.size()
@@ -122,7 +142,7 @@ static func _areas(p: TownPlan, id: String) -> Array:
 		return l[i]
 	var out := []
 	for h: Array in p.halls:
-		var n: String = one.call(HALLS[h[4]])
+		var n: String = one.call(HALLS[look][h[4]])
 		out.append([n, h[0], h[1], h[2], h[3]])
 		for d: Array in p.doors:
 			if d[4] == p.halls.find(h):
@@ -130,7 +150,7 @@ static func _areas(p: TownPlan, id: String) -> Array:
 	for r: Array in p.roofs:
 		out.append(["屋顶", r[0], r[1], r[2], r[3]])
 	for y: Array in p.yards:
-		var n: String = GATES[(p.turn + (2 if y[6] == "t" else 0)) % 4] if y[6] in ["t", "ct"] else one.call(YARDS[y[4]])
+		var n: String = GATES[(p.turn + (2 if y[6] == "t" else 0)) % 4] if y[6] in ["t", "ct"] else one.call(YARDS[look][y[4]])
 		if y[6] in ["a", "b"]:
 			n = "%s 点·%s" % [y[6].to_upper(), n]
 		out.append([n, y[0], y[1], y[2], y[3]])
@@ -148,7 +168,7 @@ static func _areas(p: TownPlan, id: String) -> Array:
 			way[on[4]] = mark + ("街" if on[5] > 2 else "巷")
 	for r: Array in p.roads:
 		if not way.has(r[4]):
-			way[r[4]] = one.call(STREETS if r[5] > 2 else ALLEYS)
+			way[r[4]] = one.call(STREETS[look] if r[5] > 2 else ALLEYS[look])
 		out.append([way[r[4]], r[0], r[1], r[2], r[3]])
 	for b: Array in p.breaches:
 		out.append(["破墙口", b[0], b[1], 1, 1])
@@ -156,7 +176,7 @@ static func _areas(p: TownPlan, id: String) -> Array:
 
 
 ## 包点墙上和地上的大字，屋门上的招牌
-static func _signs(p: TownPlan, areas: Array) -> Array:
+static func _signs(p: TownPlan, areas: Array, ink: Color) -> Array:
 	var out := []
 	for d: Array in p.doors:
 		var h: Array = p.halls[d[4]]
@@ -167,7 +187,7 @@ static func _signs(p: TownPlan, areas: Array) -> Array:
 				name_ = a[0]
 				break
 		if o.x * o.y == 0 and p.open_at(d[0] + o.x, d[1] + o.y):
-			out.append([name_, Vector3(d[0] + 0.5 + o.x * 0.5, 0, d[1] + 0.5 + o.y * 0.5) * 2.0 + Vector3.UP * 3.95, atan2(o.x, o.y), 0.75, Color(0.16, 0.12, 0.10), false])
+			out.append([name_, Vector3(d[0] + 0.5 + o.x * 0.5, 0, d[1] + 0.5 + o.y * 0.5) * 2.0 + Vector3.UP * 3.95, atan2(o.x, o.y), 0.75, ink, false])
 	for y: Array in p.yards:
 		var i := ["a", "b"].find(y[6])
 		if i < 0:

@@ -21,14 +21,21 @@ const CABIN := [Color(0.50, 0.055, 0.035, 0.0), Color(0.60, 0.40, 0.06, 0.0)]
 enum { CHALET, ROCK, CHURCH, MILL, STATION }
 
 ## 非地面格的外观分区 [类型, x, z, w, h]，先匹配先用，其余为木屋
-const ZONES := [
+var zones := [
 	[CHURCH, 27, 2, 6, 3], [STATION, 40, 14, 2, 11],
 	[MILL, 23, 27, 14, 13],
 	[ROCK, 0, 0, 2, 40], [ROCK, 0, 0, 17, 5], [ROCK, 0, 36, 24, 4], [ROCK, 39, 24, 3, 16], [ROCK, 0, 26, 4, 14], [ROCK, 38, 0, 4, 10],
 ]
 
-## 有顶区域净高 [x, z, w, h, y]
-const ROOFS := [[25, 29, 11, 9, HALL_Y], [12, 31, 6, 6, BARN_Y], [15, 6, 2, 2, DOOR_Y], [23, 30, 2, 2, DOOR_Y], [23, 35, 2, 2, DOOR_Y], [33, 27, 2, 2, DOOR_Y]]
+## 有顶区域净高 [x, z, w, h, y]，后面再有一项是说它在厂房大屋顶下面
+var rooms := [[25, 29, 11, 9, HALL_Y, true], [12, 31, 6, 6, BARN_Y], [15, 6, 2, 2, DOOR_Y], [23, 30, 2, 2, DOOR_Y, true], [23, 35, 2, 2, DOOR_Y, true], [33, 27, 2, 2, DOOR_Y, true]]
+
+## 每座镇子可以换自己的木墙色、窗板色，以及白灰墙占多少
+var walls := WALLS
+var shuts := SHUTS
+var lime_col := LIME
+var lime_k := 0.45
+var sun_az := deg_to_rad(-60)
 
 ## 冷杉贴图对应的宽、高、枝条起点（米），见 tools/art/build_frost.py
 const FIRS := [[7.18, 18.94, 5.78], [6.38, 14.06, 3.95], [5.54, 8.84, 0.47], [4.55, 7.78, 0.36]]
@@ -40,6 +47,7 @@ var _ns := FastNoiseLite.new()
 
 
 func _init() -> void:
+	map_id = "frost"
 	gw = 42
 	gh = 40
 	snowy = true
@@ -119,14 +127,14 @@ func menu_orbit() -> Dictionary:
 
 
 func _zone(x: int, z: int) -> int:
-	for r: Array in ZONES:
+	for r: Array in zones:
 		if x >= r[1] and z >= r[2] and x < r[1] + r[3] and z < r[2] + r[4]:
 			return r[0]
 	return CHALET
 
 
 func _roof_y(x: int, z: int) -> float:
-	for r: Array in ROOFS:
+	for r: Array in rooms:
 		if x >= r[0] and z >= r[1] and x < r[0] + r[2] and z < r[1] + r[3]:
 			return r[4]
 	return DOOR_Y
@@ -135,7 +143,6 @@ func _roof_y(x: int, z: int) -> float:
 # ───────────────────────── 材质与灯光 ─────────────────────────
 
 func _setup_materials() -> void:
-	map_id = "frost"
 	gi_gain = 1.0
 	gi_glow = 8.0
 	prop_dust = Color(0.90, 0.92, 0.945)
@@ -169,7 +176,7 @@ func _setup_materials() -> void:
 
 func _build_light() -> void:
 	super._build_light()
-	sun.rotation = Vector3(deg_to_rad(-23.0), deg_to_rad(-60), 0)
+	sun.rotation = Vector3(deg_to_rad(-23.0), sun_az, 0)
 	sun.light_color = Color(1.0, 0.72, 0.44)
 	sun.light_energy = 3.4
 	environment.sky.sky_material = _sky_material("frost", 6.0, 215.9, 0.62, Color(0.94, 0.98, 1.10), Color(0.42, 0.46, 0.56), Color(0.80, 0.62, 0.50), 0.25, Vector3(26, 17, 8))
@@ -358,12 +365,12 @@ func _build_walls() -> void:
 			MILL: y = 7.2
 			STATION: y = 6.4
 		y += _blocks.size() * 0.003
-		var tint: Color = WALLS[_rng.randi() % WALLS.size()]
+		var tint: Color = walls[_rng.randi() % walls.size()]
 		var size := Vector3(r[2] * CELL, y, r[3] * CELL)
 		var ctr := Vector3((r[0] + r[2] * 0.5) * CELL, y * 0.5, (r[1] + r[3] * 0.5) * CELL)
 		_col_box(_stone_body if kind in [ROCK, CHURCH] else wood, ctr, size)
 		lid.call(r[0], r[1], r[2], r[3], y)
-		var b := {x = r[0], z = r[1], w = r[2], h = r[3], y = y, tint = tint, kind = kind, lime = _rng.randf() < 0.45, shut = _rng.randi() % SHUTS.size()}
+		var b := {x = r[0], z = r[1], w = r[2], h = r[3], y = y, tint = tint, kind = kind, lime = _rng.randf() < lime_k, shut = _rng.randi() % shuts.size()}
 		_blocks.append(b)
 		for z in range(r[1], r[1] + r[3]):
 			for x in range(r[0], r[0] + r[2]):
@@ -382,19 +389,23 @@ func _build_walls() -> void:
 			_:
 				var cut := 2.75 if b.lime else 1.05
 				b.cut = cut
-				_batch.box("lime" if b.lime else "plaster", Vector3(ctr.x, cut * 0.5, ctr.z), Vector3(size.x, cut, size.z), LIME if b.lime else STONE_G)
+				_batch.box("lime" if b.lime else "plaster", Vector3(ctr.x, cut * 0.5, ctr.z), Vector3(size.x, cut, size.z), lime_col if b.lime else STONE_G)
 				_batch.box("siding" if int(r[0]) % 2 else "boards", Vector3(ctr.x, (cut + y) * 0.5, ctr.z), Vector3(size.x + 0.10, y - cut, size.z + 0.10), tint)
 				_gable(ctr.x, ctr.z, size.x, size.z, y, tint)
-	for r: Array in ROOFS:
+	for r: Array in rooms:
 		_roof(r, lid)
-	# 锯木厂大屋顶、教堂中殿与缆车站
+	_big_roofs()
+	for b: Dictionary in _blocks:
+		for side in 4:
+			_dress_side(b, side)
+
+
+## 锯木厂大屋顶、教堂中殿与缆车站
+func _big_roofs() -> void:
 	_gable(60.0, 66.6, 28.6, 25.2, 7.25, Color(0.19, 0.125, 0.08, 0.6), true, 0.40)
 	_gable(58.0, 7.0, 8.0, 6.0, 7.65, LIME, false, 0.95, "lime")
 	_gable(82.0, 39.0, 4.0, 22.0, 6.45, WALLS[0], false, 0.5)
 	_steeple()
-	for b: Dictionary in _blocks:
-		for side in 4:
-			_dress_side(b, side)
 
 
 ## 双坡屋顶：木檐板、椽头、厚雪、冰凌。along_x 指定屋脊方向，缺省取长边。
@@ -444,13 +455,15 @@ func _chimney(x: float, z: float, y: float, h := 2.2) -> void:
 func _roof(r: Array, lid: Callable) -> void:
 	var y: float = r[4]
 	var hall := y > 4.0
-	var top := 7.2 if r[0] >= 23 else y + 0.5
+	var under: bool = r.size() > 5
+	var top := 7.2 if under else y + 0.5
 	var size := Vector3(r[2] * CELL, top - y, r[3] * CELL)
 	var ctr := Vector3((r[0] + r[2] * 0.5) * CELL, (top + y) * 0.5, (r[1] + r[3] * 0.5) * CELL)
 	_col_box(_body("wood"), ctr, size)
 	lid.call(r[0], r[1], r[2], r[3], top)
 	_batch.box("boards", ctr, size, Color(0.15, 0.10, 0.068, 0.3))
-	if r[0] < 23:      # 谷仓、木廊各有自己的屋顶；厂房门洞在大屋顶下
+	gi_lids.append([r[0], r[1], r[2], r[3], y, top])
+	if not under:      # 谷仓、木廊各有自己的屋顶；厂房门洞在大屋顶下
 		_gable(ctr.x, ctr.z, size.x + (0.6 if hall else 0.0), size.z + (0.0 if hall else 1.6), top, TIMBER, hall, 0.55 if hall else 0.75)
 	if not hall:
 		var along_x: bool = is_floor(r[0] - 1, r[1]) and is_floor(r[0] + r[2], r[1])
@@ -551,7 +564,7 @@ func _build_ground() -> void:
 	super._build_ground()
 	# 屋内木地板：脚步与弹着按木头算
 	var b := _body("wood")
-	for r: Array in ROOFS:
+	for r: Array in rooms:
 		var size := Vector3(r[2] * CELL, 0.1, r[3] * CELL)
 		var c := Vector3((r[0] + r[2] * 0.5) * CELL, -0.04, (r[1] + r[3] * 0.5) * CELL)
 		_col_box(b, c, size)
@@ -563,7 +576,7 @@ func _occluder_boxes() -> Array:
 	for r: Array in _greedy(func(x: int, z: int) -> int: return -1 if is_floor(x, z) else (1 if _zone(x, z) == ROCK else 0)):
 		var k := 0.8 if r[4] == 1 else 0.12
 		out.append([Vector3(r[0] * CELL + k, 0.0, r[1] * CELL + k), Vector3((r[0] + r[2]) * CELL - k, 4.6, (r[1] + r[3]) * CELL - k)])
-	for r: Array in ROOFS:
+	for r: Array in rooms:
 		out.append([Vector3(r[0] * CELL, r[4] + 0.05, r[1] * CELL), Vector3((r[0] + r[2]) * CELL, r[4] + 0.45, (r[1] + r[3]) * CELL)])
 	return out
 
@@ -682,7 +695,7 @@ func _plank_door(o: Vector3, bs: Basis, col: Color) -> void:
 
 func _face_chalet(p: Vector3, bs: Basis, len: float, b: Dictionary) -> void:
 	var cut: float = b.cut
-	var shut: Color = SHUTS[b.shut]
+	var shut: Color = shuts[b.shut]
 	# 角柱、层间梁
 	for sx: float in [-1.0, 1.0]:
 		_part("wood", p, bs, Vector3(sx * (len * 0.5 - 0.12), (cut + b.y) * 0.5, 0.05), Vector3(0.26, b.y - cut, 0.16), BEAM * 1.35, 0.015)
@@ -1274,16 +1287,7 @@ func _build_dressing() -> void:
 		_pendant(Vector3(p[0] * CELL, HALL_Y - 1.35, p[1] * CELL), 3.4, 12.5, true)
 	for p: Array in [[13.6, 34.0], [16.4, 34.0]]:
 		_pendant(Vector3(p[0] * CELL, BARN_Y - 0.4, p[1] * CELL), 2.6, 9.5, false)
-	# 屋顶烟囱
-	var n := 0
-	for b: Dictionary in _blocks:
-		if b.kind == CHALET and b.w >= 2 and b.h >= 2 and n < 11 and _rng.randf() < 0.7:
-			n += 1
-			var ax: bool = b.w >= b.h
-			var half: float = (b.h if ax else b.w) * CELL * 0.5
-			var k := minf(0.78, 3.6 / half)
-			var u := _rng.randf_range(0.25, 0.75)
-			_chimney((b.x + (u if ax else 0.36) * b.w) * CELL, (b.z + (0.36 if ax else u) * b.h) * CELL, b.y + half * k * 0.55, half * k * 0.45 + 1.3)
+	_chimneys(11)
 	# 厂房装卸台铺木板
 	_batch.box("boards", Vector3(68.0, 1.09, 72.0), Vector3(7.96, 0.05, 7.96), Color(0.42, 0.33, 0.24, 0.5))
 	_batch.box("boards", Vector3(62.0, 0.55 + 0.012, 72.0), Vector3(Vector2(4.0, 1.1).length(), 0.03, 3.98), Color(0.42, 0.33, 0.24, 0.5), 0.0, Basis(Vector3.BACK, atan(1.1 / 4.0)))
@@ -1291,9 +1295,26 @@ func _build_dressing() -> void:
 	for a: Array in [[32.6, 17.0, 0.0], [14.5, 25.0, PI], [9.0, 24.6, -PI / 2]]:
 		_skis(_c(a[0], a[1]), a[2])
 	_model("ladder", Transform3D(Basis(Vector3.UP, PI / 2).scaled_local(Vector3.ONE * 1.6), _c(35.5, 34.2)), Color(1, 1, 1, 0))
-	# 岩顶与墙后的冷杉
+	_rock_firs(404)
+
+
+## 木屋顶上的烟囱，最多 most 根
+func _chimneys(most: int) -> void:
+	var n := 0
+	for b: Dictionary in _blocks:
+		if b.kind == CHALET and b.w >= 2 and b.h >= 2 and n < most and _rng.randf() < 0.7:
+			n += 1
+			var ax: bool = b.w >= b.h
+			var half: float = (b.h if ax else b.w) * CELL * 0.5
+			var k := minf(0.78, 3.6 / half)
+			var u := _rng.randf_range(0.25, 0.75)
+			_chimney((b.x + (u if ax else 0.36) * b.w) * CELL, (b.z + (0.36 if ax else u) * b.h) * CELL, b.y + half * k * 0.55, half * k * 0.45 + 1.3)
+
+
+## 岩顶与墙后的冷杉
+func _rock_firs(s: int) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 404
+	rng.seed = s
 	for b: Dictionary in _blocks:
 		if b.kind != ROCK:
 			continue
@@ -1401,20 +1422,21 @@ func _flush_firs() -> void:
 
 func _build_outside() -> void:
 	var ns := FastNoiseLite.new()
-	ns.seed = 77
+	ns.seed = 77 + outside_seed % 1000 - 210
 	ns.frequency = 0.010
 	ns.fractal_octaves = 4
 	var rg := FastNoiseLite.new()
-	rg.seed = 21
+	rg.seed = 21 + outside_seed % 1000 - 210
 	rg.frequency = 0.0040
 	rg.fractal_type = FastNoiseLite.FRACTAL_RIDGED
 	rg.fractal_octaves = 5
 	rg.fractal_gain = 0.42
 	var mid := size_m() * 0.5
+	var low_side := Vector2(-0.866, 0.5).rotated(deg_to_rad(-60) - sun_az)
 	var ground := func(x: float, z: float) -> float:
 		var d := _out_dist(x, z)
 		var dir := Vector2(x - mid.x, z - mid.y).normalized()
-		var low := smoothstep(0.30, 0.95, dir.dot(Vector2(-0.866, 0.5)))        # 夕阳方向的山口放低
+		var low := smoothstep(0.30, 0.95, dir.dot(low_side))        # 夕阳方向的山口放低
 		var h := smoothstep(3.0, 70.0, d) * (9.0 + 9.0 * ns.get_noise_2d(x, z)) * (1.0 - 0.5 * low)
 		var r := clampf(rg.get_noise_2d(x, z) * 0.5 + 0.5, 0.0, 1.0)
 		h += smoothstep(70.0, 270.0, d) * (18.0 + 150.0 * pow(r, 1.7)) * (1.0 - 0.72 * low)
@@ -1432,7 +1454,7 @@ func _build_outside() -> void:
 	_flush_sky(_far_mat)
 	# 山坡上的人家
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 5150
+	rng.seed = 5150 + outside_seed % 1000 - 210
 	var taken: Array[Vector3] = []
 	_batch.lod = MeshKit.Batch.FAR
 	for i in 260:
@@ -1445,7 +1467,7 @@ func _build_outside() -> void:
 			continue
 		var w := rng.randf_range(8.0, 12.5)
 		taken.append(Vector3(p.x, w * 0.6, p.y))
-		_far_house(Vector3(p.x, ground.call(p.x, p.y) - 0.8, p.y), snappedf(PI * 0.5 - a, PI / 2) + rng.randf_range(-0.25, 0.25), w, rng.randf_range(6.5, 8.5), rng.randf_range(5.0, 7.0), WALLS[rng.randi() % 4], rng)
+		_far_house(Vector3(p.x, ground.call(p.x, p.y) - 0.8, p.y), snappedf(PI * 0.5 - a, PI / 2) + rng.randf_range(-0.25, 0.25), w, rng.randf_range(6.5, 8.5), rng.randf_range(5.0, 7.0), walls[rng.randi() % 4 % walls.size()], rng)
 	_batch.lod = MeshKit.Batch.SOLID
 	# 冷杉林
 	var put := 0

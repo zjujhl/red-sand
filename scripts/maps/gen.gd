@@ -2,7 +2,7 @@ extends GameMap
 ## 由种子生成的沙漠镇子。布局来自 TownPlan；材质、门窗、线脚、远景沿用赤砂小镇，墙色按种子搭配。
 
 ## 每座镇子一身打扮，和 Towns.LOOKS.sand.suits 的名字一一对应。
-## walls 墙色，paint 门窗漆色，scans 墙面材质，look 剥落程度等，crown 屋顶花样，top 地标尖顶的颜色
+## walls 墙色，paint 门窗漆色，scans 墙面材质，gap 封死的门洞用什么补砌，look 剥落程度等，crown 屋顶花样，top 地标尖顶的颜色
 const SUITS := [
 	{walls = [Color(0.77, 0.65, 0.49), Color(0.82, 0.74, 0.60), Color(0.72, 0.56, 0.41), Color(0.85, 0.80, 0.71), Color(0.69, 0.49, 0.36)], paint = [Color(0.16, 0.38, 0.44), Color(0.20, 0.42, 0.34), Color(0.45, 0.20, 0.14)],
 		look = {tint_k = 0.76, age_k = 0.95}, crown = "", top = Color(0.10, 0.34, 0.33, 0.2), ground = Color(0.66, 0.49, 0.32)},
@@ -13,7 +13,7 @@ const SUITS := [
 	{walls = [Color(0.80, 0.50, 0.40), Color(0.84, 0.58, 0.47), Color(0.76, 0.45, 0.36), Color(0.88, 0.70, 0.58)], paint = [Color(0.12, 0.34, 0.28), Color(0.18, 0.42, 0.34), Color(0.38, 0.20, 0.12)],
 		look = {tint_k = 0.78, age_k = 0.40}, crown = "scallops", top = Color(0.12, 0.36, 0.28, 0.2), ground = Color(0.68, 0.48, 0.34)},
 	{walls = [Color(0.60, 0.36, 0.25), Color(0.66, 0.42, 0.29), Color(0.52, 0.31, 0.22)], paint = [Color(0.10, 0.28, 0.18), Color(0.14, 0.22, 0.30), Color(0.66, 0.58, 0.42)],
-		scans = ["brick_old", "brick_old", "mudbrick"], look = {tint_k = 0.92, age_k = 0.45}, crown = "", top = Color(0.34, 0.10, 0.07, 0.3), ground = Color(0.58, 0.45, 0.32)},
+		scans = ["brick_old", "brick_old", "mudbrick"], gap = ["mudbrick", Color(0.66, 0.58, 0.47)], look = {tint_k = 0.92, age_k = 0.45, crisp = 0.8}, crown = "", top = Color(0.34, 0.10, 0.07, 0.3), ground = Color(0.58, 0.45, 0.32)},
 	{walls = [Color(0.30, 0.56, 0.58), Color(0.86, 0.62, 0.26), Color(0.80, 0.42, 0.34), Color(0.90, 0.84, 0.70), Color(0.50, 0.62, 0.42), Color(0.58, 0.46, 0.62)], paint = [Color(0.55, 0.16, 0.10), Color(0.92, 0.86, 0.72), Color(0.10, 0.28, 0.42)],
 		look = {tint_k = 0.78, age_k = 0.55}, crown = "bays", top = Color(0.60, 0.40, 0.08, 0.1), ground = Color(0.66, 0.50, 0.34)},
 ]
@@ -34,6 +34,7 @@ func _init(id: String) -> void:
 	_suit = SUITS[Towns.suit_of(id)]
 	_time = Towns.time_of(id)
 	plasters = _suit.walls
+	breach_look = _suit.get("gap", breach_look)
 	paints = _suit.paint
 	wall_scans = _suit.get("scans", wall_scans)
 	wall_look = _suit.look
@@ -153,11 +154,8 @@ func _blank(q: Vector3, bs: Basis, level: bool) -> void:
 	_batch.lod = MeshKit.Batch.DETAIL
 	match _rng.randi() % 7:
 		0:                                          # 挂毯
-			_strut("wood", q + bs * Vector3(-0.95, 3.15, 0.09), q + bs * Vector3(0.95, 3.15, 0.09), 0.025, WOOD_DARK)
-			_part("cloth", q, bs, Vector3(0, 2.15, 0.07), Vector3(1.6, 1.95, 0.03), col)
-			for k in 3:
-				_part("cloth", q, bs, Vector3(0, 1.5 + k * 0.65, 0.09), Vector3(1.6, 0.16, 0.015), CLOTH[(k + 3) % 5])
-				_part("cloth", q, bs, Vector3(0, 1.5 + k * 0.65, 0.092), Vector3(0.26, 0.26, 0.015), CLOTH[(k + 1) % 5], 0.0, Basis(Vector3.BACK, PI / 4))
+			_strut("wood", q + bs * Vector3(-0.95, 3.3, 0.09), q + bs * Vector3(0.95, 3.3, 0.09), 0.025, WOOD_DARK)
+			_rug(q + bs * Vector3(0, 2.14, 0.07), bs.get_euler().y, false, _rng.randi() % 3)
 		1:                                          # 关着的铺面
 			if level:
 				for k in 7:
@@ -190,51 +188,29 @@ func _blank(q: Vector3, bs: Basis, level: bool) -> void:
 				_part("wood", q, bs, Vector3(sx, 1.95, 0.32), Vector3(0.07, 4.0, 0.06), WOOD, 0.008, Basis(Vector3.RIGHT, -0.13))
 			for k in 10:
 				_part("wood", q, bs, Vector3(0, 0.32 + k * 0.37, 0.54 - k * 0.048), Vector3(0.48, 0.05, 0.05), WOOD * 0.9)
-		6:                                          # 晾在墙上的布
+		6:                                          # 晾在墙上的条纹布
 			_strut("wood", q + bs * Vector3(-1.3, 3.3, 0.24), q + bs * Vector3(1.3, 3.3, 0.24), 0.02, WOOD_DARK)
 			for sx: float in [-1.25, 1.25]:
 				_strut("wood", q + bs * Vector3(sx, 3.3, 0.0), q + bs * Vector3(sx, 3.3, 0.28), 0.025, WOOD_DARK)
 			for k in 4:
 				var h := _rng.randf_range(0.7, 1.4)
-				_part("cloth", q, bs, Vector3((k - 1.5) * 0.62, 3.29 - h * 0.5, 0.24), Vector3(0.52, h, 0.015), CLOTH[(k + _rng.randi()) % 5], 0.0, Basis(Vector3.RIGHT, _rng.randf_range(-0.05, 0.05)))
+				var two := _rng.randi() % 5
+				for j in 7:
+					_part("cloth", q, bs, Vector3((k - 1.5) * 0.62, 3.29 - (j + 0.5) * h / 7.0, 0.24 + 0.012 * sin(j * 1.3 + k)), Vector3(0.52, h / 7.0 + 0.004, 0.015), CLOTH[(two + (0 if j % 3 else 2)) % 5])
 	_batch.lod = MeshKit.Batch.SOLID
 
 
-## 坡道铺成石阶（走起来仍是坡）；能上的屋顶刷成小楼，边上一圈矮墙
 func _build_heights() -> void:
 	super._build_heights()
-	for r: Array in ramps:
-		var up: Vector2i = SIDE_DIR[r[4]]
-		var bs := Basis(Vector3.UP, SIDE_YAW[r[4]])        # 局部 +z 朝上坡
-		var run: float = (r[3] if up.x == 0 else r[2]) * CELL
-		var wide: float = (r[2] if up.x == 0 else r[3]) * CELL
-		var o := Vector3(r[0] + r[2] * 0.5, 0, r[1] + r[3] * 0.5) * CELL
-		var n := roundi(r[5] / 0.17)
-		for i in n:
-			var h: float = r[5] * (i + 1) / n
-			_part("plaster", o, bs, Vector3(0, h - 0.10, (i + 0.5) * run / n - run * 0.5), Vector3(wide - 0.02, 0.21, run / n + 0.03), Color(STONE * (0.90 + 0.05 * (i * 7 % 4)), 0.0), 0.02)
-	for r: Array in plan.roofs:
-		var high := 2.6
-		var o := Vector3(r[0] + r[2] * 0.5, 0, r[1] + r[3] * 0.5) * CELL
-		var tint: Color = plasters[int(r[0] + r[1]) % plasters.size()]
-		for side in 4:
-			var d: Vector2i = SIDE_DIR[side]
-			var bs := Basis(Vector3.UP, SIDE_YAW[side])
-			var n: int = r[2] if d.x == 0 else r[3]
-			var half: float = (r[3] if d.x == 0 else r[2]) * CELL * 0.5
-			for i in n:
-				var q := o + bs.x * (i + 0.5 - n * 0.5) * CELL + bs.z * half
-				var here := floor_height(q - bs.z * 0.3)
-				if here < high - 0.05:
-					continue                       # 楼梯这一侧
-				_part("plaster", q, bs, Vector3(0, high * 0.5, 0.0), Vector3(CELL, high, 0.04), Color(tint, 0.7))
-				_part("plaster", q, bs, Vector3(0, high + 0.2, 0.1), Vector3(CELL, 0.44, 0.2), Color(tint, 0.5))
-				_part("plaster", q, bs, Vector3(0, high + 0.45, 0.1), Vector3(CELL + 0.04, 0.08, 0.28), Color(STONE, 0.0), 0.02)
-				_prop_col("stone", q + Vector3(0, high + 0.24, 0) + bs.z * 0.1, _abs_size(bs, Vector3(CELL, 0.5, 0.2)))
-				if i == n / 2 and n > 2:
-					_door(q, bs, paints[side % paints.size()])
-				elif n <= 2 or i % 2 == 0:
-					_window(q + Vector3(0, 1.5, 0.0), bs, 0.8, 0.9, paints[side % paints.size()], true)
+	TownKit.steps(self, STONE)
+	TownKit.lofts(self, func(q: Vector3, bs: Basis, tint: Color, high: float, what: int, k: int) -> void:
+		_part("plaster", q, bs, Vector3(0, high * 0.5, 0.0), Vector3(CELL, high, 0.04), Color(tint, 0.7))
+		_part("plaster", q, bs, Vector3(0, high + 0.2, 0.1), Vector3(CELL, 0.44, 0.2), Color(tint, 0.5))
+		_part("plaster", q, bs, Vector3(0, high + 0.45, 0.1), Vector3(CELL + 0.04, 0.08, 0.28), Color(STONE, 0.0), 0.02)
+		if what == 1:
+			_door(q, bs, paints[k % paints.size()])
+		elif what == 2:
+			_window(q + Vector3(0, 1.5, 0.0), bs, 0.8, 0.9, paints[k % paints.size()], true))
 
 
 # ───────────────────────── 掩体与摆设 ─────────────────────────
@@ -283,7 +259,7 @@ func _thing(k: String, x: float, z: float, yaw: float, n: int) -> void:
 		"pots":
 			_pot(x, z, 0.9 + n % 3 * 0.12)
 		_:
-			_furniture(k, x, z, yaw, n)
+			TownKit.furniture(self, k, x, z, yaw, n, paints[n % paints.size()])
 
 
 ## 塌剩半截的土墙，顶上高低不齐
@@ -319,100 +295,24 @@ func _bricks(x: float, z: float, yaw: float, n: int) -> void:
 				_part("plaster", o, b, Vector3((i - 2.5) * 0.415 + (0.03 if r % 2 else 0.0), 0.22 + r * 0.2, (j - 1) * 0.46), Vector3(0.39, 0.185, 0.44), col * (0.86 + 0.07 * ((i * 5 + j * 3 + r) % 4)), 0.015)
 
 
-## 屋里的家具；正面朝 yaw，背靠着墙
-func _furniture(k: String, x: float, z: float, yaw: float, n: int) -> void:
-	var o := _c(x, z)
-	var b := Basis(Vector3.UP, yaw)
-	match k:
-		"shelf":
-			_prop_col("wood", o + b * Vector3(0, 0.95, -0.25), Vector3(1.9, 1.9, 0.45), yaw)
-			for sx: float in [-0.92, 0.92]:
-				_part("wood", o, b, Vector3(sx, 0.95, -0.25), Vector3(0.06, 1.9, 0.44), WOOD_DARK * 1.3, 0.008)
-			_part("wood", o, b, Vector3(0, 0.95, -0.46), Vector3(1.84, 1.88, 0.02), WOOD_DARK)
-			for i in 4:
-				var y := 0.12 + i * 0.56
-				_part("wood", o, b, Vector3(0, y, -0.25), Vector3(1.84, 0.045, 0.44), WOOD * 0.95, 0.008)
-				if i == 3:
-					continue
-				for j in 4:
-					var q := Vector3((j - 1.5) * 0.44, y + 0.025, -0.24)
-					match (n + i * 3 + j * 5) % 5:
-						0: _model("jar", _at(o, b, q, Vector3.ONE * 0.62, j), Color(1, 1, 1, 0), true)
-						1: _model("basket", _at(o, b, q, Vector3(1.0, 0.9, 1.0), j), Color(1.3, 1.2, 1.0, 0), true)
-						2: _part("cloth", o, b, q + Vector3(0, 0.12, 0), Vector3(0.36, 0.24, 0.32), [Color(0.62, 0.22, 0.14), Color(0.18, 0.34, 0.44), Color(0.72, 0.56, 0.28)][(i + j) % 3], 0.03)
-						3: _model("jar", _at(o, b, q, Vector3.ONE * 0.45, j + 1.0), Color(0.8, 0.7, 0.6, 0), true)
-		"table":
-			_prop_col("wood", o + Vector3(0, 0.39, 0), Vector3(1.7, 0.78, 0.8), yaw)
-			_part("wood", o, b, Vector3(0, 0.76, 0), Vector3(1.8, 0.05, 0.86), WOOD * 1.05, 0.012)
-			_part("wood", o, b, Vector3(0, 0.68, 0), Vector3(1.6, 0.1, 0.7), WOOD_DARK * 1.2)
-			for sx: float in [-0.8, 0.8]:
-				for sz: float in [-0.34, 0.34]:
-					_part("wood", o, b, Vector3(sx, 0.36, sz), Vector3(0.08, 0.72, 0.08), WOOD_DARK * 1.3, 0.01)
-			_model("jar", _at(o, b, Vector3(-0.5, 0.785, 0.05), Vector3.ONE * 0.45, n), Color(1, 1, 1, 0), true)
-			_model("basket", _at(o, b, Vector3(0.45, 0.785, -0.05), Vector3(0.9, 0.7, 0.9), n), Color(1.3, 1.2, 1.0, 0), true)
-			_part("cloth", o, b, Vector3(0, 0.79, 0), Vector3(0.7, 0.012, 0.88), paints[n % paints.size()] * 1.2)
-		"bed":
-			_prop_col("cloth", o + Vector3(0, 0.25, 0), Vector3(1.9, 0.5, 0.9), yaw)
-			_part("wood", o, b, Vector3(0, 0.2, 0), Vector3(1.95, 0.14, 0.95), WOOD_DARK * 1.4, 0.01)
-			for sx: float in [-0.9, 0.9]:
-				for sz: float in [-0.42, 0.42]:
-					_part("wood", o, b, Vector3(sx, 0.24, sz), Vector3(0.09, 0.48, 0.09), WOOD_DARK, 0.01)
-			_part("cloth", o, b, Vector3(0, 0.36, 0), Vector3(1.86, 0.2, 0.88), Color(0.80, 0.74, 0.62), 0.05)
-			_part("cloth", o, b, Vector3(0.25, 0.42, 0), Vector3(1.3, 0.14, 0.93), [Color(0.52, 0.16, 0.12), Color(0.16, 0.30, 0.40), Color(0.60, 0.42, 0.16)][n % 3], 0.05)
-			_part("cloth", o, b, Vector3(-0.7, 0.5, 0), Vector3(0.36, 0.13, 0.62), Color(0.86, 0.82, 0.74), 0.05)
-		"chest":
-			_prop_col("wood", o + b * Vector3(0, 0.35, -0.1), Vector3(0.95, 0.7, 0.6), yaw)
-			_part("wood", o, b, Vector3(0, 0.3, -0.1), Vector3(0.94, 0.56, 0.58), WOOD, 0.02)
-			_part("wood", o, b, Vector3(0, 0.62, -0.1), Vector3(0.98, 0.14, 0.62), WOOD * 0.8, 0.03)
-			for sx: float in [-0.34, 0.34]:
-				_part("metal", o, b, Vector3(sx, 0.36, -0.1), Vector3(0.06, 0.7, 0.63), Color(0.30, 0.24, 0.16), 0.004)
-			_part("metal", o, b, Vector3(0, 0.5, 0.2), Vector3(0.12, 0.14, 0.03), Color(0.5, 0.4, 0.2), 0.006)
-		"jars":
-			_prop_cyl("stone", o + Vector3(0, 0.4, 0), 0.42, 0.8)
-			for i in 3:
-				var a := TAU * i / 3.0 + n
-				_model("jar", _at(o, b, Vector3(cos(a) * 0.22, 0, sin(a) * 0.22), Vector3.ONE * (1.5 - i * 0.25), a), Color(1.0 - i * 0.1, 0.95 - i * 0.12, 0.9 - i * 0.14, 0))
-
-
 # ───────────────────────── 街上的零碎 ─────────────────────────
 
 func _build_dressing() -> void:
 	var g := RandomNumberGenerator.new()
 	g.seed = build_seed
-	# 街道上空：电线灯串、晾衣绳、遮阳布
-	for c: Array in carve:
-		if c[4] or mini(c[2], c[3]) < 2 or maxi(c[2], c[3]) < 3:
-			continue
-		var x: bool = c[2] <= c[3]                  # 横跨窄的一边
-		var wide: float = mini(c[2], c[3]) * CELL
-		var o := Vector3(c[0], 0, c[1]) * CELL
-		var n: int = maxi(1, maxi(c[2], c[3]) / 4)
-		for k in n:
-			var t: float = (g.randf_range(0.1, 0.9) + k) * maxi(c[2], c[3]) * CELL / n
-			var a := o + (Vector3(0, 0, t) if x else Vector3(t, 0, 0))
-			var b := o + (Vector3(wide, 0, t + 0.8) if x else Vector3(t + 0.8, 0, wide))
-			if not _walled(a, x, -1) or not _walled(b, x, 1):
-				continue
-			a.y = floor_height(a) + 5.0
-			b.y = floor_height(b) + 5.1
-			var q := g.randf()
-			if q < 0.45:
-				_wire(a, b, g.randf() < 0.65)
-			elif q < 0.65 and wide <= 6.0:
-				_laundry(a - Vector3(0, 0.9, 0), b - Vector3(0, 0.9, 0))
-			elif wide <= 9.0:
-				var s := Vector3(0, -0.3, 4.5) if x else Vector3(4.5, -0.3, 0)
-				if _walled(a + s, x, -1) and _walled(b + s, x, 1):
-					_sail([a, a + s, b + s, b], [Color(0.78, 0.36, 0.18), Color(0.86, 0.76, 0.58), Color(0.22, 0.42, 0.44), Color(0.84, 0.62, 0.28)][g.randi() % 4])
+	TownKit.overhead(self, g, func(a: Vector3, b: Vector3, along: Vector3, wide: float) -> void:
+		var q := g.randf()
+		if q < 0.45:
+			_wire(a, b, g.randf() < 0.65)
+		elif q < 0.65 and wide <= 6.0:
+			_laundry(a - Vector3(0, 0.9, 0), b - Vector3(0, 0.9, 0))
+		elif wide <= 9.0:
+			var s := along * 4.5 - Vector3(0, 0.3, 0)
+			if TownKit.walled(self, a + s, b + s):
+				_sail([a, a + s, b + s, b], [Color(0.78, 0.36, 0.18), Color(0.86, 0.76, 0.58), Color(0.22, 0.42, 0.44), Color(0.84, 0.62, 0.28)][g.randi() % 4]))
 	for h: Array in plan.halls:                 # 屋里地上铺毯子
 		_rug(Vector3((h[0] + h[2] * 0.5) * CELL, 0.012, (h[1] + h[3] * 0.5) * CELL), g.randf_range(-0.2, 0.2) + (PI / 2 if h[2] > h[3] else 0.0), true, g.randi() % 3)
 	_litter()
-
-
-## 这一点紧挨着的那一侧是墙
-func _walled(p: Vector3, x: bool, s: int) -> bool:
-	var q := p + (Vector3(s, 0, 0) if x else Vector3(0, 0, s)) * 0.5
-	return not is_floor(int(q.x / CELL), int(q.z / CELL))
 
 
 func menu_orbit() -> Dictionary:

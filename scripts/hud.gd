@@ -605,6 +605,12 @@ func _radar(c: Character) -> void:
 		for i in 2:
 			var sp: Vector2 = to_r.call(game.map.site_center(i))
 			_text(sp + Vector2(0, 8), ["A", "B"][i], 22, Color(1.0, 0.78, 0.4), 1)
+	for b: Dictionary in game.map.breaches:      # 能炸开的墙：没炸时一道橙色短杠，炸开就没了
+		var bp := (Vector2(b.pos.x - pos.x, b.pos.z - pos.z) * ppm).rotated(yaw)
+		if not b.open and bp.length() < r - 5:
+			var along := (Vector2(b.normal.z, -b.normal.x) * ppm * 1.3).rotated(yaw)
+			draw_line(m + bp - along, m + bp + along, Color(0, 0, 0, 0.8), 6.0)
+			draw_line(m + bp - along, m + bp + along, Color(1.0, 0.50, 0.10), 3.5)
 	for q: Array in game.radar_marks():
 		_text(to_r.call(q[0]) + Vector2(0, 7), q[1], 19, q[2], 1)
 	var st: String = game.bomb.get("state", "")

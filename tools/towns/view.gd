@@ -1,6 +1,7 @@
 extends Node3D
 ## 给几座镇子拍照：人眼高度几张、屋里一张、俯视一张
-##   godot --path . res://tools/towns/view.tscn -- out=目录 ids=g1-258-sand,g1-30-sand [n=3] [top] [hall] [mark]（mark 是从街上看地标）
+##   godot --path . res://tools/towns/view.tscn -- out=目录 ids=g1-258-sand,g1-30-sand [n=3] [top] [hall] [mark] [foes] [gap]
+## mark 是从街上看地标，foes 在 40 米处站两个人看和墙分不分得开，gap 是能炸开的墙：炸前、炸后
 var cam := Camera3D.new()
 
 
@@ -40,6 +41,21 @@ func _ready() -> void:
 						if h.is_empty():
 							best = p
 			await _shot(best, Vector3(o.x, 6.5, o.z), "%s/%s_mark.png" % [a.out, id])
+		if a.has("foes"):
+			await _foes(m, "%s/%s" % [a.out, id])
+		if a.has("gap"):
+			var b: Dictionary = m.breaches[0]
+			var o: Vector3 = b.pos
+			var n: Vector3 = b.normal
+			if get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(o - n + Vector3.UP * 1.6, o - n * 6.0 + Vector3.UP * 1.6, 1)).is_empty():
+				n = -n
+			var eye := o + n * 5.0 + n.cross(Vector3.UP) * 0.8 + Vector3.UP * 1.65
+			await _shot(eye, o + Vector3.UP * 1.4, "%s/%s_gap0.png" % [a.out, id])
+			b.node.blow(o + n)
+			for at: float in [0.35, 9.0]:
+				b.node._mat.set_shader_parameter("t", at)
+				b.node.set_process(false)
+				await _shot(eye, o + Vector3.UP * 1.4, "%s/%s_gap%s.png" % [a.out, id, "1" if at < 1.0 else "2"])
 		if a.has("top"):
 			m.show_all()
 			m.environment.fog_enabled = false
@@ -70,6 +86,42 @@ func _spots(m: GameMap) -> Array:
 				best = eye + d * 20.0 - Vector3.UP * 0.6
 		out.append([eye, best])
 	return out
+
+
+## 找一条四十米上下的直街，尽头站一个蓝衣队员、一个土黄衣敌人
+func _foes(m: GameMap, f: String) -> void:
+	var best := [0.0]
+	for z in m.gh:
+		for x in m.gw:
+			var p := Vector3(x * 2 + 1, 1.65, z * 2 + 1)
+			if not m.is_floor(x, z) or m.is_roofed(x, z) or m.floor_height(p) > 0.1:
+				continue
+			for k in 16:
+				var d := Vector3(cos(k * TAU / 16), 0, sin(k * TAU / 16))
+				var n := 41.0
+				for q: Vector3 in [Vector3.ZERO, d.cross(Vector3.UP), d.cross(Vector3.DOWN)]:       # 三条线都要贴地通到头
+					q += p - Vector3.UP * 1.2
+					var h := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(q, q + d * 42.0, 1))
+					if not h.is_empty():
+						n = minf(n, q.distance_to(h.position) - 1.0)
+				if n > best[0]:
+					best = [n, p, d]
+	var two := []
+	for i in 2:
+		var c := CharacterModel.new()
+		add_child(c)
+		c.build(i, 0)
+		c.set_weapon("k47")
+		c.position = best[1] + best[2] * (best[0] - 1.0) + best[2].cross(Vector3.UP) * (i - 0.5) * 1.6 - Vector3.UP * 1.65
+		c.rotation.y = atan2(best[2].x, best[2].z)
+		two.append(c)
+	print("两人在 %.0f 米外" % (best[0] - 1.0))
+	await _shot(best[1], best[1] + best[2] * 20.0, f + "_foes.png")
+	cam.fov = 18
+	await _shot(best[1], best[1] + best[2] * 20.0, f + "_foes_near.png")
+	cam.fov = 75
+	for c: Node in two:
+		c.free()
 
 
 func _shot(p: Vector3, look: Vector3, f: String) -> void:

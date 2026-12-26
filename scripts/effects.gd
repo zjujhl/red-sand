@@ -243,6 +243,16 @@ func explosion(pos: Vector3, big: bool) -> void:
 		var d := Vector3(randf_range(-1, 1), randf_range(0.2, 1.3), randf_range(-1, 1)).normalized()
 		puff(pos, d * randf_range(6, 16), 0.022, 0, randf_range(0.4, 0.9), Color(1, 0.7, 0.3) if i % 2 else Color(0.25, 0.2, 0.15), 1.0, 14.0, 0.8 if i % 2 else 0.0, 1.0)
 
+## 墙塌了：dir 一侧涌出一团灰
+func rubble(o: Vector3, dir: Vector3, snowy: bool) -> void:
+	var side := dir.cross(Vector3.UP)
+	var col := Color(0.62, 0.61, 0.60, 0.5) if snowy else Color(0.60, 0.50, 0.40, 0.55)
+	for i in 26:
+		var p := o + side * randf_range(-0.9, 0.9) + Vector3.UP * randf_range(0.1, 2.5)
+		puff(p, dir * randf_range(-0.8, 4.5) + Vector3(randf_range(-0.6, 0.6), randf_range(-0.2, 0.8), randf_range(-0.6, 0.6)), 0.5, randf_range(0.7, 1.3), randf_range(1.6, 3.6), col * Color(1, 1, 1, randf_range(0.6, 1.0)), 2.6, -0.1)
+	for i in 30:
+		puff(o + side * randf_range(-0.9, 0.9) + Vector3.UP * randf_range(0.4, 2.5), dir * randf_range(1.0, 8.0) + Vector3(randf_range(-1, 1), randf_range(0, 2.5), randf_range(-1, 1)), randf_range(0.015, 0.04), 0, randf_range(0.5, 1.1), col * Color(0.6, 0.55, 0.5, 2.0), 0.6, 12.0, 0.0, 1.0)
+
 func flash_burst(pos: Vector3) -> void:
 	light(pos, Color(0.95, 0.97, 1.0), 40.0, 26.0, 0.18)
 	puff(pos, Vector3.ZERO, 0.8, 6.0, 0.12, Color(1, 1, 1, 1), 0.0, 0.0, 1.0)

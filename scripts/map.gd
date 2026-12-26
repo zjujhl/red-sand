@@ -183,6 +183,7 @@ var gi_floor := 0.0
 var gi_glow := 0.0                 # 烘焙时发光窗的亮度（0 = 不参与）
 var prop_dust := Color(0.62, 0.53, 0.41)
 var prop_dust_k := 0.42
+var cap_col := Color(STONE, 0.0)    # 平台压顶石
 var snowy := false                # 雪天地图：朝上的面积雪，脚步与弹着点用雪
 const GI_HEIGHT := 9.6
 const GI_LAYERS := 12
@@ -297,6 +298,10 @@ func area_use(p: Vector3) -> String:
 	return "ab"[i] if i >= 0 else ("t" if in_buy_zone(p, 0) else ("ct" if in_buy_zone(p, 1) else ""))
 
 
+## 封死的门洞，能炸开：[{pos 门洞地面正中, normal 穿墙方向, open, saves 打通后少绕几米, node}]。要炸开请用 Game.breach
+var breaches: Array[Dictionary] = []
+
+
 func area_name(p: Vector3) -> String:
 	var x := p.x / CELL
 	var z := p.z / CELL
@@ -394,6 +399,7 @@ func build(quality: int) -> void:
 	_build_heights()
 	_build_buttresses()
 	_build_lintels()
+	_build_breaches()
 	_build_props()
 	_build_dressing()
 	_build_outside()
@@ -517,6 +523,7 @@ var gi_ready := true              # 间接光是不是现成的；为 false 时�
 var gi_ground := Color(0.45, 0.33, 0.22)      # 现场算光时的沙地、石板、楼顶颜色（线性），楼顶 a 为 0 表示和墙一样
 var gi_paved := Color(0.40, 0.30, 0.21)
 var gi_top := Color(0, 0, 0, 0)
+var gi_lids := []                             # 悬着的楼板 [x, z, w, h, 底, 顶]，_blocks 里带 roofed 的不用再写
 var gi_flat := Color(0.42, 0.36, 0.30)        # 算不了时的均匀环境光
 
 
@@ -1172,7 +1179,7 @@ func _build_heights() -> void:
 				var probe := c + Vector3(d.x, 0, d.y) * 0.3
 				if is_floor(int(probe.x / CELL), int(probe.z / CELL)) and floor_height(probe) < y - 0.6 * y:
 					var s := Vector3(CELL, 0.16, 0.22) if d.x == 0 else Vector3(0.22, 0.16, CELL)
-					_batch.box("plaster", c + Vector3(0, y - 0.07, 0), s, Color(STONE, 0.0), 0.02)
+					_batch.box("plaster", c + Vector3(0, y - 0.07, 0), s, cap_col, 0.02)
 	for r: Array in ramps:
 		var sx: float = r[2] * CELL
 		var sz: float = r[3] * CELL
@@ -1243,6 +1250,21 @@ func _build_lintels() -> void:
 				if absf(c.x) > span * 0.5 - 0.05:
 					continue
 				_part("plaster", o, bs, Vector3(c.x, c.y, face * depth * 0.5), Vector3(seg - 0.02, 0.44 if key else 0.32, 0.16 if key else 0.1), Color(STONE * (0.9 + 0.09 * (k % 3)), 0), 0.02, Basis(Vector3.BACK, -atan2(nr.x, nr.y)))
+
+
+## 封死的门洞用什么材质补砌
+var breach_look := ["brick_old", Color(0.55, 0.27, 0.17)]
+
+func _build_breaches() -> void:
+	if plan == null:
+		return
+	for b: Array in plan.breaches:
+		var n := Breach.new()
+		add_child(n)
+		var yaw := 0.0 if b[2] else PI / 2
+		var o := Vector3(b[0] + 0.5, 0, b[1] + 0.5) * CELL
+		n.setup(self, o, yaw, breach_look[0], breach_look[1], build_seed + breaches.size())
+		breaches.append({pos = o, normal = Basis(Vector3.UP, yaw).z, open = false, saves = b[3], node = n})
 
 
 # ── 道具 ──

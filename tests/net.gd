@@ -785,7 +785,7 @@ func _same() -> void:
 	await wait(1.2)
 
 func _plain(x: ExpState) -> Dictionary:
-	return {kind = x.kind, stage = x.stage, zone = x.zone, phase = x.phase, alarmed = x.alarmed, chief = x.chief, known = x.chief_known, wave = x.wave, waves = x.waves, bags = x.bags, intel = x.intel, got = x.got, gone = x.gone, captive = x.captive, bound = x.g.chars.filter(func(c: Character) -> bool: return c.bound).map(func(c: Character) -> int: return c.cid), uses = x.uses.map(func(u: Array) -> Array: return [u[0], u[1]]), things = x.things.map(func(t: Array) -> Array: return [t[0], t[3]]), drawn = x._nodes.size(), foes = x.foes, cuts = x.cuts, boss = x.boss, bare = x.bare, from = x.from != Vector3.INF, caller = x.call[0] if not x.call.is_empty() else -1, lasers = x.lasers, special = x.g.chars.filter(func(c: Character) -> bool: return c.special != "" and c.model.kit != null).map(func(c: Character) -> Array: return [c.cid, c.special, c.display_name]), ends = x.ends.size(), kits = x.kits, squad = x.squad, leaving = x.leaving,
+	return {kind = x.kind, stage = x.stage, zone = x.zone, phase = x.phase, alarmed = x.alarmed, chief = x.chief, known = x.chief_known, wave = x.wave, waves = x.waves, bags = x.bags, intel = x.intel, got = x.got, gone = x.gone, captive = x.captive, bound = x.g.chars.filter(func(c: Character) -> bool: return c.bound).map(func(c: Character) -> int: return c.cid), uses = x.uses.map(func(u: Array) -> Array: return [u[0], u[1]]), things = x.things.map(func(t: Array) -> Array: return [t[0], t[3]]), drawn = x._nodes.size(), stamp = x.g.map.plan.stamp() if x.g.map.plan else 0, walls = x.g.map.breaches.map(func(b: Dictionary) -> bool: return b.open and b.node.opened), foes = x.foes, cuts = x.cuts, boss = x.boss, bare = x.bare, from = x.from != Vector3.INF, caller = x.call[0] if not x.call.is_empty() else -1, lasers = x.lasers, special = x.g.chars.filter(func(c: Character) -> bool: return c.special != "" and c.model.kit != null).map(func(c: Character) -> Array: return [c.cid, c.special, c.display_name]), ends = x.ends.size(), kits = x.kits, squad = x.squad, leaving = x.leaving,
 		rings = x.rings.size(), down = x.downed.map(func(d: Array) -> int: return d[0]), chief_name = x.the_chief().display_name if x.the_chief() else "", goals = x.goals().map(func(q: Array) -> String: return q[1])}
 
 func _cmp_all() -> void:
@@ -851,7 +851,8 @@ func _exp_host() -> void:
 		return
 	# 从第三关开始：一号的队员在第一关已经没了
 	run.stage = 2
-	_now(run, "hold", "port")
+	var town := Towns.make(Seeds.LIST[0], "snow")       # 新镇子：只传编号，各自搭出来
+	_now(run, "hold", town)
 	run.members[2].alive = false
 	run.members[2].died = {by = "刀疤", w = "k47", stage = 0, map = "town"}
 	run.members[2].who = Net.token(Net.lobby.players.filter(func(p: Dictionary) -> bool: return p.name == "一号")[0].peer)
@@ -859,7 +860,7 @@ func _exp_host() -> void:
 	ok(await until(func() -> bool: return main.game != null and Net.host and Net.host.live.size() == 2, 60), "第三关")
 	g = main.game
 	hook(g)
-	ok(run.stage == 2 and g.kind == "hold" and main.map_id == "port", "换了地图")
+	ok(run.stage == 2 and g.kind == "hold" and main.map_id == town, "换了地图，是座新镇子")
 	a = _named(g, "一号")
 	b = _named(g, "二号")
 	ok(g.mems[a].role == "recruit" and a.weapons[0].id == "v10" and g.mems[b].role != "recruit", "一号成了补充兵，二号还是原来的队员")
@@ -872,7 +873,11 @@ func _exp_host() -> void:
 			c.controller.queue_free()
 			c.controller = null
 	await _same()
-	# 打着打着掉线，再回来接着打
+	var hole: Vector3 = g.map.breaches[0].pos + g.map.breaches[0].normal * 1.5
+	g.blast(hole, a)
+	ok(g.map.breaches[0].open, "炸开一处墙")
+	await _same()
+	# 打着打着掉线，再回来接着打；炸开的墙还开着
 	var cid := b.cid
 	Net.say("crash")
 	ok(await until(func() -> bool: return not b.is_player, 20) and b.display_name == g.mems[b].name, "掉线由机器人接替")
