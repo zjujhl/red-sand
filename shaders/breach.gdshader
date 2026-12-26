@@ -7,6 +7,7 @@ uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform vec3 mean = vec3(0.5);
 uniform vec3 tint = vec3(0.4, 0.2, 0.12);
 uniform float size = 3.0;
+uniform vec3 paint : source_color = vec3(0.90, 0.89, 0.86);      // 记号的漆
 uniform float t = 0.0;
 uniform vec3 hit = vec3(0.0, 1.2, 0.0);
 uniform float push = 1.0;
@@ -74,7 +75,7 @@ void fragment() {
 		float cross_ = length(k) < 0.42 ? min(abs(k.x + k.y), abs(k.x - k.y)) * 0.7071 : 1.0;
 		float mark = 1.0 - smoothstep(0.030, 0.040, min(ring, cross_));
 		mark *= smoothstep(0.26, 0.40, n2 * 0.6 + dot(s, vec3(0.33)) * 0.25);
-		col = mix(col, vec3(0.80, 0.78, 0.72), mark * 0.9);
+		col = mix(col, paint, mark * 0.9);
 		col *= 1.0 - 0.9 * dark;
 	}
 	vec3 nn = texture(nrm, q).rgb;
