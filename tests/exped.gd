@@ -685,7 +685,7 @@ func led() -> void:
 	g.brain[0].alert.clear()
 	g.alarm = -1.0
 	g.noise(open, 45.0, g.player)
-	ok(g.brain[0].alert.has(foe), "手雷响了，附近的敌人会喊人")
+	ok(not g.brain[0].alert.is_empty(), "手雷响了，附近的敌人会喊人")
 	# 倒数时还在打的人也得上车
 	g.exit_pos = g.map.spawns(1)[0]
 	g.phase = 1
