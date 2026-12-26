@@ -245,6 +245,7 @@ func _free(by: Character) -> void:
 	g.roster.append([c, person])
 	g._tell_name(c)
 	g.say_radio(c, ["谢了，快带我走", "我还能打，走", "总算来了"].pick_random())
+	Voice.mate(c, "thanks")
 	g.open_exit("%s 救出来了" % person.name, "护着他到撤离点", 130.0)
 	g.raise_alarm(c.global_position)
 	g._more = 6.0

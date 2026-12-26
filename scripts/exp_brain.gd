@@ -11,6 +11,8 @@ var alert := {}              # 刚发现小队、还没来得及喊人的敌人 
 var rescuer: Character
 var _search: Array = []      # 小队自己找头目时要看的地方
 var _spots := {}             # 死守时各自的位置
+var _fight := false
+var _hands := {}             # 队员 -> [换弹剩余时间, 手雷数]
 var _quiet_t := 0.0          # 多久没看到敌人
 
 func new_round() -> void:
@@ -159,12 +161,35 @@ func command_go(who: Character, p: Vector3) -> void:
 
 func _reply(bots: Array[Character], who: Character, kind: String) -> void:
 	_last_say = game.clock
-	game.say_radio(_nearest(bots, who.global_position), REPLIES[kind].pick_random())
+	var c := _nearest(bots, who.global_position)
+	game.say_radio(c, REPLIES[kind].pick_random())
+	Voice.mate(c, "go" if kind == "site" else "roger")
+
+func _aloud(c: Character, kind: String, text: String) -> void:
+	if team == 1:
+		Voice.mate(c, "see" if kind.begins_with("see") or kind == "special" else "lost" if kind.begins_with("lost") else kind, text)
+
+## 换弹、扔雷时随口喊一声，不占无线电
+func _shout(bots: Array[Character]) -> void:
+	for c in bots:
+		var was: Array = _hands.get(c, [0.0, 0])
+		var now := [c.reload_t, c.nades.size()]
+		_hands[c] = now
+		if c.alive and _quiet_t < 3.0 and now[0] > was[0]:
+			Voice.mate(c, "reload")
+		elif c.alive and now[1] < was[1]:
+			Voice.mate(c, "nade")
 
 # ---------- 小队 ----------
 
 func _tick_squad() -> void:
 	var bots := _bots()
+	_shout(bots)
+	if _quiet_t < 1.0:
+		_fight = true
+	elif _fight and _quiet_t > 7.0 and eg.kind != "hold":          # 打完安静下来
+		_fight = false
+		_later(_talker(), "clear", "这边安全了", 0.1, 40.0)
 	# 救人
 	rescuer = null
 	for d: Dictionary in eg.downed:

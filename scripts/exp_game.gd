@@ -1040,6 +1040,7 @@ func _revive(d: Dictionary) -> void:
 	c.spawn_protect = 1.5
 	Sfx.at("pickup", c.global_position, 14.0)
 	revived.emit(c)
+	brain[1]._later(c, "thanks", "谢了，兄弟", 0.8, 3.0)
 	for o in chars:
 		if o.is_player and o != c:
 			tell("%s 被救回来了" % call_name(c), o)

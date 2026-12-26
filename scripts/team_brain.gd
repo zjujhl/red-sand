@@ -567,7 +567,7 @@ func _later(c: Character, kind: String, text: String, wait := 0.5, gap := 8.0, d
 	if c == null or c.is_player or game.clock - _said.get(kind, -99.0) < gap:
 		return
 	_said[kind] = game.clock
-	_say_q.append({t = game.clock + wait, c = c, text = text, dead = dead})
+	_say_q.append({t = game.clock + wait, c = c, text = text, dead = dead, kind = kind})
 
 func _speak() -> void:
 	if _say_q.is_empty() or game.clock - _last_say < 1.3:
@@ -580,7 +580,12 @@ func _speak() -> void:
 		if game.clock - q.t < 3.0 and is_instance_valid(q.c) and (q.c.alive or q.dead) and not q.c.is_player and q.c.team == team and game.state != Game.State.POST:
 			_last_say = game.clock
 			game.say_radio(q.c, q.text.strip_edges())
+			_aloud(q.c, q.kind, q.text)
 		return
+
+## 说出声来；只有远征的小队用
+func _aloud(_c: Character, _kind: String, _text: String) -> void:
+	pass
 
 ## 队员看见了敌人：是新情况就报位置和人数
 func _call_out(e: Character, by: Character) -> void:
