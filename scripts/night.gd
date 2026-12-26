@@ -131,7 +131,7 @@ static func fall(m: GameMap) -> void:
 	m.set_meta("day", day)
 	for x: ShaderMaterial in m._gi_mats:
 		x.set_shader_parameter("gi_gain", m.gi_gain * GI)
-		x.set_shader_parameter("gi_floor", m.gi_floor * GI)
+		x.set_shader_parameter("gi_floor", minf(m.gi_floor, 0.07) * 0.35)      # 新镇子的暗处留一点底光；手工图本来就是 0
 	m.sun.light_color = MOON
 	m.sun.light_energy = 0.21
 	e.ambient_light_color = Color(0.25, 0.36, 0.62)
