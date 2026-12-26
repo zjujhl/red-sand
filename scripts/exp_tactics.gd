@@ -5,11 +5,11 @@ extends RefCounted
 
 const NEAR := 6.5                # 这么近就硬拼，不躲
 const REACH := 10.0              # 掩体最多跑这么远
-const WANT := 5.0                # 掩护的火力断了这么久，就该有人探头
+const GATHER := 24.0             # 援兵在离小队这么远的地方先停下来等人
 
 var g: ExpGame
 var st := {}                     # Character -> {m = 在做什么, ...}
-var tally := {cover = 0, none = 0, flank = 0, fall = 0}      # 统计，自动测试看难度用
+var tally := {cover = 0, none = 0, flank = 0, fall = 0, push = 0}      # 统计，自动测试看难度用
 var _next := 0.0                 # 找掩体要打不少射线：全体轮流来，一次只算一个人
 
 func _init(game: ExpGame) -> void:
@@ -34,8 +34,12 @@ func think(b: Bot, dt: float) -> bool:
 	s.hp = c.hp
 	var foe := b.target
 	var at := foe.global_position if foe else b.last_seen
-	if s.m == "" and foe == null and _come_round(b, s):
+	if s.m == "" and foe == null:
+		_taken(b, s)
+	if s.m == "" and foe == null and (_come_round(b, s) or _gather(b, s)):
 		return true
+	if s.m == "gather":
+		return _wait(b, s, dt)
 	if at == Vector3.INF or g.clock - b.last_seen_t > 6.0 and s.m not in ["flank", "fall"]:
 		s.m = ""
 		return false
@@ -70,8 +74,8 @@ func _choose(b: Bot, s: Dictionary, at: Vector3, hit: bool) -> bool:
 	_next = g.clock + 0.04
 	if hit and _badly(c, s) and _start_fall(b, s, at):
 		return true
-	if c != g.chief and count("flank") < (1 + count("peek") + count("hide")) / 2 and _start_flank(b, s, at):
-		return true
+	if c != g.chief and s.get("flank_t", 0.0) < g.clock and count("flank") < (1 + count("peek") + count("hide")) / 2:
+		return _start_flank(b, s, at)        # 没有侧路也等下一帧再找掩体，一帧只算一样
 	var v := find(c, at + Vector3.UP * 1.6, REACH)
 	if v.is_empty():
 		tally.none += 1
@@ -94,6 +98,86 @@ func _come_round(b: Bot, s: Dictionary) -> bool:
 		return false
 	return _start_flank(b, s, br.seen_pos)
 
+## 赶到附近的人不一个个往里冲：先找地方躲好，等人齐了一起上
+func _gather(b: Bot, s: Dictionary) -> bool:
+	var c := b.c
+	var br: ExpBrain = g.brain[0]
+	if br.jobs.get(c, {}).get("k", "") != "hunt" or s.get("push", 0.0) > g.clock or g.clock < _next:
+		return false
+	if br.seen_pos == Vector3.INF or g.clock - br.seen_t > 15.0 or c.global_position.distance_to(br.seen_pos) > GATHER:
+		return false
+	_next = g.clock + 0.04
+	var v := find(c, br.seen_pos + Vector3.UP * 1.6, REACH)
+	if v.is_empty():
+		s.push = g.clock + 3.0
+		return false
+	s.merge({m = "gather", spot = v, t = g.clock + 9.0, at = br.seen_pos, there = -1.0}, true)
+	return true
+
+func _wait(b: Bot, s: Dictionary, dt: float) -> bool:
+	var c := b.c
+	if b.target:                             # 看见人了：就地开打
+		s.m = ""
+		return false
+	if not b._go(s.spot.pos, dt, 0.4):
+		b._look_ahead(dt)
+	else:
+		if s.there < 0.0:
+			s.there = g.clock
+		b._cmd.move = Vector2.ZERO
+		b._cmd.crouch = true
+		b._look_soft(s.at + Vector3.UP * 1.4, dt, 6.0)
+		b._idle_weapon()
+	var ready := st.keys().filter(func(o: Character) -> bool: return is_instance_valid(o) and o.alive and st[o].m == "gather" and st[o].there >= 0.0)
+	if g.clock > s.t or ready.size() >= 3 or s.there >= 0.0 and g.clock - s.there > 4.5:
+		_push(ready if not ready.is_empty() else [c])
+	return true
+
+## 一起上：先扔一颗雷，各自抢一个看得见那里的位置开火；抢过一次还没结果，就直接压进去
+func _push(l: Array) -> void:
+	tally.push += 1
+	Voice.say(l[0], "push")
+	var at: Vector3 = g.brain[0].seen_pos
+	var threw := false
+	var used := []
+	for o: Character in l:
+		var s: Dictionary = st[o]
+		var b: Bot = o.controller
+		s.m = ""
+		s.push = g.clock + 9.0
+		s.round = s.get("round", 0) + 1
+		var p := at if s.round % 3 == 0 else _view(o, at, used)
+		used.append(p)
+		s.view = p if p != at else Vector3.INF
+		g.brain[0].jobs[o] = {k = "hunt", at = p, t = g.clock + 9.0}
+		if not threw and b._nade_cd <= 0.0 and b._try_nade(b._mix(["he", "flash", "molly", "inc"]), at):
+			threw = true
+
+## 离那里不远不近、看得见那里、又最近的位置
+func _view(c: Character, at: Vector3, used: Array) -> Vector3:
+	var l := []
+	for p in g.dm_points:
+		var d := p.distance_to(at)
+		if d > 8.0 and d < 20.0 and not used.any(func(q: Vector3) -> bool: return q.distance_to(p) < 3.0) and g._clear(at + Vector3.UP * 1.5, p + Vector3.UP * 1.5):
+			l.append(p)
+	l.sort_custom(func(x: Vector3, y: Vector3) -> bool: return x.distance_to(c.global_position) < y.distance_to(c.global_position))
+	var best := at
+	var bs := 40.0
+	for p: Vector3 in l.slice(0, 4):
+		var w := g._way(c.global_position, p)
+		if w < bs:
+			bs = w
+			best = p
+	return best
+
+## 抢到位置了：朝那里开火，之后照常找掩体打
+func _taken(b: Bot, s: Dictionary) -> void:
+	if s.get("view", Vector3.INF) != Vector3.INF and b.c.global_position.distance_to(s.view) < 2.0:
+		s.view = Vector3.INF
+		if b.target == null:
+			b.last_seen = g.brain[0].seen_pos
+			b.last_seen_t = g.clock
+
 # ---------- 掩体 ----------
 
 ## 附近能挡住这双眼睛的地方。{pos 躲的地方, peek 探头的地方, low 是不是矮掩体（站起来就能打）}
@@ -102,7 +186,7 @@ func find(c: Character, eye: Vector3, reach: float, far := 0.0) -> Dictionary:
 	var here := c.global_position
 	var used := []
 	for o: Character in st:
-		if o != c and is_instance_valid(o) and o.alive and st[o].has("spot") and st[o].m in ["run", "hide", "peek"]:
+		if o != c and is_instance_valid(o) and o.alive and st[o].has("spot") and st[o].m in ["run", "hide", "peek", "gather"]:
 			used.append(st[o].spot.pos)
 	var l := []
 	var turn := randf() * TAU

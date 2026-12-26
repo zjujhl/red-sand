@@ -263,6 +263,7 @@ func normal() -> void:
 		var top: Array = texts.filter(func(t: Array) -> bool: return t[1] == "击倒了你")
 		ok(not said.is_empty() and not top.is_empty() and said[0][0].end.y + 10.0 < top[0][0].position.y - 12.0, "提示不压着阵亡面板")
 		await ticks(150)
+		main.hud.note_t = 0.0            # 提示按画面时间淡出，机器忙时会比物理帧慢
 		await look(kind + "_5spec")
 		if not dm:
 			g._end_round(0, "elim")
