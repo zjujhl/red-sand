@@ -943,7 +943,9 @@ func _now(run: Expedition, kind: String, m: String, intel := "") -> void:
 ## 0.11.0：营救和搜刮，朋友松绑、开箱、用道具
 func _exp_new(run: Expedition) -> void:
 	run.perks = ["charge", "decoy", "sync"]
-	_now(run, "rescue", "town", "nades")
+	Career.data.best.exp_ladder = 3       # 房主自己解锁过，房间页面才让选
+	run.ladder = 3
+	_now(run, "rescue", "town", "night")
 	run.now.foes = ["radio", "hunter"]
 	Net.start_match()
 	ok(await until(func() -> bool: return main.game != null and Net.host and Net.host.live.size() == 2, 60), "开局")
@@ -970,6 +972,11 @@ func _exp_new(run: Expedition) -> void:
 	g.foes.had_radio = false
 	g.foes.st[hu].aim = 0.0
 	g.alarm = -1.0
+	# 夜间行动：谁的手电开着，大家看到的一样
+	ok(a.lamp and b.lamp and g.team_chars(0).any(func(c: Character) -> bool: return c.lamp), "手电都开着")
+	Net.say("lamp")
+	ok(await until(func() -> bool: return not a.lamp and b.lamp, 8), "一号关了手电")
+	await wait(0.5)
 	var cap: Character = g.job.captive
 	Net.say("tool")
 	ok(await until(func() -> bool: return g.gear.charges.size() == 1, 10), "一号放下炸药")
@@ -1279,8 +1286,16 @@ func _exp_client2(g: NetGame) -> void:
 
 func _exp_client4(g: NetGame) -> void:
 	var cap: Character = g.xs.the_captive()
-	ok(g.xs.kind == "rescue" and cap != null and cap.bound and g.xs.intel == "nades" and not cap in g.team_chars(1), "看到被俘的人")
+	ok(g.xs.kind == "rescue" and cap != null and cap.bound and g.xs.intel == "night" and not cap in g.team_chars(1), "看到被俘的人")
 	ok(g.xs.goals().any(func(q: Array) -> bool: return q[1] == "被俘的人") and g.xs.tools.size() == 3, "目标和三样道具")
+	ok(g.find_children("*", "Night", false, false).size() == 1 or g.get_children().any(func(n: Node) -> bool: return n is Night), "天黑了")
+	ok(g.xs.down_max == 15.0 and g.xs.ladder == 3, "加码也知道")
+	ok(await until(func() -> bool: return heard("lamp"), 20), "关手电")
+	if A.id == "1":
+		await tap("lamp")
+	else:
+		var o: Array = g.chars.filter(func(c: Character) -> bool: return c.display_name == "一号")
+		ok(await until(func() -> bool: return not o[0].lamp and g.player.lamp, 6) and g.team_chars(0).any(func(c: Character) -> bool: return c.lamp), "看到一号的手电灭了，敌人的还亮着")
 	if A.id == "1":
 		ok(await until(func() -> bool: return heard("tool"), 30), "用道具")
 		await tap("tool_charge")
