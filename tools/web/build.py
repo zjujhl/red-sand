@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """拼出网页版的两种成品：网址版目录、单个 HTML 文件。
 
-用法：build.py 引擎目录（含 red-sand.js / red-sand.wasm.gz） 素材包目录 版本号 输出目录 [单文件输出路径]
+用法：build.py 引擎目录（含 red-sand.js / red-sand.wasm.gz） 素材包目录 版本号 输出目录 [单文件的素材包目录 单文件输出路径]
 """
 import base64, gzip, hashlib, json, lzma, os, re, shutil, sys
 
@@ -22,16 +22,17 @@ def shrink(gz):
 
 def main():
     engine, packs, version, out = sys.argv[1:5]
-    single = sys.argv[5] if len(sys.argv) > 5 else None
+    full, single = sys.argv[5:7] if len(sys.argv) > 6 else (None, None)
     read = lambda *p: open(os.path.join(*p), encoding='utf-8').read()
     raw = lambda *p: open(os.path.join(*p), 'rb').read()
     index = json.load(open(os.path.join(packs, 'index.json')))
+    index1 = json.load(open(os.path.join(full, 'index.json'))) if single else None
     wasm, size = shrink(raw(engine, 'red-sand.wasm.gz'))
     name = 'engine-%s.bin' % hashlib.sha256(wasm).hexdigest()[:10]
     cfg = dict(version=version, engine={'f': name, 'n': len(wasm), 'raw': size}, **index,
                worker=read(SRC, 'worker.js'), bc=base64.b64encode(raw(SRC, 'bc.wasm')).decode(), lz=base64.b64encode(raw(SRC, 'lz.wasm')).decode())
     whole = lambda p: p['n'] + p.get('x', {'n': 0})['n']
-    files = [y['f'] for x in index['packs'].values() for y in (x, x.get('x')) if y]
+    files = lambda i: [y['f'] for x in i['packs'].values() for y in (x, x.get('x')) if y]
     safe = lambda s: s.replace('</script', '<\\/script').replace('<!--', '<\\!--')
     shell = read(SRC, 'shell.html')
     total = {m: (sum(whole(index['packs'][g]) for g in ['base'] + l) + len(wasm)) / 1048576 for m, l in index['maps'].items()}
@@ -50,7 +51,7 @@ def main():
                 f.write(s.encode())
             elif s == 'PACKS':
                 if kv.get('single'):
-                    for n, b in [(name, wasm)] + [(x, raw(packs, x)) for x in files]:
+                    for n, b in [(name, wasm)] + [(x, raw(full, x)) for x in files(index1)]:
                         f.write(b'<script type="text/plain" data-pack="%s">' % n.encode() + base64.b64encode(b) + b'</script>\n')
             else:
                 f.write(parts[s].encode())
@@ -59,13 +60,13 @@ def main():
     with open(os.path.join(out, 'index.html'), 'wb') as f:
         page(f, root='data/')
     open(os.path.join(out, 'data', name), 'wb').write(wasm)
-    for x in files:
+    for x in files(index):
         shutil.copyfile(os.path.join(packs, x), os.path.join(out, 'data', x))
     shutil.copyfile(os.path.join(ROOT, 'web', 'og.jpg'), os.path.join(out, 'og.jpg'))
     print('网址版 %.1f MB' % (sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs) / 1e6))
     if single:
         with open(single, 'wb') as f:
-            page(f, single=True, root='')
+            page(f, single=True, root='', **index1)
         print('单文件版 %.1f MB' % (os.path.getsize(single) / 1e6))
 
 

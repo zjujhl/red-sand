@@ -6,9 +6,10 @@
 
 其余数据用 LZMA（tools/web/lz.c 解压）。
 
-用法：pack.py 导出.pck 素材清单.json 输出目录
+用法：pack.py 导出.pck 素材清单.json 输出目录 [--full]
+--full 给单文件版用：声音保持原样。
 """
-import collections, ctypes, hashlib, io, json, lzma, os, re, struct, sys, threading
+import collections, ctypes, hashlib, io, json, lzma, os, re, struct, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -136,6 +137,13 @@ def pack7(raw):
     return lzma.compress(raw, format=lzma.FORMAT_ALONE, filters=[{'id': lzma.FILTER_LZMA1, 'preset': 9 | lzma.PRESET_EXTREME, 'dict_size': 1 << 26, 'pb': 2, 'nice_len': 273}])
 
 
+def sound(raw):
+    """WAV 转高码率 Vorbis；本来就是 Vorbis 的不动。四分之一秒以内的短声也不动：省不了多少，浏览器解码还会少掉末尾 3 毫秒"""
+    if raw[:4] != b'RIFF' or len(raw) < 24000:
+        return raw
+    return subprocess.run(['oggenc', '-Q', '-q', '8', '-s', '1', '-o', '-', '-'], input=raw, stdout=subprocess.PIPE, check=True).stdout
+
+
 def steady(name):
     """很少变动的素材。脚本、场景、工程设置等每版都变的另存一个小文件，更新时只需重下它"""
     return name.startswith(('.godot/imported/', 'assets/')) and not name.endswith(('.import', '.remap'))
@@ -153,6 +161,7 @@ def seal(meta, raw, body, bodies):
 
 def main():
     pck, trace, out = sys.argv[1:4]
+    full = '--full' in sys.argv[4:]
     cache = os.path.join(ROOT, 'build', 'webp')
     os.makedirs(cache, exist_ok=True)
     os.makedirs(out, exist_ok=True)
@@ -184,6 +193,7 @@ def main():
                 s = used.get(n[:-7], set())
                 sounds['-'.join(sorted(s)) if s and len(s) < len(maps) else 'base'].append(n[:-7])
     raw = lambda w: open(os.path.join(ROOT, w), 'rb').read()
+    voice = lambda w: raw(w) if full else cached(cache, 'v2.ogg', raw(w), sound)
     plan = {}
     with ThreadPoolExecutor(os.cpu_count()) as ex:
         for g, l in groups.items():
@@ -208,7 +218,7 @@ def main():
                 rest.append(front[last:x['o']])
                 last = x['o'] + x['z']
             rest = b''.join(rest) + front[last:]
-            snd = [(os.path.basename(w)[:-4], ex.submit(raw, w)) for w in sounds.get(g, [])]
+            snd = [(os.path.basename(w)[:-4], ex.submit(voice, w)) for w in sounds.get(g, [])]
             plan[g] = len(blob), len(front), tail, len(rest), holes, [j for _, _, j in tex], ex.submit(cached, cache, 'lz', rest, pack7), snd
         for g, (total, size, tail, raw_n, holes, jobs, body, snd) in plan.items():
             bodies = []
