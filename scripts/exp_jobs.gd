@@ -96,16 +96,24 @@ func _ambush() -> void:
 ## 通讯员出发前躲在哪：对面营地里，别处最难远远看见的地方
 func _hideout() -> Vector3:
 	var home: Array[Vector3] = g.map.spawns(1)
-	var l: Array = home + g.dm_points.filter(func(p: Vector3) -> bool: return g._way(p, home[0]) < 15.0)
-	var best := []
-	for p: Vector3 in l:
-		var s := randf() * 1.5 + (0.0 if g.dark(p) else 30.0)
-		for q in g.dm_points:
-			s += int(q.distance_to(p) > 14.0 and g._clear(q + Vector3.UP * 1.6, p + Vector3.UP * 1.4))
-		best.append([s, p])
-	best.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
-	best = best.slice(0, 3).filter(func(q: Array) -> bool: return q[0] < best[0][0] + 6.0)
-	return best.pick_random()[1]
+	var out := []                            # 至多三处，彼此隔开；第二处放宽些，免得每次都在一个地方
+	for reach: float in [15.0, 26.0]:        # 近处只有一处够隐蔽，就再往外找
+		var best := []
+		for p: Vector3 in home + g.dm_points.filter(func(q: Vector3) -> bool: return g._way(q, home[0]) < reach):
+			var s := randf() * 1.5 + (0.0 if g.dark(p) else 30.0)
+			for q in g.dm_points:
+				s += int(q.distance_to(p) > 14.0 and g._clear(q + Vector3.UP * 1.6, p + Vector3.UP * 1.4))
+			best.append([s, p])
+		best.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		out = []
+		for q: Array in best:
+			if out.is_empty() or q[0] < (30.0 if out.size() == 1 else best[0][0] + 6.0) and out.all(func(o: Array) -> bool: return o[1].distance_to(q[1]) > 3.0):
+				out.append(q)
+			if out.size() == 3:
+				break
+		if out.size() > 1:
+			break
+	return out.pick_random()[1]
 
 ## 通讯员离终点还有多远
 func _left() -> float:
