@@ -55,7 +55,7 @@ static func _torch(m: GameMap) -> SpotLight3D:
 	l.spot_angle_attenuation = 0.8
 	l.light_cull_mask &= ~WeaponModel.FP_LAYER
 	l.shadow_caster_mask &= ~WeaponModel.FP_LAYER
-	l.shadow_enabled = Settings.quality >= 1
+	l.shadow_enabled = true
 	l.shadow_bias = 0.06
 	l.light_volumetric_fog_energy = 0.7
 	return l
@@ -64,6 +64,8 @@ func _process(_dt: float) -> void:
 	if game == null or not is_instance_valid(pc):
 		return
 	_mine.visible = pc.c.alive and pc.c.lamp and pc.cam.current
+	_mine.shadow_enabled = Settings.quality >= 2        # 光源就在眼睛旁边，影子几乎看不见，画质低就省掉
+	var most := clampi(Settings.quality + (0 if Web.on else 1), 1, LIGHTS)
 	var eye := pc.cam.global_position
 	var l: Array[Character] = []
 	for c in game.chars:
@@ -85,9 +87,8 @@ func _process(_dt: float) -> void:
 	l.sort_custom(func(a: Character, b: Character) -> bool: return a.global_position.distance_squared_to(eye) < b.global_position.distance_squared_to(eye))
 	for i in LIGHTS:
 		var o := _others[i]
-		o.visible = i < l.size() and l[i].global_position.distance_to(eye) < REACH
+		o.visible = i < mini(most, l.size()) and l[i].global_position.distance_to(eye) < REACH
 		if o.visible:
-			o.shadow_enabled = _mine.shadow_enabled
 			o.global_position = _lens(l[i])
 			o.basis = Basis.from_euler(Vector3(l[i].pitch, l[i].yaw, 0))
 
