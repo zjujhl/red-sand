@@ -18,6 +18,7 @@ func _ready() -> void:
 		if kv[0] == "map": Settings.map_id = kv[1]
 		if kv[0] == "cams": cams = kv[1]
 		if kv[0] == "only": only = kv[1].split(",")
+		if kv[0] == "flat": get_viewport().disable_3d = true         # 只看界面，快很多
 		if kv[0] == "qual": qual = int(kv[1])
 		if kv[0] == "aa": aa = int(kv[1])
 		if kv[0] == "wait": hold = int(kv[1])
@@ -669,6 +670,9 @@ func _exp_kinds(run: Expedition, kinds: Array) -> void:
 				if f.global_position.distance_to(p) < 6.0:
 					f.global_position.y -= 30.0
 			Input.action_press("use")
+		elif k == "hold":
+			g.wave = g.waves.size() - 1
+			g.next_wave = 11.9
 		elif k == "ambush":
 			g.job.gone = true
 			g.chief.global_position = g.player.global_position + g.player.aim_dir() * Vector3(1, 0, 1) * 7.0

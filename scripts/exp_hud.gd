@@ -6,6 +6,7 @@ var g: Game
 var x: ExpState
 var pc: PlayerControl
 var font: Font
+var _put: Array = []         # 这一帧贴在画面边上的标记
 var _ban := {}               # 队员阵亡的大字 {t, name, how}
 
 func setup(game: Game, p: PlayerControl) -> void:
@@ -173,6 +174,7 @@ func _fit(s: String, sz: int, w: float) -> String:
 
 ## 地图上的目标：离得远也看得见，出了画面就贴在边上
 func _marks() -> void:
+	_put.clear()
 	var cam := pc.cam
 	var smoke := g.in_smoke(cam.global_position) > 0.5
 	var ch := x.the_chief()
@@ -207,7 +209,7 @@ func _mark(at: Vector3, s: String, col: Color, edge := true) -> void:
 	if absf(z) < 0.05:                      # 正好在镜头平面上，投影没有意义
 		at += cam.global_basis.z * 0.1
 	var p := cam.unproject_position(at)
-	var r := Rect2(Vector2(270, 130), size - Vector2(540, 330))
+	var r := Rect2(Vector2(270, 130), size - Vector2(540, 395))      # 下面留给提示文字
 	var out := cam.is_position_behind(at) or not r.has_point(p)
 	if out:
 		if not edge:
@@ -220,6 +222,9 @@ func _mark(at: Vector3, s: String, col: Color, edge := true) -> void:
 				dir.y = r.size.y
 		var k := minf(r.size.x * 0.5 / maxf(absf(dir.x), 0.01), r.size.y * 0.5 / maxf(absf(dir.y), 0.01))
 		p = m + dir * k
+		while _put.any(func(q: Vector2) -> bool: return absf(q.x - p.x) < 74.0 and absf(q.y - p.y) < 44.0) and p.x < r.end.x:
+			p.x += 12.0                     # 贴边的几个别叠在一起
+		_put.append(p)
 	var a := 0.55 if (p - size * 0.5).length() < 110.0 else 0.95      # 别挡住准星
 	draw_circle(p, 5.0, Color(0, 0, 0, 0.6 * a))
 	draw_circle(p, 3.6, Color(col, a))
@@ -272,8 +277,8 @@ func _keys() -> void:
 		l.append(["use", "救人、拆弹、拿东西"])
 	var y := size.y * 0.5 - l.size() * 12.0
 	for q: Array in l:
-		_text(Vector2(size.x - 24, y), q[1], 15, Color(UiKit.TEXT, 0.62), 2)
-		_text(Vector2(size.x - 32 - _w(q[1], 15), y), "[%s]" % Settings.key(q[0]), 15, Color(UiKit.ACC, 0.8), 2)
+		_text(Vector2(size.x - 24, y), q[1], 16, Color(UiKit.TEXT, 0.62), 2)
+		_text(Vector2(size.x - 32 - _w(q[1], 16), y), "[%s]" % Settings.key(q[0]), 16, Color(UiKit.ACC, 0.8), 2)
 		y += 24
 
 func _brief() -> void:

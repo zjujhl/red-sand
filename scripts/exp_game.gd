@@ -925,10 +925,12 @@ func can_buy(_c: Character) -> bool:
 	return false
 
 func order(c: Character, i: int) -> void:
-	if not c.alive or state not in [State.LIVE, State.FREEZE] or clock < c.get_meta("order_cd", 0.0):
+	if not c.alive or state not in [State.LIVE, State.FREEZE]:
 		return
-	if i >= 10:
+	if i >= 10:                            # 道具自己记冷却，刚喊完话也能马上用
 		gear.use(c, i - 10)
+		return
+	if clock < c.get_meta("order_cd", 0.0):
 		return
 	if i == 2:
 		return

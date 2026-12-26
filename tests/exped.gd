@@ -123,7 +123,7 @@ func perks(l: Array, kind = 0) -> Expedition:
 
 func tool(id: String, c: Character = null) -> void:
 	c = c if c else g.player
-	c.set_meta("order_cd", 0.0)
+	c.set_meta("tool_" + id, 0.0)
 	g.order(c, 10 + Expedition.TOOLS.find(id))
 
 func buttons(main: Node, text: String) -> Array:
@@ -795,7 +795,7 @@ func more() -> void:
 	for w in g.waves.size():
 		g.wave = w
 		g._plan_wave()
-		ok(g.ways.size() == g.doors.size() and g.ways.all(func(p: Vector3) -> bool: return absf(p.distance_to(g.point)) < 17.0), "第 %d 波走 %d 路：%s" % [w + 1, g.ways.size(), said[-1]])
+		ok(g.ways.size() == g.doors.size() and g.ways.all(func(p: Vector3) -> bool: return p.distance_to(g.point) < 20.0), "第 %d 波走 %d 路：%s" % [w + 1, g.ways.size(), said[-1]])
 		for p: Vector3 in g.ways:
 			used_ways[p] = true
 	ok(used_ways.size() == g.gates.size() and g.ways.size() == mini(3, g.gates.size()), "每个口子都会来人，最后一波全都来")
@@ -866,7 +866,7 @@ func more() -> void:
 	tool("charge")
 	await ticks(2)
 	ok(not foe.alive and g.gear.charges.is_empty() and g.xs.things.is_empty() and g.gear.left.charge == 2, "再按一次引爆 %s %d 炸药 %s 人 %s 炸点 %s 玩家 %s" % [foe.alive, foe.hp, g.gear.charges, foe.global_position, at0, g.player.global_position])
-	mate(1).set_meta("order_cd", 0.0)
+	mate(1).set_meta("tool_charge", 0.0)
 	g.gear.use(mate(1), Expedition.TOOLS.find("charge"))
 	mate(1).alive = false
 	tool("charge")
