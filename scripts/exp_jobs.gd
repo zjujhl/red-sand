@@ -271,10 +271,13 @@ func _rescue_tick(dt: float) -> void:
 
 func _hq() -> void:
 	g._setup_raid()
-	g.chief.display_name = "指挥官"
-	g.chief.hp = 200
-	g._tell_name(g.chief)
+	g.foes.make(g.chief, g.run.boss)
 	g._guards(g.zone, g._n(2), [g.chief.global_position])
+	for i in g.run.cuts.count("guards") * 2:          # 前几关打掉的护卫
+		var l := g.team_chars(0).filter(func(c: Character) -> bool: return c != g.chief)
+		if l.size() > 3:
+			g._bench(l.pick_random())
+	g.chief_known = "where" in g.run.cuts
 	g.set_exit([g.chief.global_position])
 
 func _hq_tick(dt: float) -> void:
@@ -282,9 +285,9 @@ func _hq_tick(dt: float) -> void:
 		g.trickle(dt, 40.0, 2.0)
 		if not g.chief.alive:
 			g.raise_alarm(g.chief.global_position)
-			g.open_exit("指挥官已击毙", "赶到撤离点", ExpGame.LEAVE_TIME)
+			g.open_exit("%s已击毙" % Expedition.BOSSES[g.run.boss].name, "赶到撤离点", ExpGame.LEAVE_TIME)
 			g._more = 6.0
 		elif g.time_left <= 0.0:
-			g._finish(false, "指挥官跑了")
+			g._finish(false, "%s跑了" % Expedition.BOSSES[g.run.boss].name)
 		return
 	g.pull_out(dt, 13.0, 3.0)

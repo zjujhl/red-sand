@@ -105,6 +105,9 @@ func _drop(kind: String, p: Vector3) -> void:
 
 ## 标出看得见的敌人：队员里有人能打到才算
 func _sync(c: Character) -> bool:
+	if g.team_chars(1).all(func(b: Character) -> bool: return b.is_player):
+		g.tell("身边没有能同时开枪的队员", c)
+		return false
 	var l := []
 	for e in g.team_chars(0):
 		var d := (e.chest_pos() - c.eye()).normalized().dot(c.aim_dir())

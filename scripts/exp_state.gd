@@ -3,7 +3,7 @@ extends RefCounted
 ## 远征一关里界面与预测需要知道的一切。单机和房主从 ExpGame 取（pull），变了就发给其他人；
 ## 加入者收到后（unpack）自己接着倒计时。HUD、雷达只读这里，所以各台机器看到的一样。
 
-const SEND := ["kind", "stage", "zone", "point", "exit_pos", "phase", "alarmed", "chief_known", "chief", "wave", "waves", "cap", "exit_t", "leaving", "tools", "perks", "squad", "downed", "rings", "ready", "intel", "things", "uses", "got", "ends", "gone", "captive", "sync_t"]
+const SEND := ["kind", "stage", "zone", "point", "exit_pos", "phase", "alarmed", "chief_known", "chief", "wave", "waves", "cap", "exit_t", "leaving", "tools", "perks", "squad", "downed", "rings", "ready", "intel", "things", "uses", "got", "ends", "gone", "captive", "sync_t", "call", "lasers", "boss", "boss_k", "bare", "from", "foes", "cuts"]
 
 var g: Game
 var ready := false
@@ -30,6 +30,14 @@ var ends: Array = []             # 死守：下一波从哪来；伏击：通讯
 var gone := false                # 通讯员出发了
 var captive := -1                # 还绑着的人
 var sync_t := 0.0                # 同步开火：还等几秒
+var call: Array = []             # 通讯兵正在呼叫增援：[角色编号, 已喊几秒]
+var lasers: Array = []           # 猎手的激光：[[猎手, 照着谁]]
+var boss := ""                   # 最后一关的指挥官
+var boss_k := 0.0                # 他还剩几成血
+var bare := false                # 屠夫的重甲没了
+var from := Vector3.INF          # 小队从哪进来
+var foes: Array = []             # 这一关有哪几种特殊敌人
+var cuts := ""                   # 指挥官被削弱成什么样
 var perks: Array = []
 var squad: Array = []            # [代号, 兵种, 角色编号（没有为 -1）, 0 在场 1 倒下 2 没了 3 打赢后抬了回来, 玩家名（机器人为空）, 带伤]
 var downed: Array = []           # [角色编号, 位置, 还剩几秒, 已救几秒, 正在救他的角色编号（没有为 -1）]
@@ -72,6 +80,14 @@ func pull(e: ExpGame) -> void:
 	sync_t = e.gear.mark_t
 	ends = [e.job.path[-1]] if e.kind == "ambush" else e.ways
 	uses = e.job.uses.map(func(u: Dictionary) -> Array: return [u.pos, u.text, u.need, u.k, u.by.cid if u.by else -1])
+	call = [e.foes.radio.cid, e.foes.calling] if e.foes.calling >= 0.0 and e.foes.radio else []
+	lasers = e.foes.lasers()
+	boss = e.foes.boss
+	boss_k = e.foes.boss_k()
+	bare = e.foes.bare
+	from = e.start if e.kind != "hold" else Vector3.INF
+	foes = e.run.now.get("foes", [])
+	cuts = e.run.cuts_text()
 	perks = e.run.perks
 	rings = e._rings
 	downed.clear()
@@ -100,7 +116,11 @@ func pack() -> Array:
 	var out := []
 	for k: String in SEND:
 		var v: Variant = get(k)
-		if v is float:
+		if k == "boss_k":
+			v = snappedf(v, 0.02)
+		elif k == "call" and not v.is_empty():
+			v = [v[0], snappedf(v[1], 0.5)]
+		elif v is float:
 			v = snappedf(v, 0.5)
 		elif k == "downed":
 			v = v.map(func(d: Array) -> Array: return [d[0], d[1], ceilf(d[2]), snappedf(d[3], 0.5), d[4]])
@@ -164,10 +184,76 @@ func tick(dt: float) -> void:
 	for u: Array in uses:
 		u[3] = clampf(u[3] + (dt if u[4] >= 0 else -dt), 0.0, u[2])
 	sync_t = maxf(sync_t - dt, 0.0)
+	if not call.is_empty():
+		call[1] = minf(call[1] + dt, ExpFoes.CALL_T)
 	if leaving:
 		exit_t = maxf(exit_t - dt, 0.0)
 
 # ---------- 两边都用 ----------
+
+## 猎手的激光：从枪口沿瞄准方向一直照到墙上
+var _beams := {}
+func draw_lasers() -> void:
+	var live := {}
+	for l: Array in lasers:
+		var c := who(l[0])
+		if c == null or not c.alive:
+			continue
+		live[c.cid] = true
+		if not _beams.has(c.cid):
+			_beams[c.cid] = _beam()
+		var from_ := c.model.muzzle_world()
+		var h := g._world_ray(c.eye(), c.eye() + c.aim_dir() * 120.0)
+		var to: Vector3 = c.eye() + c.aim_dir() * 120.0 if h.is_empty() else h.position
+		var t := who(l[1])
+		if t and t.alive:                     # 照在人身上就停在那里
+			var near := Geometry3D.get_closest_point_to_segment(t.chest_pos(), c.eye(), to)
+			if near.distance_to(t.chest_pos()) < 0.3:
+				to = near
+		var n: Node3D = _beams[c.cid]
+		n.visible = true
+		var d := to - from_
+		n.global_transform = Transform3D(Basis.looking_at(d.normalized(), Vector3.UP if absf(d.normalized().y) < 0.98 else Vector3.RIGHT), from_)
+		n.get_node("line").scale = Vector3(1, 1, d.length())
+		n.get_node("line").position = Vector3(0, 0, -d.length() * 0.5)
+		n.get_node("dot").position = Vector3(0, 0, -d.length() + 0.02)
+	for id: int in _beams:
+		if not live.has(id):
+			_beams[id].visible = false
+	if bare and the_chief() and the_chief().model.kit:
+		the_chief().model.kit.shed()
+
+func _beam() -> Node3D:
+	var n := Node3D.new()
+	n.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = Color(1.0, 0.08, 0.05, 0.75)
+	for q: Array in [["line", BoxMesh.new()], ["dot", SphereMesh.new()]]:
+		var m := MeshInstance3D.new()
+		m.name = q[0]
+		if q[1] is BoxMesh:
+			q[1].size = Vector3(0.014, 0.014, 1.0)
+		else:
+			q[1].radius = 0.045
+			q[1].height = 0.09
+			q[1].radial_segments = 12
+			q[1].rings = 6
+		q[1].material = mat
+		m.mesh = q[1]
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		n.add_child(m)
+	g.add_child(n)
+	return n
+
+## 有没有猎手正瞄着我
+func aimed_at(cid: int) -> Character:
+	for l: Array in lasers:
+		if l[1] == cid:
+			return who(l[0])
+	return null
 
 ## 地上的圈：据点、撤离点的范围
 func draw_rings() -> void:

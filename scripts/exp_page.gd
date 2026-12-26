@@ -55,6 +55,7 @@ func show_start(keep := false) -> void:
 	v.add_child(m._spacer(2))
 	_gun_row(v)
 	m._row(v, "难度", m._choice(Expedition.DIFFS, run.diff, func(i: int) -> void: run.diff = i))
+	_boss_line(v)
 	_line(v, "第 1 关  挑一条路", 21, UiKit.TEXT)
 	v.add_child(_road_row(run.cards, func(i: int) -> void: run.choose(i, true), run.cards.find(run.cards.filter(func(c: Dictionary) -> bool: return c.kind == run.now.kind)[0])))
 	m._start_button(v, "出发", func() -> void: m.exp_requested.emit(run))
@@ -62,6 +63,21 @@ func show_start(keep := false) -> void:
 
 func _gun_row(v: VBoxContainer) -> void:
 	m._row(v, "你的武器" if not Net.active() else "队长的武器", m._choice(Expedition.GUNS.map(func(g: String) -> String: return Weapons.d(g).name.get_slice(" ", 0)), Expedition.GUNS.find(run.gun), func(i: int) -> void: run.gun = Expedition.GUNS[i]))
+
+## 最后要对付谁、已经怎么削弱了他
+func _boss_line(v: Container) -> void:
+	var b: Dictionary = Expedition.BOSSES[run.boss]
+	_line(v, "最后一关的指挥官是%s：%s" % [b.name, b.text], 17, UiKit.BAD)
+	if not run.cuts.is_empty():
+		_line(v, "已经做到：" + run.cuts_text(), 17, UiKit.GOOD)
+
+func _foe_lines(c: Dictionary) -> Array:
+	var out := []
+	if not c.get("foes", []).is_empty():
+		out.append(["特殊敌人：" + "、".join(c.foes.map(func(f: String) -> String: return Expedition.FOES[f].name)), UiKit.BAD])
+	if c.get("cut", "") != "":
+		out.append(["打赢后%s：%s" % [Expedition.BOSSES[run.boss].name, run.cut_text(c.cut)], UiKit.ACC])
+	return out
 
 ## 路线卡，左右两张
 func _road_row(cards: Array, picked: Callable, cur := 0) -> Control:
@@ -76,7 +92,7 @@ func _road_row(cards: Array, picked: Callable, cur := 0) -> Control:
 		b.toggle_mode = true
 		b.button_pressed = i == cur
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(0, (168 if net and Net.lobby.get("started", false) else 142) if cards.size() > 1 else 96)
+		b.custom_minimum_size = Vector2(0, (214 if net and Net.lobby.get("started", false) else 188) if cards.size() > 1 else 118)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		b.clip_contents = true
@@ -93,7 +109,7 @@ func _road_row(cards: Array, picked: Callable, cur := 0) -> Control:
 		top.add_child(nm)
 		top.add_child(UiKit.label(Expedition.map_name(c.map), 16, UiKit.TEXT))
 		var goal: String = k.goal if c.get("who", "") == "" else "把 %s 救回来" % c.who
-		for l: Array in [[goal, UiKit.TEXT], [("情报：" + tip.name + ("。" + tip.text if cards.size() < 2 else "")) if c.intel != "" else "情报：没有异常", UiKit.BAD if tip.risk else (UiKit.GOOD if c.intel != "" else UiKit.DIM)], ["奖励：" + Expedition.gift_text(c.gifts) if not c.gifts.is_empty() else k.text, UiKit.GOOD if not c.gifts.is_empty() else UiKit.DIM]]:
+		for l: Array in [[goal, UiKit.TEXT], [("情报：" + tip.name + ("。" + tip.text if cards.size() < 2 else "")) if c.intel != "" else "情报：没有异常", UiKit.BAD if tip.risk else (UiKit.GOOD if c.intel != "" else UiKit.DIM)], ["奖励：" + Expedition.gift_text(c.gifts) if not c.gifts.is_empty() else k.text, UiKit.GOOD if not c.gifts.is_empty() else UiKit.DIM]] + _foe_lines(c):
 			var t := UiKit.label(l[0], 16, l[1])
 			t.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 			box.add_child(t)
@@ -101,7 +117,7 @@ func _road_row(cards: Array, picked: Callable, cur := 0) -> Control:
 		who.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		box.add_child(who)
 		b.set_meta("who", who)
-		b.tooltip_text = k.text + ("\n情报：" + tip.text if tip.text != "" else "") + "".join(c.gifts.filter(func(q: String) -> bool: return q != "").map(func(q: String) -> String: return "\n%s：%s" % [Expedition.GIFTS[q].name, Expedition.GIFTS[q].text]))
+		b.tooltip_text = k.text + "".join(c.get("foes", []).map(func(f: String) -> String: return "\n%s：%s" % [Expedition.FOES[f].name, Expedition.FOES[f].text])) + ("\n情报：" + tip.text if tip.text != "" else "") + "".join(c.gifts.filter(func(q: String) -> bool: return q != "").map(func(q: String) -> String: return "\n%s：%s" % [Expedition.GIFTS[q].name, Expedition.GIFTS[q].text]))
 		b.pressed.connect(func() -> void:
 			Sfx.ui("ui_click", -8.0)
 			for q: Button in _roads:
@@ -232,6 +248,7 @@ func show_result(r: Expedition, online := false) -> void:
 		_line(v, "挑一样强化" if not net else "投票挑一样强化", 19, UiKit.TEXT)
 	for p: String in offers:
 		v.add_child(_card(p))
+	_boss_line(v)
 	_line(v, ("最后一关" if run.cards.size() < 2 else ("挑一条路" if not net else "投票选一条路")), 19, UiKit.TEXT)
 	v.add_child(_road_row(run.cards, func(i: int) -> void:
 		if net:
