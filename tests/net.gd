@@ -936,6 +936,7 @@ func _exp_host() -> void:
 
 func _now(run: Expedition, kind: String, m: String, intel := "") -> void:
 	run.now = {kind = kind, map = m, intel = intel, gifts = ["perk"]}
+	run.cards = []                        # 指定了任务，开打时不再按投票挑路
 	Net.share_run()
 	Net.push_lobby()
 
