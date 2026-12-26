@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""把 Godot 导出的 PCK 拆成网页用的小包：公共包 + 各地图包。
+"""把 Godot 导出的 PCK 拆成网页用的小包：公共包 + 各地图包 + 进游戏后才下的高清包。
 
 显卡压缩贴图（BC1/BC5/BC7）体积大又压不动，所以包里只放高质量 WebP，
 由浏览器在载入时重新压成同样的格式、填回原来的位置（web/src/loader.js）。
 
-其余数据用 LZMA（tools/web/lz.c 解压）。
+人物、武器的 2048 贴图和材质的粗糙度贴图，首包里先放一半尺寸的；原尺寸的另装成 hi-* 小包，
+进游戏后在后台下载、原地换上（scripts/web.gd）。其余数据用 LZMA（tools/web/lz.c 解压）。
 
 用法：pack.py 导出.pck 素材清单.json 输出目录 [--full]
---full 给单文件版用：声音保持原样。
+--full 给单文件版用：一开始就是原尺寸贴图和原样的声音，没有后台部分。
 """
 import collections, ctypes, hashlib, io, json, lzma, os, re, struct, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +21,7 @@ BLOCK = {17: 8, 21: 16, 22: 16}                 # Image.Format -> 每 4x4 块的
 KIND = {17: 1, 21: 5, 22: 7}
 HEAD = 128
 QUALITY = {'color': 85, 'normal': 82, 'packed': 78}
+LATER = 24 << 20                                # 高清包每个还原后不超过这么大，搬进引擎时不至于卡一下
 
 
 def read_pck(path):
@@ -93,6 +95,21 @@ def webp(src, w, h, fmt, cache):
             t.write(o.getvalue())
         os.replace(tmp, f)
     return planes, open(f, 'rb').read()
+
+
+def halved(src, data):
+    """去掉最大一级的贴图；不适合先放小图的返回 None"""
+    t = ctex(data)
+    if not t or t[2] < 4 or not (src.startswith(('assets/characters/', 'assets/weapons/')) and t[0] >= 2048 or re.search(r'maps/mat/.*_o\.jpg$', src)):
+        return None
+    w, h, mips, fmt = t
+    if w % 8 or h % 8:                              # 显卡压缩贴图的边长必须是 4 的倍数
+        return None
+    skip = ((w + 3) // 4) * ((h + 3) // 4) * BLOCK[fmt]
+    head = bytearray(data[:52])
+    struct.pack_into('<II', head, 8, w // 2, h // 2)
+    struct.pack_into('<HHI', head, 40, w // 2, h // 2, mips - 2)
+    return bytes(head) + data[52 + skip:]
 
 
 def loosen(data):
@@ -177,21 +194,37 @@ def main():
         if name.endswith('.import'):
             for d in re.findall(r'^path[.\w]*="res://([^"]+)"', data.decode(), re.M):
                 dest[d] = name[:-7]
-    groups = collections.defaultdict(list)
+    groups, later, up = collections.defaultdict(list), collections.defaultdict(list), {}
     for name, data in files:
         src = dest.get(name, name[:-7] if name.endswith('.import') else name)
         s = used.get(src, set())
         if name.endswith('.import') or not s or len(s) == len(maps):
             s = set()                                  # .import 很小，全放公共包，ResourceLoader.exists 才不会误报
-        groups['-'.join(sorted(s)) or 'base'].append((name, loosen(data), src))
+        g = '-'.join(sorted(s)) or 'base'
+        small = halved(src, data) if name.endswith('.ctex') and not full else None
+        if small:
+            later[g].append((name, data, src))
+        groups[g].append((name, small or loosen(data), src))
     # 声音单独打包，网页声音引擎直接解码，不进引擎
-    index = {'packs': {}, 'maps': {m: [] for m in maps}}
+    index = {'packs': {}, 'maps': {m: [] for m in maps}, 'later': {}}
     sounds = collections.defaultdict(list)
     for l in groups.values():
         for n, _, _ in l:
             if n.endswith(('.wav.import', '.ogg.import')):
                 s = used.get(n[:-7], set())
                 sounds['-'.join(sorted(s)) if s and len(s) < len(maps) else 'base'].append(n[:-7])
+    late = lambda x: (0 if 'arms_' in x[2] else 1 if '/weapons/' in x[2] else 2, x[2])      # 先换离镜头最近的
+    for g, l in later.items():
+        part, size, names = [], 0, index['later'].setdefault(g, [])
+        for x in sorted(l, key=late) + [None]:
+            if part and (x is None or size + len(x[1]) > LATER):
+                n = 'hi-%s-%s' % (g, chr(97 + len(names)))
+                names.append(n)
+                groups[n], part, size = part, [], 0
+                up[n] = [[s, f] for f, _, s in groups[n]]
+            if x:
+                part.append(x)
+                size += len(x[1])
     raw = lambda w: open(os.path.join(ROOT, w), 'rb').read()
     voice = lambda w: raw(w) if full else cached(cache, 'v2.ogg', raw(w), sound)
     plan = {}
@@ -234,17 +267,20 @@ def main():
                 open(os.path.join(out, f), 'wb').write(b)
                 return f
             index['packs'][g] = {'f': save(g, data), 'n': len(data), 't': sum(x['z'] for x in holes)}
+            if g in up:
+                index['packs'][g]['up'] = up[g]
             if tail:
                 more = seal({'size': len(tail), 'tex': [], 'wav': []}, len(tail), pack7(tail), [])
                 index['packs'][g]['x'] = {'f': save(g + '-code', more), 'n': len(more), 't': len(tail) - HEAD}
                 print('%-14s 每版都变的部分 %.2f MB' % (g, len(more) / 1e6))
             print('%-14s 解开 %6.1f MB  下载 %5.1f MB（贴图 %.1f，声音 %.1f，其余 %.1f）' % (g, total / 1e6, len(data) / 1e6, sum(map(len, bodies)) / 1e6, sum(len(v) for _, v in wavs) / 1e6, len(body) / 1e6))
-            if g != 'base':
+            if g != 'base' and not g.startswith('hi-'):
                 for m in g.split('-'):
                     index['maps'][m].append(g)
     json.dump(index, open(os.path.join(out, 'index.json'), 'w'), separators=(',', ':'))
     for m, l in index['maps'].items():
-        print('首次进入 %s：%.1f MB' % (m, sum(whole(index['packs'][g]) for g in ['base'] + l) / 1e6))
+        hi = [h for g in ['base'] + l for h in index['later'].get(g, [])]
+        print('首次进入 %s：%.1f MB，进游戏后在后台再下 %.1f MB' % (m, sum(whole(index['packs'][g]) for g in ['base'] + l) / 1e6, sum(index['packs'][h]['n'] for h in hi) / 1e6))
     print('全部：%.1f MB' % (sum(map(whole, index['packs'].values())) / 1e6))
 
 

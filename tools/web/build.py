@@ -36,6 +36,8 @@ def main():
     safe = lambda s: s.replace('</script', '<\\/script').replace('<!--', '<\\!--')
     shell = read(SRC, 'shell.html')
     total = {m: (sum(whole(index['packs'][g]) for g in ['base'] + l) + len(wasm)) / 1048576 for m, l in index['maps'].items()}
+    more = {m: sum(index['packs'][h]['n'] for g in ['base'] + l for h in index['later'].get(g, [])) / 1048576 for m, l in index['maps'].items()}
+    up5 = lambda v: 5 * round(v / 5 + .4)
 
     def page(f, **kv):
         config = 'window.RS_CONFIG=' + json.dumps(dict(cfg, **kv), ensure_ascii=False, separators=(',', ':')) + ';'
@@ -44,7 +46,7 @@ def main():
         if kv.get('single'):
             parts['TIP'] = '单文件版，素材都在这个文件里，不需要联网。'
         else:
-            parts['TIP'] = '第一次打开约需下载 %d MB，之后会直接从浏览器缓存读取。' % (5 * round(max(total.values()) / 5 + .4))
+            parts['TIP'] = '第一次打开约需下载 %d MB，进游戏后还会在后台再下约 %d MB 更清晰的贴图；之后都直接从浏览器缓存读取。' % (up5(max(total.values())), up5(max(more.values())))
         # 逐段写出，避免在超长文本里做替换
         for i, s in enumerate(re.split(r'%([A-Z]+)%', shell)):
             if i % 2 == 0:

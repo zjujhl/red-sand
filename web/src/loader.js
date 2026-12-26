@@ -33,7 +33,8 @@ async function fromPage(f, got) {
 }
 
 const STALL = 20000;                             // 这么久没有收到任何数据，就断开重连
-async function fromNet(f, size, got) {
+const gentle = () => window.RS_RTC && RS_RTC.links.size;     // 正在联机：后台下载限到每秒 400 KB，别挤占对局的网络
+async function fromNet(f, size, got, back) {
 	let cache = null;
 	try { cache = await caches.open('red-sand'); const r = await cache.match(f); if (r) { const b = new Uint8Array(await r.arrayBuffer()); if (b.length === size) { got(size); return b; } } } catch (e) { /* 没有缓存功能 */ }
 	const out = new Uint8Array(size);
@@ -53,7 +54,8 @@ async function fromNet(f, size, got) {
 				const { done, value } = await rd.read();
 				if (done) break;
 				if (at + value.length > size) { at = 0; throw new Error('文件大小不对'); }
-				out.set(value, at); at += value.length; got(at); tries = 0; RS.slow = ''; alive();
+				out.set(value, at); at += value.length; got(at); tries = 0; if (!back) RS.slow = ''; alive();
+				if (back && gentle()) await new Promise((r) => setTimeout(r, value.length / 400));
 			}
 			if (at === size) break;
 			throw new Error('连接中断');
@@ -61,7 +63,7 @@ async function fromNet(f, size, got) {
 			if (e.stale) throw e;
 			const why = ctl.signal.aborted ? '网络长时间没有数据' : e.message;
 			if (tries >= 5) throw new Error('下载失败（' + why + '）。请检查网络后重试，已经下载的部分不会白费');
-			RS.slow = '网络不稳，正在重新连接…';
+			if (!back) RS.slow = '网络不稳，正在重新连接…';
 			await new Promise((r) => setTimeout(r, 600 * (tries + 1)));
 		} finally { clearTimeout(t); }
 	}
@@ -69,7 +71,7 @@ async function fromNet(f, size, got) {
 	return out;
 }
 const forget = async (f) => { try { await (await caches.open('red-sand')).delete(f); } catch (e) { /* 没有缓存功能 */ } };
-const get = (f, size, got) => (inline[f] ? fromPage(f, got) : fromNet(f, size, got));
+const get = (f, size, got, back) => (inline[f] ? fromPage(f, got) : fromNet(f, size, got, back));
 
 async function tidy() {                          // 清掉旧版本留下的缓存
 	try {
@@ -138,15 +140,15 @@ async function unpack(b, pool, got, tail) {
 const RS = window.RS = {
 	version: CFG.version, single: !!CFG.single, engine: null, done: {}, fail: {}, slow: '', times: {},
 	// 每个素材包的进度：[已下载, 总量, 已还原, 总量]；正在进行的任务，几张地图共用的包只做一次
-	prog: {}, job: {}, _pool: null, _using: 0,
+	prog: {}, job: {}, _pool: null, _using: 0, fresh: [], _late: null, _calm: false,
 	bring(names) { return Promise.all(names.filter((n) => !this.done[n]).map((n) => this.job[n] || (this.job[n] = this.one(n).finally(() => { delete this.job[n]; })))); },
 	pool() { return this._pool = this._pool || new Pool(Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1))); },
 	free() { if (!--this._using) { this._pool.close(); this._pool = null; } },
 	async one(n) {
-		const c = CFG.packs[n], x = c.x, p = this.prog[n] = [0, c.n + (x ? x.n : 0), 0, c.t], got = [0, 0];
-		const load = (k, d) => get(d.f, d.n, (v) => { got[k] = v; p[0] = got[0] + got[1]; });
-		this._using++;
-		const pool = this.pool();
+		const c = CFG.packs[n], x = c.x, back = n.startsWith('hi-'), p = this.prog[n] = [0, c.n + (x ? x.n : 0), 0, c.t], got = [0, 0];
+		const load = (k, d) => get(d.f, d.n, (v) => { got[k] = v; p[0] = got[0] + got[1]; }, back);
+		if (!back) this._using++;
+		const pool = back ? new Pool(1) : this.pool();        // 后台的只用一个线程，不跟游戏抢处理器
 		try {
 			let have;
 			for (let again = 0; ; again++) {
@@ -169,13 +171,23 @@ const RS = window.RS = {
 			have.pck = null;
 			await RS_AUDIO.load(have.wavs);
 			this.done[n] = 1;
-		} finally { this.free(); }
+			if (c.up) this.fresh.push(n);
+		} finally { if (back) pool.close(); else this.free(); }
 	},
+	// 进了游戏以后，把先放了小图的贴图换成原尺寸的：一包一包下，断了就算了，下次打开接着来
+	later() {
+		if (this._late || !this._calm) return;
+		const n = Object.keys(this.done).flatMap((g) => CFG.later[g] || []).find((x) => !this.done[x] && !this.fail[x]);
+		if (!n) return;
+		this._late = this.bring([n]).catch((e) => { this.fail[n] = e.message; }).then(() => { this._late = null; setTimeout(() => this.later(), 50); });
+	},
+	// 游戏来取刚到的一包：'包名;素材,文件;素材,文件…'
+	takeFresh() { const n = this.fresh.shift(); return n ? n + ';' + CFG.packs[n].up.map((x) => x.join(',')).join(';') : ''; },
 	need(map) {
 		const names = (CFG.maps[map] || []).filter((n) => !this.done[n] && !this.job[n]);
 		if (!names.length) return;
 		delete this.fail[map];
-		this.bring(CFG.maps[map]).catch((e) => { this.fail[map] = e.message; note(e.message); });
+		this.bring(CFG.maps[map]).then(() => this.later()).catch((e) => { this.fail[map] = e.message; note(e.message); });
 	},
 	// 供游戏查询："" 就绪；"!" 开头为出错；其余为进度文字
 	status(map) {
@@ -197,6 +209,7 @@ const RS = window.RS = {
 			'显卡 ' + (this.gpu || '未知'),
 			`载入：下载并还原 ${s(t.packs)} 秒   启动引擎 ${s(t.start - t.packs)} 秒   准备画面 ${s(t.ready - t.start)} 秒   ${t.cached ? '来自缓存' : '首次下载'}`,
 			`设备内存 ${navigator.deviceMemory || '?'} GB 以上   网页占用 ${m ? Math.round(m.usedJSHeapSize / 1048576) + ' / ' + Math.round(m.jsHeapSizeLimit / 1048576) + ' MB' : '未知'}   像素比 ${devicePixelRatio}`];
+		const hi = Object.keys(this.done).flatMap((g) => CFG.later[g] || []); if (hi.length) l.push(`后台素材：到了 ${hi.filter((x) => this.done[x]).length} / ${hi.length} 包` + (hi.some((x) => this.fail[x]) ? '，有的没下成' : ''));
 		const r = window.RS_RTC && RS_RTC.info(); if (r) l.push('联机：' + r);
 		for (const e of errs) l.push('错误 ' + e);
 		return l.join('\n');
@@ -347,6 +360,8 @@ async function boot() {
 	await engine.start({});
 	RS.times.start = performance.now() - t0;
 	tidy();
+	RS._calm = true;
+	RS.later();
 }
 RS.exit = () => { if (document.exitPointerLock) document.exitPointerLock(); location.reload(); };
 document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && RS.want) { RS.want = false; RS.lost = true; } });
