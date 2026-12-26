@@ -443,7 +443,7 @@ func _show_answer() -> void:
 		if code.text == "" and str(rtc.code) != "":
 			code.text = str(rtc.code)
 			b.disabled = false
-			st.text = "回应码已经生成："
+			st.text = "刚才已经复制过回应码，发给房主了就等着，他填入后你会自动进入房间。" if bool(rtc.copied) else "回应码已经生成："
 		if tip.text == "" and float(rtc.trying()) > 60.0:
 			tip.text = "如果房主填入后你一直没有进去：" + str(rtc.why())
 		await get_tree().process_frame
@@ -512,6 +512,10 @@ func _show_invite() -> void:
 		if code.text == "" and str(rtc.code) != "":
 			code.text = str(rtc.link(rtc.code))
 			b.disabled = false
+		var got := int(rtc.loading())
+		if got >= 0:                          # 朋友先回了码，游戏还没下载完
+			busy[0] = false
+			say.call("已经连上！朋友的游戏还在载入（%d%%），好了会自动进来，不用守在这一页。" % got)
 		if busy[0]:
 			var t := float(rtc.trying())
 			if t >= 40.0:

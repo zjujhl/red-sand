@@ -4,6 +4,7 @@
 const STUN = ['stun:stun.miwifi.com:3478', 'stun:stun.qq.com:3478', 'stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'];
 const PART = 16000;
 const REPUNCH = 5000;        // 没连上之前，每隔这么久重新试一次对方的全部地址
+const LOADING = 60000;       // 朋友还在下载游戏时，断线这么久才放弃
 const WAITING = 12;          // 房主最多同时等着这么多张邀请
 
 // ---------- 连接信息 <-> 短码 ----------
@@ -83,11 +84,12 @@ function kind(sdp) {
 class Link {
 	constructor(rtc, id) {
 		this.rtc = rtc; this.id = id; this.open = false; this.dead = false; this.rtt = 0; this.limit = 12000; this.quiet = 0; this.part = [];
+		this.ready = false; this.pct = 0;       // 对方（房主看朋友）或自己的游戏载入好了没有
 		this.pc = new RTCPeerConnection({ iceServers: [{ urls: rtc.stun }] });
 		this.main = this.pc.createDataChannel('m', { negotiated: true, id: 0, ordered: true });
 		this.fast = this.pc.createDataChannel('f', { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 });
 		this.main.binaryType = this.fast.binaryType = 'arraybuffer';
-		const up = () => { if (!this.open && this.main.readyState === 'open' && this.fast.readyState === 'open') { this.open = true; this.took = ((performance.now() - (this.t0 || 0)) / 1000).toFixed(1); rtc.ev.push('c' + id); } };
+		const up = () => { if (!this.open && this.main.readyState === 'open' && this.fast.readyState === 'open') { this.open = true; this.took = ((performance.now() - (this.t0 || 0)) / 1000).toFixed(1); if (id === 1) rtc.ev.push('c1'); } };
 		this.main.onopen = this.fast.onopen = up;
 		this.main.onclose = () => this.gone();
 		// 只收二进制；一条消息拼起来不能无限长（房主只会收到很短的请求，加入者会收到整局现状）
@@ -96,6 +98,13 @@ class Link {
 		this.main.onmessage = (e) => {
 			if (!(e.data instanceof ArrayBuffer) || !e.data.byteLength) return;
 			const b = new Uint8Array(e.data);
+			if (b[0] === 2) {                    // 朋友的载入进度；满 100 才算进来，之前不惊动游戏
+				if (id === 1 || this.ready) return;
+				this.pct = Math.min(100, b[1] || 0);
+				if (this.pct === 100) { this.ready = true; rtc.ev.push('c' + id); }
+				return;
+			}
+			if (id !== 1 && !this.ready) return;
 			sum += b.length;
 			if (sum > most) { this.gone(); return; }
 			this.part.push(b.subarray(1));
@@ -134,17 +143,23 @@ class Link {
 	gone() {
 		if (this.dead) return;
 		this.dead = true;
-		if (this.open) this.rtc.ev.push('d' + this.id);
+		if (this.open && (this.ready || this.id === 1)) this.rtc.ev.push('d' + this.id);
 		this.rtc.links.delete(this.id);
 		try { this.pc.close(); } catch (e) { /* 已关 */ }
 	}
 	tick(now) {
 		if (!this.open && this.far && !this.dead && now - this.shot > REPUNCH) this.punch(now);
-		if (this.open && this.quiet && now - this.quiet > this.limit) { this.gone(); return; }
+		if (this.open && this.quiet && now - this.quiet > (this.ready ? this.limit : LOADING)) { this.gone(); return; }
 		if (this.open && now - (this.asked || 0) > 1000) {
 			this.asked = now;
 			this.pc.getStats().then((s) => s.forEach((x) => { if (x.type === 'candidate-pair' && x.nominated && x.currentRoundTripTime !== undefined) this.rtt = Math.round(x.currentRoundTripTime * 1000); })).catch(() => {});
 		}
+	}
+	// 朋友这边：告诉房主载入了多少
+	tell(n) {
+		if (!this.open || this.dead || this.ready || (n === this.pct && n < 100)) return;
+		this.pct = n; this.ready = n === 100;
+		try { this.main.send(new Uint8Array([2, n])); } catch (e) { /* 正在断开 */ }
 	}
 	send(b, reliable) {
 		if (!this.open || this.dead) return;
@@ -160,7 +175,7 @@ class Link {
 }
 
 const R = window.RS_RTC = {
-	stun: STUN, links: new Map(), ev: [], inbox: [], size: 0, code: '', err: '', pend: null, used: new Set(), last: null, encode, decode,
+	stun: STUN, links: new Map(), ev: [], inbox: [], size: 0, code: '', err: '', pend: null, used: new Set(), last: null, early: 0, copied: false, encode, decode,
 	push(id, parts) { const n = parts.reduce((s, p) => s + p.length, 0); this.inbox.push([id, n, parts]); this.size += 8 + n; },
 	// 房主：取得一张邀请码。上一张还没人用就继续用它；fresh 时另做一张，之前发出去的仍然有效
 	invite(fresh) {
@@ -196,8 +211,15 @@ const R = window.RS_RTC = {
 	},
 	// 朋友：填入邀请码，稍后从 code 取回应码
 	join(text) {
+		const d = decode(text), e = this.early;
+		this.early = 0;
+		if (e && d && d.id === e && this.me === e && this.last) {        // 载入页面时已经用这个邀请码生成了回应码，接着用同一条连接
+			clearInterval(this.beat);
+			if (!this.last.dead) return '';
+			this.close();
+			return '刚才已经和房主连上，但在下载游戏时断开了。请让房主重新发一张邀请';
+		}
 		this.close();
-		const d = decode(text);
 		if (!d) return '邀请码不完整，请让房主重新复制';
 		if (d.answer) return '这是回应码，应当发给房主。请粘贴房主发来的邀请码';
 		if (d.ver !== RS.version) return old(d.ver, '房主');
@@ -207,6 +229,16 @@ const R = window.RS_RTC = {
 		l.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp }).then(() => l.pc.createAnswer()).then((a) => l.local(a)).then((s) => { if (l.dead) return; l.sdp = s; this.code = encode(s, true, d.id, kind(s)); }).catch((e) => { this.err = '无法使用这个邀请码：' + e.message; });
 		return '';
 	},
+	// 朋友：游戏还没下载完就先用邀请码，load 返回已载入的百分比。引擎启动后再用同一个邀请码 join 就会接手
+	ahead(text, load) {
+		const why = this.join(text);
+		if (why) return why;
+		this.early = this.me;
+		this.beat = setInterval(() => { const now = performance.now(); for (const l of [...this.links.values()]) { l.tick(now); l.tell(Math.min(99, load())); } }, 500);
+		return '';
+	},
+	// 房主：连上了但还在下载游戏的朋友载入了百分之几；没有则为 -1
+	loading() { const l = [...this.links.values()].filter((x) => x.open && !x.ready).pop(); return l ? l.pct : -1; },
 	// 正在连的这一条：连了多少秒（-1 为没有在连）
 	trying() { const l = this.last; return l && !l.open && !l.dead ? (performance.now() - l.t0) / 1000 : -1; },
 	joined() { return !!(this.last && this.last.open); },
@@ -232,7 +264,7 @@ const R = window.RS_RTC = {
 	myId() { return this.me || 1; },
 	events() {
 		const now = performance.now();
-		for (const l of [...this.links.values()]) l.tick(now);
+		for (const l of [...this.links.values()]) { l.tick(now); if (l.id === 1) l.tell(100); }
 		if (!this.ev.length) return '';
 		const s = this.ev.join(','); this.ev = [];
 		return s;
@@ -255,7 +287,7 @@ const R = window.RS_RTC = {
 	cut(id) { const l = this.links.get(id); if (l) l.gone(); },
 	close() {
 		for (const l of [...this.links.values()]) { l.open = false; const pc = l.pc; l.dead = true; setTimeout(() => pc.close(), 400); }   // 让告别消息送到
-		this.links.clear(); this.ev = []; this.inbox = []; this.size = 0; this.pend = null; this.last = null; this.used.clear(); this.code = ''; this.err = ''; this.me = 0;
+		this.links.clear(); this.ev = []; this.inbox = []; this.size = 0; this.pend = null; this.last = null; this.used.clear(); this.code = ''; this.err = ''; this.me = 0; this.early = 0; this.copied = false; clearInterval(this.beat);
 	},
 };
 window.addEventListener('pagehide', () => { for (const l of R.links.values()) l.pc.close(); });
