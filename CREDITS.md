@@ -57,3 +57,4 @@
 - 引擎：Godot Engine，MIT 许可 https://godotengine.org/license ；引擎及其内含组件的许可全文见游戏文件夹里的“第三方许可.txt”
 - 安装程序：使用 Go 语言标准库与 golang.org/x/sys，BSD 3-Clause 许可，全文同上
 - 音效由本项目的 `tools/gen_sfx.py` 合成
+- 敌人喊话由 `tools/voice/gen_voice.py` 用开源语音合成模型 [Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)（Apache-2.0）生成并处理，不是真人录音

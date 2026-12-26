@@ -133,11 +133,11 @@ def main():
         groups['-'.join(sorted(s)) or 'base'].append((name, data, src))
     # 声音单独打包，网页声音引擎直接解码，不进引擎
     index = {'packs': {}, 'maps': {m: [] for m in maps}}
-    sounds = [(n[:-7], n) for n, d, s in groups['base'] + [x for g in groups if g != 'base' for x in groups[g]] if n.endswith('.wav.import')]
+    sounds = [(n[:-7], n) for n, d, s in groups['base'] + [x for g in groups if g != 'base' for x in groups[g]] if n.endswith(('.wav.import', '.ogg.import'))]
     jobs, plan = [], {}
     with ThreadPoolExecutor(os.cpu_count()) as ex:
         for g, l in groups.items():
-            keep = [(n, d, s) for n, d, s in l if not n.endswith('.sample') and not n.endswith('.wav.import')]
+            keep = [(n, d, s) for n, d, s in l if not n.endswith(('.sample', '.oggvorbisstr', '.wav.import', '.ogg.import'))]
             keep.sort(key=lambda x: (not steady(x[0]), x[0]))
             tex = []
             for n, d, s in keep:
