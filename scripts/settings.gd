@@ -107,6 +107,11 @@ func save() -> void:
 		cf.set_value("keys", a, binds[a])
 	cf.save(PATH)
 
+## 直接关窗口（右上角的叉、Alt+F4）时也要存
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save()
+
 func apply() -> void:
 	Sfx.spatial = headphones
 	Sfx.volume(volume)
