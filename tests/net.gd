@@ -1119,7 +1119,7 @@ func _exp_first() -> void:
 	g._kill(a, g.chief, "k47", false, false, Vector3.FORWARD)
 	ok(not run.members[2].alive, "一号的队员牺牲")
 	Net.say("take")
-	ok(await until(func() -> bool: return a.alive and is_same(g.mems[a], run.members[1 if g.mems[b].role == "assault" else 0]), 10), "一号接管机器人")
+	ok(await until(func() -> bool: return a.alive and is_same(g.mems[a], run.members[1 if is_same(g.mems[b], run.members[0]) else 0]), 10), "一号接管机器人")
 	await _same()
 	g._finish(true, "头目已击毙")
 	g.time_left = 0.3
@@ -1143,6 +1143,18 @@ func _exp_first() -> void:
 	ok(await until(func() -> bool: return main.game != null and main.game.get_instance_id() != old and Net.host and Net.host.live.size() == 2, 60), "进入第二关")
 	ok(Net.lobby.players.all(func(p: Dictionary) -> bool: return p.peer == 1 or hers[p.peer].perk in run.person(Net.token(p.peer)).perks and run.person(Net.token(p.peer)).perks.size() == 3), "每人拿到自己选的强化")
 	ok(run.has(offers[1]) and run.stage == 1 and main.game.kind == card.kind and main.map_id == card.map and _named(main.game, "一号").weapons[0].id == "v10", "强化生效，换了地图，一号成了补充兵")
+	await wait(3.0)
+	# 打到一半回房间，再接着上次的打
+	var was: Dictionary = run.captain.duplicate(true)
+	Net.end_match()
+	await wait(1.5)
+	ok(Net.run != run and Net.run.stage == 0 and Expedition.saved(true) != null, "回到房间是新的一队，上次的还存着")
+	Net.resume_run()
+	ok(Net.run.stage == 1 and str(Net.run.captain.perks) == str(was.perks) and Net.lobby.exp.seats.size() == 3, "接着上次的打 %s" % str(Net.lobby.exp.seats))
+	await wait(0.5)
+	Net.start_match()
+	ok(await until(func() -> bool: return main.game != null and Net.host and Net.host.live.size() == 2, 60) and main.game.kind == card.kind and main.map_id == card.map, "从那一关开头再来")
+	ok(_named(main.game, "一号").weapons[0].id == "v10" and main.game.perks_of(_named(main.game, "一号")).size() == 3, "还是原来的人")
 	await wait(2.0)
 
 func _ready_exp() -> NetGame:
@@ -1230,6 +1242,9 @@ func _exp_client() -> void:
 	ok(await until(func() -> bool: return main.game != null and main.game.state != Game.State.OVER and main.game.player.alive, 60) and main.map_id == Net.lobby.exp.now.map and main.map_id != "town", "第二关换了地图 " + str([main.game != null, main.menu.mode, Net.active(), main.map_id]))
 	g = await _ready_exp()
 	ok(g.xs.kind == Net.lobby.exp.now.kind and (A.id == "2" or g.player.weapons[0].id == "v10"), "第二关")
+	ok(await until(func() -> bool: return main.menu.mode == "room" and main.game == null, 30), "回到房间")
+	g = await _ready_exp()
+	ok(g.xs.stage == 1 and g.xs.kit(g.player)[0].size() == 3, "接着上次的打")
 	Career.load_file()
 	ok(Career.data.total.matches == 0, "不计入生涯")
 

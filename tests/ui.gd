@@ -203,8 +203,11 @@ func fits(n: String) -> void:
 ## 远征的每一页，都用最长的内容
 func exped_pages() -> void:
 	var m: Menu = main.menu
+	Expedition.new("town").save(false)        # 有没打完的一轮时，多一个按钮
 	m.exp.show_start()
 	await fits("出发页")
+	ok(main.menu.find_children("*", "Button", true, false).any(func(b: Button) -> bool: return b.is_visible_in_tree() and b.text.begins_with("接着上次")), "能接着上次的打")
+	Expedition.forget(false)
 	var r := Expedition.new("town")
 	var ps: Array = Expedition.PERKS.keys()
 	ps.sort_custom(func(x: String, y: String) -> bool: return Expedition.perk_text(x).length() > Expedition.perk_text(y).length())
@@ -221,8 +224,14 @@ func exped_pages() -> void:
 		c.who = "山雀"
 		c.intel = "night" if Expedition.INTEL.has("night") else Expedition.INTEL.keys()[-1]
 		c.gifts = ["person", "perk", "supply"]
+	r.perks.assign(ps.slice(0, 5))
+	r.offers()
+	r.captain.offer = ps.slice(5, 8)
+	r.due = true
 	m.exp.show_result(r)
 	await fits("结算页")
+	ok(m.exp._cards.size() == 3, "三选一")
+	r.due = false
 	m.exp._cards.clear()
 	for i in range(0, ps.size(), 3):
 		var v := m._panel("强化")
@@ -251,6 +260,10 @@ func exped_room() -> void:
 		Net.lobby.players.append({peer = 20 + i, name = "名字有十二个字的朋友啊" + "甲乙丙"[i], team = 1, ready = i > 0, ping = 120, loaded = false, slot = i + 1})
 	Net.push_lobby()
 	await fits("远征房间")
+	Expedition.new("town").save(true)
+	Net.push_lobby()
+	await fits("远征房间，有没打完的一轮")
+	Expedition.forget(true)
 	Net.lobby.players.resize(1)
 	Net.lobby.map = was                    # 打到别的图去了
 	Net.end_match()

@@ -632,6 +632,10 @@ func set_exp() -> void:
 	g.roster[3][0].alive = false
 	await frames(6)
 	await snap("exp_lost")
+	Input.action_press("score")
+	await frames(4)
+	await snap("exp_board")
+	Input.action_release("score")
 	g._finish(true, "头目已击毙")
 	g.time_left = 0.0
 	await frames(6)

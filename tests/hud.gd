@@ -193,7 +193,7 @@ func exped() -> void:
 	main._close_chat()
 	Input.action_press("score")
 	await look("board")
-	ok(shown("手里的强化") and shown("医护兵") and shown("这一关打倒"), "按住计分板键看小队")
+	ok(shown("你的强化") and shown("医护兵") and shown("这一关打倒"), "按住计分板键看小队")
 	Input.action_release("score")
 	main.hud.chat.clear()
 	main.hud._on_chat("名字很长很长的朋友九", 1, "一二三四五六七八九十".repeat(8))

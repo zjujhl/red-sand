@@ -49,21 +49,36 @@ func show_start(keep := false) -> void:
 		run.captain.spec = Settings.exp_spec
 	net = false
 	var v := m._panel("小队远征（测试中）")
-	v.add_theme_constant_override("separation", 7)
-	_line(v, "你带三名队员连打五关，以少打多。险的那条路奖励多一样。倒下的人 25 秒内能救，每关一次，没救回来就没了。")
+	v.add_theme_constant_override("separation", 5)
+	_line(v, "你带三名队员连打五关，以少打多。倒下的人 25 秒内能救，每关一次，没救回来就没了。")
 	var old_run := Expedition.saved(false)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 8)
+	v.add_child(top)
 	if old_run:
-		v.add_child(UiKit.button("接着上次的远征：" + old_run.progress(), func() -> void: _resume(old_run), 19))
+		var ob := UiKit.button("接着上次：" + old_run.progress(), func() -> void: _resume(old_run), 18)
+		ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(ob)
+	top.add_child(UiKit.button("换一队人", func() -> void: show_start.call_deferred(), 17))
+	var team := HBoxContainer.new()
+	team.add_theme_constant_override("separation", 14)
 	for x: Dictionary in run.members:
-		_member(v, x, Expedition.ROLES[x.role].text)
-	v.add_child(m._spacer(2))
+		var c := VBoxContainer.new()
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.add_theme_constant_override("separation", 0)
+		c.add_child(UiKit.label("%s  %s" % [x.name, Expedition.ROLES[x.role].name], 18, UiKit.ACC))
+		var t := UiKit.label(Expedition.ROLES[x.role].text, 14, UiKit.DIM)
+		t.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		t.custom_minimum_size.x = 180
+		c.add_child(t)
+		team.add_child(c)
+	v.add_child(team)
 	loadout_rows(v)
 	m._row(v, "难度", m._choice(Expedition.DIFFS, run.diff, func(i: int) -> void: run.diff = i))
 	_boss_line(v)
 	_line(v, "第 1 关  挑一条路", 21, UiKit.TEXT)
 	v.add_child(_road_row(run.cards, func(i: int) -> void: run.choose(i, true), run.cards.find(run.cards.filter(func(c: Dictionary) -> bool: return c.kind == run.now.kind)[0])))
 	m._start_button(v, "出发", func() -> void: m.exp_requested.emit(run))
-	v.add_child(UiKit.button("换一队人", func() -> void: show_start.call_deferred(), 17))
 
 ## 上次停在两关之间就回到那一页，打到一半就从那一关开头来
 func _resume(r: Expedition) -> void:
@@ -175,7 +190,7 @@ func room_rows(v: VBoxContainer) -> void:
 		Net.push_lobby.call_deferred()))
 	var old := Expedition.saved(true)
 	if old and run.stage == 0:
-		v.add_child(UiKit.button("接着上次的远征：" + old.progress(), Net.resume_run, 18))
+		v.add_child(UiKit.button("接着上次：" + old.progress(), Net.resume_run, 17))
 	if run.cards.is_empty():
 		return
 	if run.stage > 0:
@@ -282,10 +297,18 @@ func show_result(r: Expedition, online := false) -> void:
 			var cl := m._para("队长 %s 没被救回来，下一关只有基本的枪。" % run.captain.by, 16, UiKit.BAD)
 			cl.custom_minimum_size.x = 330
 			m._left.add_child(cl)
-	m._left.add_child(m._spacer(20))
 	if run.over:
+		m._left.add_child(m._spacer(20))
 		_summary(all)
 		return
+	_have = (Net.mine() if net else run.captain).get("perks", [])
+	if not _have.is_empty():
+		m._left.add_child(m._spacer(6))
+		for t: Array in [["你的强化：" + "、".join(_have.map(func(p: String) -> String: return Expedition.PERKS[p].name)), UiKit.TEXT]] + Expedition.sets_of(_have).map(func(q: Array) -> Array: return ["%s %d 样：%s" % [Expedition.STYLES[q[0]], q[1] + 2, q[2]], UiKit.GOOD]):
+			var hl := m._para(t[0], 16, t[1])
+			hl.custom_minimum_size.x = 330
+			m._left.add_child(hl)
+	m._left.add_child(m._spacer(14))
 	if not net:
 		m._left.add_child(UiKit.button("返回主菜单（下次接着打）", func() -> void: m.quit_to_menu.emit(), 19))
 	else:
@@ -296,17 +319,14 @@ func show_result(r: Expedition, online := false) -> void:
 	_road = 0
 	var me: Dictionary = Net.mine() if net else run.captain
 	var offers: Array = me.offer if me.get("due", false) else []
-	_have = me.get("perks", [])
 	var v := m._panel("准备第 %d 关" % (run.stage + 1))
-	v.add_theme_constant_override("separation", 9)
+	v.add_theme_constant_override("separation", 8)
 	if net:
 		_wait = _line(v, "", 18, UiKit.ACC)
 	if not offers.is_empty():
 		_line(v, "给自己挑一样强化", 19, UiKit.TEXT)
 	for p: String in offers:
 		v.add_child(_card(p))
-	for q: Array in Expedition.sets_of(_have):
-		_line(v, "%s凑齐 %d 样：%s" % [Expedition.STYLES[q[0]], q[1] + 2, q[2]], 16, UiKit.GOOD)
 	_boss_line(v)
 	_line(v, ("最后一关" if run.cards.size() < 2 else ("挑一条路" if not net else "投票选一条路")), 19, UiKit.TEXT)
 	v.add_child(_road_row(run.cards, func(i: int) -> void:

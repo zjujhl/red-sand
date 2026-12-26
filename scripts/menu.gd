@@ -686,6 +686,8 @@ func _fill_room() -> void:
 	_room_left.add_child(UiKit.button(_leave_text(), func() -> void: quit_to_menu.emit()))
 	# --- 右侧：设置与名单 ---
 	_clear(_room_box)
+	_room_box.add_theme_constant_override("separation", 4 if lb.exped else 6)
+	_log.custom_minimum_size.y = 74 if lb.exped else 100
 	var ids := GameMap.LIST.map(func(m: Dictionary) -> String: return m.id)
 	var maps := GameMap.LIST.map(func(m: Dictionary) -> String: return m.name)
 	var mins := [5, 10, 15]
@@ -1087,6 +1089,8 @@ func _exp_page(v: VBoxContainer, g: GridContainer) -> void:
 	v.add_child(_spacer(4))
 	for t: String in ["移动、开枪、换弹和对战时一样。远征里不买枪，武器在出发前选。",
 		"道具要在过关后挑到强化才有，有几次写在左边队员下面。",
+		"同一种打法的强化凑够两样、三样，各多一个好处；按住 %s 看自己有哪些。" % k.call("score"),
+		"强化、专长和枪都是各人挑各人的；机器人队员的强化跟队长一样。",
 		"没被发现时队员不会先开枪，等你开第一枪。",
 		"队员倒下后，走到旁边按住 %s 救他，超过 %d 秒就救不回来了。" % [k.call("use"), int(ExpGame.DOWN_TIME)],
 		"拆弹：爆破手 5 秒，别人 10 秒。撤离时进圈等倒数，没赶上的队员会被俘。",
