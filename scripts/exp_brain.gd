@@ -16,6 +16,7 @@ var _quiet_t := 0.0          # 多久没看到敌人
 func new_round() -> void:
 	super()
 	_say_q.clear()
+	_late.clear()
 	live_t = 99.0            # 一开始就拿着枪
 	order = {kind = "follow"} if team == 1 and not eg.people().is_empty() and eg.kind != "hold" else {}
 
@@ -33,7 +34,30 @@ func hushed_up(c: Character) -> bool:
 		return false
 	if eg.gear.syncing():
 		return game.clock - eg.loud_t > 4.0
-	return eg.alarm < 0.0 and game.clock - eg.loud_t > 6.0 and eg.brain[0].alert.is_empty() and c.hp >= eg.max_hp(c) - 5
+	return eg.alarm < 0.0 and game.clock - eg.loud_t > 6.0 and eg.brain[0].alert.is_empty()
+
+var _late := {}              # 落在后面、正在赶路的队员
+
+## 落在后面的队员该赶去哪：打着也得边打边走，看见敌人不动手时也不能站在原地。不用赶路则为 INF
+func catch_up(c: Character) -> Vector3:
+	if team != 1 or eg.state != Game.State.LIVE or defuser == c or rescuer == c:
+		return Vector3.INF
+	var here := c.global_position
+	if eg.leaving:                             # 正在倒数，不上车就留下了
+		return eg.exit_spot(c) if here.distance_to(eg.exit_pos) > ExpGame.EXIT_R - 1.0 else Vector3.INF
+	if _lead(c) == null:
+		return Vector3.INF
+	var t := _squad_task(c)
+	var hush := hushed_up(c)
+	var p: Vector3 = t.who.global_position if t.k == "follow" else t.spot.pos if t.k == "hold" and (hush or eg.phase == 1) else here
+	var d := here.distance_to(p)
+	var far := (6.0 if hush else 14.0) if t.k == "follow" else 1.5
+	_late[c] = d > far or _late.get(c, false) and d > far * 0.6
+	return p if _late[c] else Vector3.INF
+
+## 有真人带着的队员不自己跑去追人
+func leashed(c: Character) -> bool:
+	return team == 1 and _lead(c) != null and order.get("kind", "") != "free"
 
 ## 诱饵：把附近的守军引过去看看，过一会儿再回来
 func lure(p: Vector3, secs: float) -> void:
@@ -93,7 +117,7 @@ func on_ally_down(c: Character) -> void:
 		alert.erase(c)
 		return
 	if not c.is_player and c.controller is Bot and c.controller.last_enemy and c.controller.last_enemy.alive and game.clock - c.controller.last_seen_t < 1.5:
-		_later(c, "down", "我倒了，%s有人" % _place(c.controller.last_seen), 0.25, 3.0, true)
+		_later(c, "down", "我倒了，%s有人" % _place(c.controller.last_seen).strip_edges(true, false), 0.25, 3.0, true)
 	var o := _talker()
 	if o and o != c:
 		_later(o, "lost" + c.display_name, "%s倒了！" % (eg.call_name(c) + ("" if eg.call_name(c) == "队长" else " ")) + ("快去救人" if eg.can_save(c) else ""), 1.0, 1.0)
@@ -143,9 +167,9 @@ func _tick_squad() -> void:
 	for d: Dictionary in eg.downed:
 		if bots.is_empty():
 			break
-		if eg.people().any(func(h: Character) -> bool: return h.global_position.distance_to(d.pos) < 3.0):
+		if d.t > 12.0 and eg.people().any(func(h: Character) -> bool: return h.global_position.distance_to(d.pos) < 3.0):     # 真人就在旁边，先让他来；快不行了就不等了
 			continue
-		var c := _nearest(bots, d.pos)
+		var c: Character = bots.reduce(func(x: Character, y: Character) -> Character: return x if x.global_position.distance_to(d.pos) <= y.global_position.distance_to(d.pos) else y)
 		var dist := c.global_position.distance_to(d.pos)
 		if _quiet_t > 1.5 or dist < 7.0 or d.t < 10.0:
 			rescuer = c

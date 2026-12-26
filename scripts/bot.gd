@@ -63,6 +63,7 @@ var job := {}                # 投掷任务
 var _nade_cd := 0.0
 var _plant_spot := Vector3.INF
 var _guard := {}
+var late := Vector3.INF      # 远征：落在后面了，要赶去的地方
 var _cmd: Cmd
 
 func setup(ch: Character, g: Game, diff: int) -> void:
@@ -159,6 +160,7 @@ func think(dt: float) -> void:
 		_blinded(dt)
 		_flee_fire()
 		return
+	late = brain.catch_up(c) if game.exped else Vector3.INF
 	if not job.is_empty() and target == null:
 		_do_nade(dt)
 		return
@@ -169,6 +171,8 @@ func think(dt: float) -> void:
 			_cmd.fire = false
 			_cmd.move = Vector2.ZERO
 			_nade_cd = maxf(_nade_cd, 1.0)
+		if late != Vector3.INF:                      # 边打边跟上
+			_go(late, dt, 1.0)
 	else:
 		_on_target = 0.0
 		_err_t = 0.0
@@ -176,6 +180,10 @@ func think(dt: float) -> void:
 		safe_pos = c.global_position
 		_objective(dt)
 		_idle_weapon()
+	if late != Vector3.INF:                          # 赶路时不静步、不蹲、不开镜
+		_cmd.walk = false
+		_cmd.crouch = false
+		_cmd.fire2 = c.zoom > 0 and game._tick % 6 < 3
 	_flee_fire()
 
 func _perceive(step: float) -> void:
@@ -586,10 +594,11 @@ func _objective(dt: float) -> void:
 	var st: String = game.bomb.get("state", "")
 	# 追击/架枪最近失去视线的敌人
 	var since := game.clock - last_seen_t
-	if since < 5.0 and last_seen != Vector3.INF and not (c.team == 1 and brain.defuser == c):
-		if since > 0.4 and _nade_cd <= 0.0 and _try_nade(_mix(["he", "flash", "molly", "inc"]), last_seen):
+	var tied: bool = game.exped and brain.leashed(c)
+	if since < 5.0 and last_seen != Vector3.INF and not (c.team == 1 and brain.defuser == c) and late == Vector3.INF:
+		if since > 0.4 and _nade_cd <= 0.0 and not (tied and brain.hushed_up(c)) and _try_nade(_mix(["he", "flash", "molly", "inc"]), last_seen):
 			return
-		if _chase and since > 0.8:
+		if _chase and since > 0.8 and not tied:
 			if not _travel(last_seen, dt, 1.5):
 				return
 			last_seen_t = -99.0
@@ -657,6 +666,8 @@ func _obj_exp(dt: float) -> void:
 func _follow(pl: Character, dt: float) -> void:
 	var a := pl.yaw + PI + (c.bot_index - 2) * 0.55
 	var spot := pl.global_position + Vector3(-sin(a), 0, -cos(a)) * (2.4 + (c.bot_index % 2) * 1.3)
+	if not game._clear(pl.global_position + Vector3.UP, spot + Vector3.UP):      # 背后是墙：别绕到墙那边去
+		spot = pl.global_position
 	var d := c.global_position.distance_to(pl.global_position)
 	if d > 5.5 or Vector2(pl.velocity.x, pl.velocity.z).length() > 1.0:
 		var nav := c.get_world_3d().navigation_map
