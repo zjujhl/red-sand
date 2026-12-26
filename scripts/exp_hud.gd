@@ -371,7 +371,9 @@ func _brief() -> void:
 	for f: String in x.foes:
 		lines.append(["%s：%s" % [Expedition.FOES[f].name, Expedition.FOES[f].text], UiKit.BAD])
 	if x.ladder > 0:
-		lines.append(["加码 %d 级：" % x.ladder + "，".join(Expedition.LADDER.slice(0, x.ladder)), UiKit.ACC])
+		var l := Expedition.LADDER.slice(0, x.ladder)
+		for i in range(0, l.size(), 3):        # 一行放不下五条
+			lines.append([("加码 %d 级：" % x.ladder if i == 0 else "") + "，".join(l.slice(i, i + 3)), UiKit.ACC])
 	if x.kind != "hold":
 		lines.append(["没被发现时队员不会先开枪，等你开第一枪；叫他们自由行动就不等了。", UiKit.DIM])
 	if not x.tools.is_empty():
