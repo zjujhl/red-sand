@@ -54,6 +54,9 @@ func _clock(t: float) -> String:
 func _draw() -> void:
 	if g == null or g.state == Game.State.OVER or not is_instance_valid(pc.c):
 		return
+	if Input.is_action_pressed("score"):
+		_board()
+		return
 	_marks()
 	_top()
 	_squad()
@@ -84,7 +87,7 @@ func _top() -> void:
 				sub = "最后一波，还剩 %d 人" % g.alive_count(0)
 		"bomb":
 			goal = "拆掉 %s 点的炸药包" % "AB"[x.zone]
-			sub = "爆炸前拆完"
+			sub = "爆破手拆 5 秒，别人要 10 秒"
 			hot = t < 45.0
 		"ambush":
 			sub = "他马上就出发" if not x.gone else ("他在跑，快追" if x.alarmed else "他正在路上")
@@ -166,6 +169,39 @@ func _squad() -> void:
 		y += 29
 	if x.tools.size() > 1:
 		_text(Vector2(36, y + 16), "[%s] 换道具" % Settings.key("buy"), 14, UiKit.DIM)
+
+## 按住计分板键：小队每个人的情况，和手里的强化各是什么用
+func _board() -> void:
+	var w := 860.0
+	var h := 118.0 + x.squad.size() * 38.0 + (50.0 + x.perks.size() * 30.0 if not x.perks.is_empty() else 0.0)
+	var o := Vector2(size.x * 0.5 - w * 0.5, size.y * 0.5 - h * 0.5)
+	draw_rect(Rect2(o, Vector2(w, h)), Color(0.04, 0.04, 0.04, 0.93))
+	draw_rect(Rect2(o, Vector2(w, 4)), UiKit.ACC)
+	_text(o + Vector2(24, 44), "第 %d / %d 关  %s" % [x.stage + 1, Expedition.LENGTH, Expedition.KINDS[x.kind].name], 25, UiKit.TEXT)
+	var y := o.y + 84
+	for q: Array in [["职业", 290.0], ["状态", 440.0], ["这一关打倒", 610.0]] + ([["延迟", 770.0]] if g.net else []):
+		_text(Vector2(o.x + q[1], y), q[0], 16, UiKit.DIM, 1)
+	for q: Array in x.squad:
+		var c := x.who(q[2])
+		var up: bool = q[3] == 0 and c != null
+		var col := UiKit.TEXT if up else Color(UiKit.TEXT, 0.45)
+		if c == pc.c:
+			draw_rect(Rect2(o.x + 12, y + 10, w - 24, 36), Color(1, 1, 1, 0.09))
+		y += 38
+		_text(Vector2(o.x + 24, y - 4), _fit(q[4] if q[4] != "" else q[0], 20, 200.0), 20, col)
+		_text(Vector2(o.x + 290, y - 4), Expedition.ROLES[q[1]].name, 18, col, 1)
+		_text(Vector2(o.x + 440, y - 4), ("生命 %d%s" % [c.hp, "，带伤" if q[5] else ""]) if up else ["", "等着救", "牺牲" if q[1] not in ["lead", "recruit"] else "倒下", "已救回"][q[3]], 18, col if up else UiKit.BAD, 1)
+		_text(Vector2(o.x + 610, y - 4), str(c.kills) if c else "—", 20, col, 1)
+		if g.net and q[4] != "":
+			_text(Vector2(o.x + 770, y - 4), "房主" if c.peer == 1 else "%d 毫秒" % c.ping, 17, UiKit.DIM, 1)
+	if x.perks.is_empty():
+		return
+	y += 48
+	_text(Vector2(o.x + 24, y), "手里的强化", 18, UiKit.ACC)
+	for p: String in x.perks:
+		y += 30
+		var n := _text(Vector2(o.x + 24, y), Expedition.PERKS[p].name, 17, UiKit.TEXT)
+		_text(Vector2(o.x + 24 + maxf(n + 14, 100.0), y), Expedition.perk_text(p), 15, UiKit.DIM)
 
 ## 名字太长就截短
 func _fit(s: String, sz: int, w: float) -> String:

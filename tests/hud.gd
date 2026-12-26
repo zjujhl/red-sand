@@ -75,7 +75,7 @@ func look(n: String, clean := true) -> void:
 
 ## 雷达上的字和场景里的标记跟着位置走，碰到一起是正常的
 func mark(t: Array) -> bool:
-	return t[1].length() == 1 or t[1].ends_with(" 米") or t[1].begins_with("救 ") or t[1] in ExpState.SHORT
+	return t[1].length() == 1 or (t[1].ends_with(" 米") and t[1].trim_suffix(" 米").is_valid_int()) or t[1].begins_with("救 ") or t[1] in ExpState.SHORT
 
 func shown(s: String) -> bool:
 	return texts.any(func(t: Array) -> bool: return s in t[1])
@@ -114,7 +114,10 @@ func _ready() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await frames()
-	await exped()
+	if not a.has("only") or a.only in Expedition.KINDS:
+		await exped()
+	if not a.has("only") or a.only == "match":
+		await normal()
 	main.to_menu()
 	print("hud: 失败 ", fails)
 	get_tree().quit(fails)
@@ -188,6 +191,14 @@ func exped() -> void:
 	var box: Rect2 = main._chat.get_global_rect()
 	ok(texts.all(func(t: Array) -> bool: return not t[0].intersects(box)) and shown("第 5 句") and not shown("第 0 句"), "聊天记录不压着聊天框和血量 %s" % box)
 	main._close_chat()
+	Input.action_press("score")
+	await look("board")
+	ok(shown("手里的强化") and shown("医护兵") and shown("这一关打倒"), "按住计分板键看小队")
+	Input.action_release("score")
+	main.hud.chat.clear()
+	main.hud._on_chat("名字很长很长的朋友九", 1, "一二三四五六七八九十".repeat(8))
+	await look("longchat")
+	ok(main.hud.chat.size() >= 3 and texts.filter(func(t: Array) -> bool: return "六七八" in t[1]).all(func(t: Array) -> bool: return t[0].end.x < 640.0), "很长的话折成几行")
 	g.net = false
 	# 加入者：占领进度退到 0，警告要跟着消失
 	var x := g.xs
@@ -196,3 +207,61 @@ func exped() -> void:
 	x.cap = 0.5
 	x.unpack(p)
 	ok(x.cap == 0.0, "占领进度归零")
+
+## 普通对局和死亡竞赛：名字很长的朋友
+func normal() -> void:
+	for dm: bool in [false, true]:
+		var kind := "dm" if dm else "match"
+		Settings.team = 1
+		main.start_match("dm" if dm else "")
+		var g: Game = main.game
+		tap()
+		for i in g.chars.size():
+			var c := g.chars[i]
+			if i % 2 == 0 or c == g.player:
+				c.display_name = "名字有十二个字的朋友啊" + "甲乙丙丁戊己庚辛壬癸"[i]
+				c.is_player = true
+				c.ping = 188
+		g.net = true
+		await ticks(3)
+		await look(kind + "_1freeze")
+		g.time_left = 0.0 if not dm else 100.0
+		await ticks(3)
+		g.net = false
+		await look(kind + "_2live")
+		if not dm:
+			main.pc.c.global_position = Vector3(0, 0, 0)
+			g.buy_left = 0.0
+			var said := [""]
+			g.notice.connect(func(t: String) -> void: said[0] = t)
+			var e := InputEventAction.new()
+			e.action = "buy"
+			e.pressed = true
+			main._input(e)
+			ok(said[0] == "购买时间已经过了" and not main.buy.visible, "买不了时说明原因")
+			g.team_chars(1).filter(func(c: Character) -> bool: return c != g.player)[0].alive = false
+			g.team_chars(1)[0].has_bomb = true
+			g.team_chars(1)[-1].has_bomb = true
+		g.net = true
+		Input.action_press("score")
+		await look(kind + "_3board")
+		Input.action_release("score")
+		g.net = false
+		var longest := "k47"             # 名字最长的枪
+		for w: String in WeaponModel.GUNS:
+			if main.hud._w(Weapons.d(w).name, 17) > main.hud._w(Weapons.d(longest).name, 17):
+				longest = w
+		g._kill(g.player, g.team_chars(0)[0], longest, true, true, Vector3.FORWARD)
+		await look(kind + "_4dead")
+		await ticks(150)
+		await look(kind + "_5spec")
+		if not dm:
+			g._end_round(0, "elim")
+			await ticks(30)
+			await look(kind + "_6post")
+			g.score[0] = 13
+			g.time_left = 0.0
+		else:
+			g.time_left = 0.0
+		await ticks(3)
+		await look(kind + "_7over")
