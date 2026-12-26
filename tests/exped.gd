@@ -7,6 +7,7 @@ var g: ExpGame
 var map: GameMap
 var a := {}
 var talk := []
+var said := []
 
 func ok(c: bool, w: String) -> void:
 	print(("ok   " if c else "FAIL ") + w)
@@ -47,6 +48,7 @@ func fresh(run: Expedition, human := false) -> void:
 	g.map_id = run.map_id()
 	talk.clear()
 	g.radio.connect(func(c: Character, t: String) -> void: talk.append("%s：%s" % [c.display_name, t]))
+	g.notice.connect(func(t: String) -> void: said.append(t))
 	g.start_run(run, human)
 
 func _ready() -> void:
@@ -56,10 +58,16 @@ func _ready() -> void:
 	seed(int(a.get("seed", "3")))
 	if a.has("sim"):
 		await sim()
+	elif a.has("gates"):
+		await gates()
 	elif a.has("flow"):
 		await flow()
-	else:
-		await rules()
+	else:                                # 三段互不依赖，part=rules|party|more 可以分开同时跑
+		await load_map("town")
+		for p: Array in [["rules", rules], ["party", party], ["more", more]]:
+			if a.get("part", p[0]) == p[0] and not (a.has("quick") and p[0] == "party"):
+				await p[1].call()
+		print("exped: 失败 ", fails)
 	get_tree().quit(1 if fails else 0)
 
 # ---------- 自动打 ----------
@@ -238,7 +246,6 @@ func walk(to: Vector3, secs: float) -> void:
 	c.cmd.move = Vector2.ZERO
 
 func rules() -> void:
-	await load_map("town")
 	# --- 队伍与强化 ---
 	var run := perks([])
 	ok(run.members.size() == 3 and run.alive().size() == 3 and run.members.map(func(m: Dictionary) -> String: return m.name).size() == 3, "三名队员")
@@ -471,10 +478,6 @@ func rules() -> void:
 	g.bomb.t = 0.05
 	await ticks(8)
 	ok(g.state == Game.State.POST and not g.win, "炸了就输")
-	if not a.has("quick"):
-		await party()
-	await more()
-	print("exped: 失败 ", fails)
 
 # ---------- 联机的规则（真人由测试直接操作，不经过网络） ----------
 
@@ -783,11 +786,26 @@ func more() -> void:
 	mate(2).nades.clear()
 	g.next_wave = 11.9
 	await ticks(2)
-	ok(g.xs.ends.size() == 2, "说明从哪来")
+	ok(g.gates.size() > 1 and g.xs.ends.size() == 1, "头一波从一个口子来，据点有 %d 个口子" % g.gates.size())
 	var from: Vector3 = g.doors[0]
 	g.next_wave = 0.0
 	await ticks(2)
 	ok(g.team_chars(0).any(func(c: Character) -> bool: return c.global_position.distance_to(from) < 4.0) and mate(2).nades.size() == 1, "真从那里来，还补了一颗投掷物")
+	var used_ways := {}
+	for w in g.waves.size():
+		g.wave = w
+		g._plan_wave()
+		ok(g.ways.size() == g.doors.size() and g.ways.all(func(p: Vector3) -> bool: return absf(p.distance_to(g.point)) < 17.0), "第 %d 波走 %d 路：%s" % [w + 1, g.ways.size(), said[-1]])
+		for p: Vector3 in g.ways:
+			used_ways[p] = true
+	ok(used_ways.size() == g.gates.size() and g.ways.size() == mini(3, g.gates.size()), "每个口子都会来人，最后一波全都来")
+	ok(g.brain[1]._spots.size() >= 2, "队员跟着换位置")
+	# --- 每样道具一个键 ---
+	var keys := {}
+	for t: String in Expedition.TOOLS:
+		keys[Settings.key("tool_" + t)] = true
+		ok(Settings.key("tool_" + t) in Expedition.perk_text(t), "%s 的说明写着自己的键" % t)
+	ok(keys.size() == Expedition.TOOLS.size(), "道具的键互不相同")
 	# --- 忍着不开枪、同步开火 ---
 	run = perks(["sync", "quiet"], "raid")
 	await fresh(run, true)
@@ -881,3 +899,52 @@ func more() -> void:
 	g.clock += 8.0
 	g.brain[0].task(guard)
 	ok(g.brain[0].jobs[guard].k == old and g.alarm < 0.0, "过一会儿回去，没有警报")
+
+## 死守：敌人都从哪些口子进来。… -- gates [map=town]
+func gates() -> void:
+	for id: String in [a.map] if a.has("map") else ["town", "port", "frost"]:
+		await load_map(id)
+		for z in 2:
+			var hits := {}
+			var cl := []
+			for rep in 5:
+				var run := perks([], 1)
+				await fresh(run, true)
+				if g.zone != z:
+					g.zone = z
+					g.point = map.site_center(z)
+				var i := 1
+				for c in g.team_chars(1):
+					c.global_position = map.hold_spots(z)[i % map.hold_spots(z).size()].pos
+					i += 1
+				if rep == 0:
+					for p: Vector3 in g.dm_points:
+						_gate(p, cl)
+					print("== %s %s 点：%d 个落点 -> %s" % [id, "AB"[z], g.dm_points.size(), str(cl.map(func(q: Array) -> String: return "%s(%d,%d) %d处" % [g.brain[1]._place(q[0]), q[0].x, q[0].z, q[1]]))])
+				g.wave = 0
+				g._find_gates()
+				for w in g.waves.size():
+					g.wave = w
+					g._plan_wave()
+					for q: Vector3 in g.ways:
+						var k := "%s(%d,%d)" % [g.gates.filter(func(o: Dictionary) -> bool: return o.at == q)[0].name if g.gates.any(func(o: Dictionary) -> bool: return o.at == q) else "?", q.x, q.z]
+						hits[k] = hits.get(k, 0) + 1
+					if rep == 0:
+						print("   ", said[-1])
+			print("   现在实际：", hits)
+
+func _gate(p: Vector3, cl: Array) -> Vector3:
+	var seg := NavigationServer3D.map_get_path(g.get_world_3d().navigation_map, p, g.point, true)
+	var l := 0.0
+	for i in range(seg.size() - 1, 0, -1):
+		var d := seg[i].distance_to(seg[i - 1])
+		if l + d > 15.0:
+			var at := seg[i].lerp(seg[i - 1], (15.0 - l) / d)
+			for q: Array in cl:
+				if q[0].distance_to(at) < 6.0:
+					q[1] += 1
+					return q[0]
+			cl.append([at, 1])
+			return at
+		l += d
+	return Vector3.INF

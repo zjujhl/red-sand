@@ -22,7 +22,9 @@ res://tests/unit.tscn -- map=town
 res://tests/unit.tscn -- map=port
 res://tests/unit.tscn -- map=frost
 res://tests/exped.tscn -- flow
---fixed-fps 64 res://tests/exped.tscn
+--fixed-fps 64 res://tests/exped.tscn -- part=rules
+--fixed-fps 64 res://tests/exped.tscn -- part=party
+--fixed-fps 64 res://tests/exped.tscn -- part=more
 res://tests/ui.tscn
 res://tests/guard.tscn
 res://tests/audio.tscn

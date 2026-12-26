@@ -264,6 +264,27 @@ func _post(c: Character) -> Dictionary:
 			best = s
 	return best if not best.is_empty() else {pos = c.global_position, look = eg.point}
 
+## 死守：知道从哪几路来了，每路都有人盯着。只在据点附近换位置，已经看得见的不动
+func face(l: Array) -> void:
+	var bots := _bots()
+	var all := game.map.hold_spots(eg.zone).map(func(s: Dictionary) -> Vector3: return s.pos)
+	var used := []
+	for i in bots.size():
+		var c := bots[i]
+		var to: Vector3 = l[i % l.size()] + Vector3.UP * 1.4
+		var at: Vector3 = _spots[c].pos if _spots.has(c) else c.global_position
+		if at in used or not eg._clear(at + Vector3.UP * 1.6, to):
+			var bs := INF
+			for p: Vector3 in all:
+				if not p in used and p.distance_to(at) < bs and eg._clear(p + Vector3.UP * 1.6, to):
+					bs = p.distance_to(at)
+					at = p
+			if bs == INF:             # 哪都看不见那个口子：守原来的地方
+				used.append(at)
+				continue
+		used.append(at)
+		_spots[c] = {pos = at, look = to}
+
 # ---------- 敌人 ----------
 
 func _tick_foes() -> void:

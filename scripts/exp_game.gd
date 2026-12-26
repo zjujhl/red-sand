@@ -9,6 +9,7 @@ const RAID_TIME := 300.0
 const FUSE := 200.0
 const LEAVE_TIME := 110.0        # 拆完后撤离点最多等多久
 const EXIT_R := 5.0
+const GATE_R := 15.0               # 死守：离据点这么远算“口子”
 const CAP_R := 6.0
 const CAP_TIME := 14.0
 const SAVE_TIME := 3.0
@@ -36,7 +37,9 @@ var leaving := false
 var wave := 0                    # 死守：第几波
 var waves: Array = []
 var next_wave := SETUP
-var doors: Array = []            # 下一波从哪来
+var doors: Array = []            # 死守：下一波在哪些地方集合
+var ways: Array = []             # 死守：下一波从哪几个口子进来
+var gates: Array = []            # 死守：据点所有的口子 {at, name, from, used}
 const SETUP := 25.0              # 第一波之前的布置时间
 var last_t := 0.0                # 最后一波打了多久
 const LAST_CALL := 60.0
@@ -302,6 +305,86 @@ func _snipe(c: Character) -> void:
 func _setup_hold() -> void:
 	_ring(point, CAP_R, UiKit.ACC)
 	waves = [_n(3), _n(3), _n(4), _n(5)] if run.heat() < 1.0 else [_n(3), _n(4), _n(4), _n(5)]
+	_find_gates()
+
+## 从全图各处走到据点，看最后都从哪几个口子进来
+func _find_gates() -> void:
+	gates = []
+	var nav := get_world_3d().navigation_map
+	for p in dm_points:
+		var seg := NavigationServer3D.map_get_path(nav, p, point, true)
+		var l := 0.0
+		var at := Vector3.INF
+		var far := []                         # 口子再往外一点的地方，用来起名字
+		for i in range(seg.size() - 1, 0, -1):
+			var d := seg[i].distance_to(seg[i - 1])
+			var t := 1.0
+			while t <= d:
+				var q := seg[i].lerp(seg[i - 1], t / d)
+				if at == Vector3.INF and l + t >= GATE_R:
+					at = q
+				if l + t >= GATE_R:
+					far.append(q)
+				t += 1.0
+			l += d
+		if l < 30.0:
+			continue
+		var g := {}
+		for o: Dictionary in gates:
+			if o.at.distance_to(at) < 6.0:
+				g = o
+		if g.is_empty():
+			g = {at = at, from = [], used = randf() * 0.5, far = far}
+			gates.append(g)
+		g.from.append(p)
+	gates = gates.filter(func(o: Dictionary) -> bool: return o.from.size() > 2)
+	var names_ := []
+	for o: Dictionary in gates:
+		o.name = ""
+		for q: Vector3 in o.far:
+			var n: String = brain[1]._place(q).strip_edges()
+			if n != "附近" and n != "AB"[zone] + " 点" and not n in names_:
+				o.name = n
+				names_.append(n)
+				break
+		o.erase("far")
+
+## 下一波走哪几个口子：最近没用过的优先。头一波一路，中间两路，最后一波从所有口子来
+func _plan_wave() -> void:
+	doors = []
+	ways = []
+	var l := gates.duplicate()
+	l.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.used < b.used)
+	var eyes := team_chars(1)
+	for o: Dictionary in l.slice(0, 1 if wave == 0 or wave == 1 and l.size() < 3 else (3 if wave == waves.size() - 1 else 2)):
+		var best := Vector3.INF
+		var bs := INF
+		for p: Vector3 in o.from:
+			if eyes.any(func(c: Character) -> bool: return c.global_position.distance_to(p) < 20.0 or _clear(c.eye(), p + Vector3.UP * 1.5)):
+				continue
+			var s := _way(p, point) + randf() * 25.0
+			if s < bs:
+				bs = s
+				best = p
+		if best != Vector3.INF:
+			doors.append(best)
+			ways.append(o.at)
+			o.used += 1.0 + randf() * 0.3
+	if doors.is_empty():
+		doors = [_entry(point)]
+		ways = [doors[0]]
+	var at := []
+	for i in ways.size():
+		var o: Array = gates.filter(func(q: Dictionary) -> bool: return q.at == ways[i])
+		var n: String = o[0].name if not o.is_empty() else brain[1]._place(doors[i]).strip_edges()
+		if n != "" and not n in at:
+			at.append(n)
+	var who := "最后一波" if wave == waves.size() - 1 else "下一波"
+	if at.is_empty():
+		tell("%s要来了，看红色标记" % who)
+	else:
+		tell("%s%s从%s来" % [who, ["", "", "分两路，", "分三路，"][ways.size()], "、".join(at)])
+	brain[1].face(ways)
 
 func _ring(at: Vector3, r: float, col: Color) -> void:
 	_rings.append([at, r, col])
@@ -523,12 +606,10 @@ func _hold_tick(dt: float) -> void:
 			next_wave = minf(next_wave, 14.0)
 		next_wave -= dt
 		if next_wave < 12.0 and doors.is_empty():
-			doors = [_entry(point), _entry(point)]
-			var at := [brain[1]._place(doors[0]).strip_edges(), brain[1]._place(doors[1]).strip_edges()]
-			tell("%s从%s来" % ["最后一波" if wave == waves.size() - 1 else "下一波", at[0] if at[0] == at[1] else at[0] + "和" + at[1]])
+			_plan_wave()
 		if next_wave <= 0.0:
 			if doors.is_empty():
-				doors = [_entry(point), _entry(point)]
+				_plan_wave()
 			_send(waves[wave])
 			doors = []
 			wave += 1
@@ -543,6 +624,8 @@ func _hold_tick(dt: float) -> void:
 						if not q in c.nades:
 							c.nades.append(q)
 							break
+	if doors.is_empty() and not ways.is_empty() and (next_wave < 36.0 or last_t > 14.0):     # 人都压上来了，收起标记
+		ways = []
 	time_left = next_wave if wave < waves.size() else 0.0
 	# 据点里只剩敌人才算被占
 	var inside := [0, 0]
@@ -559,13 +642,8 @@ func _hold_tick(dt: float) -> void:
 func _send(n: int) -> void:
 	var spots: Array = map.plant_spots(zone)
 	for i in n:
-		var from: Vector3 = doors[i % 2]
-		var via := []
-		if i % 2 == 1:
-			var r: Array = map.routes(zone).pick_random()
-			var p: Vector3 = r[r.size() - 1] if r.size() < 2 else r[r.size() - 2]
-			if _way(from, p) < _way(from, point) + 12.0:
-				via.append(p)
+		var from: Vector3 = doors[i % doors.size()]
+		var via := [ways[i % doors.size()]]
 		var a := randf() * TAU
 		_foe(from + Vector3(cos(a), 0, sin(a)) * (0.6 + i * 0.25), {k = "rush", pos = spots[i % spots.size()], via = via})
 	raise_alarm(point)

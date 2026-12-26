@@ -79,9 +79,9 @@ func _charge(c: Character) -> bool:
 	if p == Vector3.INF or p.distance_to(c.global_position) > 3.5:
 		p = g.floor_at(c.global_position + Vector3.UP * 0.3)
 	charges.append({pos = p, by = c})
-	g.things.append(["charge", p, c.yaw, 0])
+	g.things.append(["charge", p, c.yaw, c.cid])
 	Sfx.at("nade_bounce", p, 12.0, -4.0)
-	g.tell("放好了，再按一次 [%s] 引爆" % Settings.key("cmd3") if c == g.player else "放好了，再按一次引爆", c)
+	g.tell("放好了，再按一次 [%s] 引爆" % Settings.key("tool_charge") if c == g.player else "放好了，再按一次引爆", c)
 	return true
 
 ## 自己放的，或者放的人已经倒下

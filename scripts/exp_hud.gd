@@ -59,6 +59,8 @@ func _draw() -> void:
 	_squad()
 	if g.state == Game.State.FREEZE:
 		_brief()
+	elif Settings.key_tips and g.state == Game.State.LIVE:
+		_keys()
 	_use()
 	if not _ban.is_empty() and g.state == Game.State.LIVE:
 		var a := minf(_ban.t, 1.0)
@@ -151,19 +153,15 @@ func _squad() -> void:
 		y += 44
 	for i in x.tools.size():
 		var t: Array = x.tools[i]
-		var on: bool = i == pc.tool_i % x.tools.size()
-		var s := "%s  ×%d" % [Expedition.PERKS[t[0]].name, t[1]]
-		if t[2] > 0:
-			s += "  已放 %d" % t[2]
+		var put := x.my_charges(pc.c.cid) if t[0] == "charge" else 0
+		var on: bool = t[1] > 0 or put > 0
+		var s := "引爆放好的炸药" if put > 0 else "%s  ×%d" % [Expedition.PERKS[t[0]].name, t[1]]      # 放好了：同一个键这时是引爆
 		draw_rect(Rect2(24, y, 208, 26), Color(0.05, 0.05, 0.05, 0.62 if on else 0.35))
 		if on:
-			draw_rect(Rect2(24, y, 3, 26), UiKit.ACC)
-		_text(Vector2(36, y + 19), s, 16, (UiKit.TEXT if on else UiKit.DIM) if t[1] > 0 or t[2] > 0 else Color(UiKit.TEXT, 0.3))
-		if on:
-			_text(Vector2(224, y + 19), "[%s]" % Settings.key("cmd3"), 15, UiKit.ACC, 2)
+			draw_rect(Rect2(24, y, 3, 26), UiKit.BAD if put > 0 else UiKit.ACC)
+		_text(Vector2(36, y + 19), s, 16, UiKit.TEXT if on else Color(UiKit.TEXT, 0.3))
+		_text(Vector2(224, y + 19), "[%s]" % Settings.key("tool_" + t[0]), 15, UiKit.ACC if on else Color(UiKit.TEXT, 0.3), 2)
 		y += 29
-	if x.tools.size() > 1:
-		_text(Vector2(36, y + 16), "[%s] 换道具" % Settings.key("buy"), 14, UiKit.DIM)
 
 ## 名字太长就截短
 func _fit(s: String, sz: int, w: float) -> String:
@@ -259,6 +257,19 @@ func _use() -> void:
 		var far := g.team_chars(1).filter(func(o: Character) -> bool: return o.global_position.distance_to(x.exit_pos) >= ExpGame.EXIT_R + 2.0).size()
 		_text(Vector2(cx, y), "%.1f 秒后出发" % x.exit_t if x.leaving else ("等更多人到了再出发" if x.kind != "rescue" else "人到齐了再出发"), 25, UiKit.GOOD, 1)
 		_text(Vector2(cx, y + 28), "还有 %d 人没到。走出圈子可以等他们" % far if far > 0 else "人齐了，守住", 18, UiKit.BAD if far > 0 else UiKit.TEXT, 1)
+
+## 右边一直列着指挥队员的键，设置里可以关
+func _keys() -> void:
+	var l := []
+	if pc.c.alive:
+		if g.team_chars(1).any(func(c: Character) -> bool: return not c.is_player):
+			l = [["cmd1", "跟我来"], ["cmd2", "去准星那里守着"], ["cmd4", "原地守住"], ["cmd5", "自由行动，见敌就打"]]
+		l.append(["use", "救人、拆弹、拿东西"])
+	var y := size.y * 0.5 - l.size() * 12.0
+	for q: Array in l:
+		_text(Vector2(size.x - 24, y), q[1], 15, Color(UiKit.TEXT, 0.62), 2)
+		_text(Vector2(size.x - 32 - _w(q[1], 15), y), "[%s]" % Settings.key(q[0]), 15, Color(UiKit.ACC, 0.8), 2)
+		y += 24
 
 func _brief() -> void:
 	var d: Dictionary = Expedition.KINDS[x.kind]

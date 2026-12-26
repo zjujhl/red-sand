@@ -70,7 +70,7 @@ func pull(e: ExpGame) -> void:
 	gone = e.job.gone
 	captive = e.job.captive.cid if e.job.captive and e.job.captive.bound else -1
 	sync_t = e.gear.mark_t
-	ends = [e.job.path[-1]] if e.kind == "ambush" else e.doors
+	ends = [e.job.path[-1]] if e.kind == "ambush" else e.ways
 	uses = e.job.uses.map(func(u: Dictionary) -> Array: return [u.pos, u.text, u.need, u.k, u.by.cid if u.by else -1])
 	perks = e.run.perks
 	rings = e._rings
@@ -187,6 +187,10 @@ func draw_rings() -> void:
 		m.global_position = g.floor_at(r[0]) + Vector3.UP * 0.05
 
 ## 地上的东西：补给箱、炸药、诱饵
+## 我按下去会引爆的炸药：自己放的，或者放的人已经倒下
+func my_charges(cid: int) -> int:
+	return things.filter(func(t: Array) -> bool: return t[0] == "charge" and (t[3] == cid or who(t[3]) == null or not who(t[3]).alive)).size()
+
 func draw_things() -> void:
 	var seen := {}
 	for t: Array in things:

@@ -1249,17 +1249,14 @@ func _exp_client4(g: NetGame) -> void:
 	ok(g.xs.goals().any(func(q: Array) -> bool: return q[1] == "被俘的人") and g.xs.tools.size() == 3, "目标和三样道具")
 	if A.id == "1":
 		ok(await until(func() -> bool: return heard("tool"), 30), "用道具")
-		while g.xs.tools[main.pc.tool_i % g.xs.tools.size()][0] != "charge":
-			await tap("buy")
-		await tap("cmd3")
+		await tap("tool_charge")
 		ok(await until(func() -> bool: return g.xs.things.size() == 1 and g.xs._nodes.size() == 1, 5), "看到放下的炸药")
 		await wait(3.0)
-		await tap("cmd3")
+		ok(g.xs.my_charges(g.player.cid) == 1, "知道再按是引爆")
+		await tap("tool_charge")
 		ok(await until(func() -> bool: return g.xs.things.is_empty() and g.xs._nodes.is_empty(), 5), "炸药引爆")
-		while g.xs.tools[main.pc.tool_i % g.xs.tools.size()][0] != "decoy":
-			await tap("buy")
 		await wait(1.0)
-		await tap("cmd3")
+		await tap("tool_decoy")
 	else:
 		ok(await until(func() -> bool: return heard("free"), 60), "去松绑")
 		ok(g.use_taken(g.player) and not g.xs.near_use(g.player.global_position).is_empty(), "提示松绑")

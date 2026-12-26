@@ -288,7 +288,7 @@ static func map_name(id: String) -> String:
 
 static func perk_text(p: String) -> String:
 	var d: Dictionary = PERKS[p]
-	return d.text % ("[" + Settings.key("cmd3") + "]") if d.has("uses") else d.text
+	return d.text % ("[" + Settings.key("tool_" + p) + "]") if d.has("uses") else d.text
 
 static func gift_text(l: Array) -> String:
 	return " + ".join(l.filter(func(p: String) -> bool: return p != "").map(func(p: String) -> String: return GIFTS[p].name))
