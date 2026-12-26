@@ -1362,6 +1362,40 @@ func tactics() -> void:
 					flank += int(not g.tact.route(c, p).is_empty())
 					break
 		ok(n >= 12 and found >= n * 0.85 and peeks >= n * 0.6 and flank >= n * 0.35, "%s %d 处：有掩体 %d，能探头 %d，有侧路 %d" % [id, n, found, peeks, flank])
+	# 炸墙：去的地方隔着能炸的墙，近得多就炸开进去；喊一声、响之前有空当
+	var blown := 0
+	for i in 4:
+		var id := Towns.make(Seeds.LIST[(i * 41 + 7) % Seeds.LIST.size()], "sand")
+		await load_map(id)
+		var run := perks([], "raid")
+		run.now.map = id
+		await fresh(run, true)
+		await still()
+		g.hush = false
+		var c: Character = g.team_chars(0).filter(func(o: Character) -> bool: return o != g.chief and o.special == "")[0]
+		var b := Bot.new()
+		b.setup(c, g, 1)
+		c.controller = b
+		c.add_child(b)
+		var w: Dictionary = map.breaches[0]
+		c.global_position = w.pos + w.normal * 6.0 if g._way(w.pos + w.normal * 6.0, w.pos + w.normal * 1.8) < 9.0 else w.pos + w.normal * 2.5
+		var goal: Vector3 = NavigationServer3D.map_get_closest_point(g.get_world_3d().navigation_map, w.pos - w.normal * 9.0)
+		for o in g.team_chars(1):
+			o.global_position = g.exit_pos + Vector3.UP * 0.1
+		g.brain[0].seen_pos = goal
+		g.brain[0].seen_t = g.clock
+		g.brain[0].jobs[c] = {k = "hunt", at = goal, t = g.clock + 30.0}
+		var said_t := -1.0
+		for k in 64 * 14:
+			g.brain[0].seen_t = g.clock
+			g.brain[0].seen_pos = goal
+			await get_tree().physics_frame
+			if said_t < 0.0 and g.tact.of(c).get("fuse", -1.0) > 0.0:
+				said_t = g.clock
+			if w.open:
+				break
+		blown += int(w.open and g.clock - said_t > 1.5)
+	ok(blown >= 3, "隔着能炸的墙，4 座镇子里有 %d 座会炸开，响之前至少留一秒半" % blown)
 	# 真打一场：看他们是不是真的会这几样
 	await load_map("town")
 	for i in 3:
