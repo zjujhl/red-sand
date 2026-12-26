@@ -17,7 +17,7 @@ const SAVE_R := 1.9
 const PARTY := 4                 # 联机最多几名真人
 const DOWN_TIME := 25.0
 const HURT_HP := 75              # 带伤的人最多这么多血
-const TOUGH := [0.42, 0.55, 0.66]      # 小队受到的伤害
+const TOUGH := [0.42, 0.55, 0.55]      # 小队受到的伤害
 
 var run: Expedition
 var kind := "raid"
