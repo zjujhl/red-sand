@@ -82,7 +82,7 @@ async function tidy() {                          // 清掉旧版本留下的缓�
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 class Pool {
 	constructor(n) {
-		const url = URL.createObjectURL(new Blob([CFG.worker], { type: 'text/javascript' })), wasm = b64(CFG.bc);
+		const url = URL.createObjectURL(new Blob([CFG.worker], { type: 'text/javascript' })), wasm = b64(CFG.bc), lz = b64(CFG.lz);
 		this.wait = []; this.jobs = new Map(); this.id = 0;
 		this.idle = [];
 		this.all = Array.from({ length: n }, () => {
@@ -93,7 +93,7 @@ class Pool {
 				if (e.data.err) j.no(new Error(e.data.err)); else j.ok(e.data.res);
 			};
 			w.onerror = (e) => { for (const j of this.jobs.values()) j.no(new Error(e.message || '后台线程出错')); this.jobs.clear(); };
-			w.postMessage({ wasm });
+			w.postMessage({ wasm, lz });
 			this.idle.push(w);
 			return w;
 		});
@@ -109,11 +109,6 @@ class Pool {
 	close() { this.all.forEach((w) => w.terminate()); }
 }
 
-async function gunzip(b, sink) {
-	const rd = new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
-	for (;;) { const { done, value } = await rd.read(); if (done) return; sink(value); }
-}
-
 // tail：末尾多留一段，给每版都变的那部分
 async function unpack(b, pool, got, tail) {
 	const dv = new DataView(b.buffer, b.byteOffset);
@@ -121,21 +116,13 @@ async function unpack(b, pool, got, tail) {
 	const n = dv.getUint32(4, true), meta = JSON.parse(new TextDecoder().decode(b.subarray(8, 8 + n)));
 	const out = new Uint8Array(meta.size + (tail || 0)), wavs = {};
 	let at = 8 + n;
-	// 其余部分按顺序填进贴图之间的空隙，后面接着声音
-	const spans = [];
-	let last = 0;
-	for (const t of meta.tex) { spans.push([out, last, t.o]); last = t.o + t.z; }
-	spans.push([out, last, meta.size]);
-	for (const [name, len] of meta.wav) { const w = new Uint8Array(len); wavs[name] = w.buffer; spans.push([w, 0, len]); }
-	let si = 0, pos = spans[0][1];
-	const rest = gunzip(b.subarray(at, at + meta.gz), (v) => {
-		for (let i = 0; i < v.length;) {
-			while (pos >= spans[si][2]) { si++; pos = spans[si][1]; }
-			const s = spans[si], c = Math.min(v.length - i, s[2] - pos);
-			s[0].set(v.subarray(i, i + c), pos); i += c; pos += c;
-		}
+	// 其余部分按顺序填进贴图之间的空隙
+	const rest = pool.run({ data: b.slice(at, at + meta.lz), raw: meta.raw }).then((v) => {
+		let last = 0, i = 0;
+		for (const t of [...meta.tex, { o: meta.size, z: 0 }]) { out.set(v.subarray(i, i + t.o - last), last); i += t.o - last; last = t.o + t.z; }
+		if (i !== v.length) throw new Error('素材包已损坏，请刷新页面重试');
 	});
-	at += meta.gz;
+	at += meta.lz;
 	await Promise.all([rest, ...meta.tex.map((t) => {
 		const data = b.slice(at, at + t.n); at += t.n;
 		return pool.run({ data, w: t.w, h: t.h, m: t.m, k: t.k, p: t.p }).then((r) => {
@@ -143,6 +130,7 @@ async function unpack(b, pool, got, tail) {
 			out.set(r, t.o); got(t.z);
 		});
 	})]);
+	for (const [name, len] of meta.wav) { wavs[name] = b.slice(at, at + len).buffer; at += len; }
 	return { pck: out, wavs };
 }
 
@@ -152,11 +140,13 @@ const RS = window.RS = {
 	// 每个素材包的进度：[已下载, 总量, 已还原, 总量]；正在进行的任务，几张地图共用的包只做一次
 	prog: {}, job: {}, _pool: null, _using: 0,
 	bring(names) { return Promise.all(names.filter((n) => !this.done[n]).map((n) => this.job[n] || (this.job[n] = this.one(n).finally(() => { delete this.job[n]; })))); },
+	pool() { return this._pool = this._pool || new Pool(Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1))); },
+	free() { if (!--this._using) { this._pool.close(); this._pool = null; } },
 	async one(n) {
 		const c = CFG.packs[n], x = c.x, p = this.prog[n] = [0, c.n + (x ? x.n : 0), 0, c.t], got = [0, 0];
 		const load = (k, d) => get(d.f, d.n, (v) => { got[k] = v; p[0] = got[0] + got[1]; });
 		this._using++;
-		const pool = this._pool = this._pool || new Pool(Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1)));
+		const pool = this.pool();
 		try {
 			let have;
 			for (let again = 0; ; again++) {
@@ -179,7 +169,7 @@ const RS = window.RS = {
 			have.pck = null;
 			await RS_AUDIO.load(have.wavs);
 			this.done[n] = 1;
-		} finally { if (!--this._using) { this._pool.close(); this._pool = null; } }
+		} finally { this.free(); }
 	},
 	need(map) {
 		const names = (CFG.maps[map] || []).filter((n) => !this.done[n] && !this.job[n]);
@@ -280,7 +270,7 @@ const consent = (msg) => new Promise((go) => {
 });
 
 function unfit() {
-	if (!window.WebAssembly || !window.DecompressionStream || !window.OffscreenCanvas || !window.Worker) return '浏览器版本太旧，请用最新版的 Chrome 或 Edge 打开';
+	if (!window.WebAssembly || !window.OffscreenCanvas || !window.Worker) return '浏览器版本太旧，请用最新版的 Chrome 或 Edge 打开';
 	const gl = document.createElement('canvas').getContext('webgl2');
 	if (!gl) return '这个浏览器没有开启 WebGL 2（硬件加速）。请在浏览器设置里打开“使用图形加速”，或换用最新版的 Chrome / Edge';
 	const info = gl.getExtension('WEBGL_debug_renderer_info');
@@ -337,9 +327,15 @@ async function boot() {
 	try { RS.times.cached = !!(await (await caches.open('red-sand')).match(CFG.packs.base.f)); } catch (e) { /* 没有缓存功能 */ }
 	RS_AUDIO.create();
 	const real = window.fetch.bind(window);
-	const wasm = get(CFG.engine.f, CFG.engine.n, (v) => { eng[0] = v; });
+	const wasm = get(CFG.engine.f, CFG.engine.n, (v) => { eng[0] = v; }).then(async (b) => {
+		RS._using++;
+		try { return await RS.pool().run({ data: b, raw: CFG.engine.raw }); }
+		catch (e) { await forget(CFG.engine.f); throw new Error('引擎文件不完整，请重新载入'); }
+		finally { RS.free(); }
+	});
+	wasm.catch(() => 0);
 	// 引擎只会按文件名去取 wasm：把已经拿到的数据给它
-	window.fetch = (u, o) => (u === 'red-sand.wasm' ? wasm.then((b) => new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip')), { headers: { 'content-type': 'application/wasm' } })) : real(u, o));
+	window.fetch = (u, o) => (u === 'red-sand.wasm' ? wasm.then((b) => new Response(new Blob([b]), { headers: { 'content-type': 'application/wasm' } })) : real(u, o));
 	const args = ['--main-pack', '/packs/base.pck', '--audio-driver', 'Dummy', ...(q.get('eargs') || '').split(' ').filter(Boolean), '--'].concat((q.get('args') || '').split(' ').filter(Boolean), ['webmap=' + map]);
 	const engine = RS.engine = new Engine({ args, canvas: $('canvas'), canvasResizePolicy: 2, executable: 'red-sand', focusCanvas: true, persistentPaths: ['/userfs'], unloadAfterInit: true, onExit() { RS.exit(); } });
 	RS.ready = engine.init('red-sand');

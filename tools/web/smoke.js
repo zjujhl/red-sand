@@ -13,10 +13,12 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright-core');
 		const t = m.text();
 		if (/ReadPixels/.test(t)) return;
 		console.log(t.slice(0, 500));
+		if (/GL_INVALID/.test(t)) bad.push(t);             // 多半是贴图没传上去
 		if (/SCRIPT ERROR|SHADER ERROR|Shader (compilation|linking) failed/i.test(t)) bad.push(t);
 		if (/^SMOKE GAME/.test(t)) pic = p.screenshot({ path: shot, timeout: 120000 }).catch((e) => console.log('截图失败 ' + e.message));
 		if (/^SMOKE OK/.test(t)) ok = true;
 	});
+	if (process.env.NOLATE) await p.route(/\/hi-[^/]*\.bin/, (r) => r.abort());        // 高清包一直下不来：游戏要照常
 	const t0 = Date.now();
 	await p.goto(url + (url.includes('?') ? '&' : '?') + 'args=--smoke=user://');
 	const title = await p.title();
@@ -25,6 +27,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright-core');
 	if (ok && (!img || img.length < 120000)) bad.push('画面几乎没有内容（截图 ' + (img ? img.length : 0) + ' 字节），可能是黑屏');
 	const text = await p.content().catch(() => version);
 	if (!text.includes(version)) bad.push('页面里没有版本号 ' + version);
+	console.log(await p.evaluate(() => { const l = Object.values(RS_CONFIG.later || {}).flat(), t = RS.times; return `后台包到了 ${l.filter((x) => RS.done[x]).length}，失败 ${l.filter((x) => RS.fail[x]).length}；还原 ${(t.packs / 1000).toFixed(1)} 秒，启动 ${((t.start - t.packs) / 1000).toFixed(1)} 秒`; }).catch(() => ''));
 	await b.close();
 	if (!ok || bad.length) { console.error('没有通过：' + url + '\n' + bad.join('\n').slice(0, 4000)); process.exit(1); }
 	console.log(`通过：${title}，${((Date.now() - t0) / 1000).toFixed(0)} 秒`);

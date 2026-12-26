@@ -3,10 +3,21 @@
 
 用法：build.py 引擎目录（含 red-sand.js / red-sand.wasm.gz） 素材包目录 版本号 输出目录 [单文件输出路径]
 """
-import base64, hashlib, json, os, re, shutil, sys
+import base64, gzip, hashlib, json, lzma, os, re, shutil, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 SRC = os.path.join(ROOT, 'web', 'src')
+
+
+def shrink(gz):
+    """引擎改用 LZMA（小四成）。压一次要半分钟，结果留在 build/webp"""
+    f = os.path.join(ROOT, 'build', 'webp', 'engine-%s.lz' % hashlib.sha256(gz).hexdigest()[:16])
+    b = gzip.decompress(gz)
+    if not os.path.exists(f):
+        z = lzma.compress(b, format=lzma.FORMAT_ALONE, filters=[{'id': lzma.FILTER_LZMA1, 'preset': 9 | lzma.PRESET_EXTREME, 'dict_size': 1 << 26, 'pb': 0, 'nice_len': 273}])
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        open(f, 'wb').write(z)
+    return open(f, 'rb').read(), len(b)
 
 
 def main():
@@ -15,10 +26,10 @@ def main():
     read = lambda *p: open(os.path.join(*p), encoding='utf-8').read()
     raw = lambda *p: open(os.path.join(*p), 'rb').read()
     index = json.load(open(os.path.join(packs, 'index.json')))
-    wasm = raw(engine, 'red-sand.wasm.gz')
+    wasm, size = shrink(raw(engine, 'red-sand.wasm.gz'))
     name = 'engine-%s.bin' % hashlib.sha256(wasm).hexdigest()[:10]
-    cfg = dict(version=version, engine={'f': name, 'n': len(wasm)}, packs=index['packs'], maps=index['maps'],
-               worker=read(SRC, 'worker.js'), bc=base64.b64encode(raw(SRC, 'bc.wasm')).decode())
+    cfg = dict(version=version, engine={'f': name, 'n': len(wasm), 'raw': size}, **index,
+               worker=read(SRC, 'worker.js'), bc=base64.b64encode(raw(SRC, 'bc.wasm')).decode(), lz=base64.b64encode(raw(SRC, 'lz.wasm')).decode())
     whole = lambda p: p['n'] + p.get('x', {'n': 0})['n']
     files = [y['f'] for x in index['packs'].values() for y in (x, x.get('x')) if y]
     safe = lambda s: s.replace('</script', '<\\/script').replace('<!--', '<\\!--')
