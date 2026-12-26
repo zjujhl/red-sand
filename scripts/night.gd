@@ -131,6 +131,7 @@ static func fall(m: GameMap) -> void:
 	m.set_meta("day", day)
 	for x: ShaderMaterial in m._gi_mats:
 		x.set_shader_parameter("gi_gain", m.gi_gain * GI)
+		x.set_shader_parameter("gi_floor", m.gi_floor * GI)
 	m.sun.light_color = MOON
 	m.sun.light_energy = 0.21
 	e.ambient_light_color = Color(0.25, 0.36, 0.62)
@@ -154,5 +155,6 @@ static func rise(m: GameMap) -> void:
 		sky.set_shader_parameter(k, day.sky[k])
 	for x: ShaderMaterial in m._gi_mats:
 		x.set_shader_parameter("gi_gain", m.gi_gain)
+		x.set_shader_parameter("gi_floor", m.gi_floor)
 	m.sun.light_color = day.sun[0]
 	m.sun.light_energy = day.sun[1]

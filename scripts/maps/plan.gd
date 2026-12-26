@@ -515,47 +515,101 @@ func _find_halls() -> void:
 				doors.append([c.x, c.y, 1, 1, halls.size() - 1])
 
 
-## 封死的门洞：两边都是路，炸开能少绕至少 20 米。墙厚两格的先凿进去一格
+## 封死的门洞：两个包点各留一处，离包点 16 米以内，从外面炸进去至少少走 15 米；有合适的再留第三处。
+## 要么在墙上开（厚两三格的，后面那几格先凿通），要么把通进场子的一条街砌断
 func _find_breaches() -> String:
 	var l := []
 	for z in range(3, gh - 3):
 		for x in range(3, gw - 3):
 			if _cell[z * gw + x] > 0:
 				continue
-			for ax in 2:
-				var d := Vector2i(1 - ax, ax)      # ax=0 左右走，1 上下走
+			for d: Vector2i in DIR:
 				var s := Vector2i(d.y, d.x)
-				if not _is(x - d.x, z - d.y) or _is(x + s.x, z + s.y) or _is(x - s.x, z - s.y):
-					continue
-				var deep := 1
-				if not _is(x + d.x, z + d.y):
-					deep = 2
-					if _is(x + d.x + s.x, z + d.y + s.y) or _is(x + d.x - s.x, z + d.y - s.y) or not _is(x + d.x * 2, z + d.y * 2):
-						continue
 				var a := Vector2i(x, z) - d
-				var b := Vector2i(x, z) + d * deep
-				if _lev[a.y * gw + a.x] + _lev[b.y * gw + b.x] == 0:
-					l.append([Vector2i(x, z), d, deep, a, b])
-	_mix(l)
-	var good := []
-	for q: Array in l.slice(0, 26):
-		var b: Vector2i = q[4]
-		var n := _flood(q[3], b.y * gw + b.x)[b.y * gw + b.x]
-		if n >= 9999:
-			continue
-		var save: int = (n - 1 - q[2]) * 2
-		if save >= 20:
-			good.append([mini(save, 60) + (20 if _key(q[3]) or _key(b) else 0), q, save])
-	good.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0] or a[0] == b[0] and a[1][0].y * gw + a[1][0].x < b[1][0].y * gw + b[1][0].x)
-	for g: Array in good:
-		var at: Vector2i = g[1][0]
-		if breaches.size() >= 3 or breaches.any(func(o: Array) -> bool: return absi(o[0] - at.x) + absi(o[1] - at.y) < 7):
-			continue
-		breaches.append([at.x, at.y, int(g[1][1].x == 0), g[2]])
-		if g[1][2] == 2:
-			var c: Vector2i = at + g[1][1]
-			_dig(c.x, c.y, 1, 1, false, 1)
-	return "" if not breaches.is_empty() else "没有值得炸的墙"
+				if not _is(a.x, a.y) or _lev[a.y * gw + a.x] != 0:
+					continue
+				var c := Vector2i(x, z)
+				var deep := 0
+				while deep < 4 and c.x > 1 and c.y > 1 and c.x < gw - 2 and c.y < gh - 2 and not (_is(c.x, c.y) or _is(c.x + s.x, c.y + s.y) or _is(c.x - s.x, c.y - s.y)):
+					c += d
+					deep += 1
+				if deep in [1, 2, 3] and _is(c.x, c.y) and _lev[c.y * gw + c.x] == 0:
+					l.append([Vector2i(x, z), d, deep, a, c])
+	for i in 2:
+		var r: Array = _room[_site[i]]
+		var mid := _open_near(r, _mid_of(r))
+		var f := _flood(mid)
+		var best := []
+		var top := 0
+		for q: Array in l:                  # a 在外面，c 在包点一侧
+			var out := f[q[3].y * gw + q[3].x]
+			var into := f[q[4].y * gw + q[4].x]
+			var save: int = (out - into - 1 - q[2]) * 2
+			if out >= 9999 or save < 16 or (q[0] - mid).length_squared() > 56 or not _apart(q[0]):
+				continue
+			var k: int = mini(save, 40) - into * 3 - q[2] * 4 + (16 if _key(q[4]) else 0) + _r(8)
+			if best.is_empty() or k > top:
+				top = k
+				best = [q, save]
+		for m: Array in _mouth:             # 街口
+			var at := Vector2i(m[1], m[2])
+			var d := Vector2i(int(m[4] > m[3]), int(m[3] > m[4]))       # 街往哪头走
+			var s := Vector2i(d.y, d.x)
+			var n := maxi(m[3], m[4])
+			at += s * (n / 2)
+			if (at - mid).length_squared() > 56 or not _apart(at) or _is(m[1] - s.x, m[2] - s.y) or _is(m[1] + s.x * n, m[2] + s.y * n):
+				continue
+			var ok := true
+			for e in n:
+				var j: int = (m[2] + s.y * e) * gw + m[1] + s.x * e
+				ok = ok and _cell[j] > 0 and _lev[j] == 0 and _lev[j - d.y * gw - d.x] + _lev[j + d.y * gw + d.x] == 0
+			if not ok:
+				continue
+			var was := _cell.duplicate()
+			for e in n:
+				_cell[(m[2] + s.y * e) * gw + m[1] + s.x * e] = 0
+			var g := _flood(mid)
+			_cell = was
+			var j := at.y * gw + at.x
+			var o := d.y * gw + d.x
+			var out := maxi(g[j - o], g[j + o])
+			var into := mini(g[j - o], g[j + o])
+			var save := (out - into - 2) * 2
+			var k: int = mini(save, 40) - into * 3 + _r(8)
+			if out < 9999 and save >= 16 and (best.is_empty() or k > top):
+				top = k
+				best = [[at, d, 1, m], save]
+		if best.is_empty():
+			return "包点边上没有值得炸的墙"
+		_breach(best[0], best[1])
+	for q: Array in _mix(l).slice(0, 8):
+		if q[2] < 3 and _apart(q[0]) and _cell[q[0].y * gw + q[0].x] == 0:
+			var n := _flood(q[3], q[4].y * gw + q[4].x)[q[4].y * gw + q[4].x]
+			if n < 9999 and (n - 1 - q[2]) * 2 >= 20:
+				_breach(q, (n - 1 - q[2]) * 2)
+				break
+	return ""
+
+
+func _apart(at: Vector2i) -> bool:
+	return breaches.all(func(o: Array) -> bool: return absi(o[0] - at.x) + absi(o[1] - at.y) >= 7)
+
+
+func _breach(q: Array, save: int) -> void:
+	breaches.append([q[0].x, q[0].y, int(q[1].x == 0), save])
+	if q.size() == 4:                          # 街口砌断，只有正中一格能炸
+		var m: Array = q[3]
+		for z in range(m[2], m[2] + m[4]):
+			for x in range(m[1], m[1] + m[3]):
+				_cell[z * gw + x] = 0
+				if Vector2i(x, z) != q[0]:
+					fill.append([x, z, 1, 1])
+		lintels = lintels.filter(func(l: Array) -> bool: return not Rect2(l[0], l[1], l[2], l[3]).intersects(Rect2(m[1], m[2], m[3], m[4])))
+	else:
+		carve.append([q[0].x, q[0].y, 1, 1, 0, 1])
+	for i in range(1, q[2]):
+		var c: Vector2i = q[0] + q[1] * i
+		_dig(c.x, c.y, 1, 1, false, 1)
 
 
 ## 要紧的地方：包点、中路、屋子里
@@ -992,6 +1046,8 @@ func _put(k: String, x: int, z: int, face: int) -> bool:
 	if x < 4 or z < 4 or x + w > W - 4 or z + h > gh * 2 - 4:
 		return false
 	var l := _lev[(z >> 1) * gw + (x >> 1)]
+	if l > 20 and k not in ["bags", "barrel", "pots"]:       # 屋顶上只放小件
+		return false
 	for j in range(z, z + h):
 		for i in range(x, x + w):
 			if _occ[j * W + i] or _lev[(j >> 1) * gw + (i >> 1)] != l:
@@ -1134,8 +1190,6 @@ func _find_tower() -> void:
 
 ## 顺时针转 90 度，转 turn 次：进攻方不总在南边
 func _rotate() -> void:
-	for b: Array in breaches:
-		carve.append([b[0], b[1], 1, 1, 0, 1])
 	for k in turn:
 		var h := gh
 		var rect := func(r: Array, at := 0) -> void:
@@ -1214,7 +1268,11 @@ func _judge() -> String:
 	info.loops = _loops()
 	if info.loops < 5:
 		return "环路少"
+	for b: Array in breaches:            # 尽头是能炸的墙，不算死路
+		_cell[b[1] * gw + b[0]] = 1
 	info.dead = _dead()
+	for b: Array in breaches:
+		_cell[b[1] * gw + b[0]] = 0
 	if info.dead > 8:
 		return "死路多"
 	for q: Array in [[3, 0], [3, 1], [0, 1], [2, 0], [2, 1]]:

@@ -51,7 +51,7 @@ func _init(id: String) -> void:
 			rooms.append([r[0], r[1], r[2], r[3], DOOR_Y, use])
 	breach_look = ["drystone", Color(0.34, 0.27, 0.21)]
 	gi_ready = false
-	gi_floor = 0.05
+	gi_floor = 0.07
 	gi_ground = Color(0.66, 0.70, 0.76)
 	gi_paved = Color(0.52, 0.54, 0.57)
 	gi_top = Color(0.70, 0.74, 0.80, 1.0)

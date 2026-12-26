@@ -394,10 +394,19 @@ func _places(loaded := "") -> Array:
 	if stage == 0 and looks.any(func(l: String) -> bool: return Towns.LOOKS[l].pack == Towns.pack(loaded)):
 		looks = looks.filter(func(l: String) -> bool: return Towns.LOOKS[l].pack == Towns.pack(loaded))
 	var out := []
+	var tries := 0
 	while out.size() < 2:
-		var s: int = _one(Seeds.LIST)
-		if not (been + out).any(func(id: String) -> bool: return Towns.is_town(id) and Towns.seed_of(id) == s):
-			out.append(Towns.make(s, looks[out.size() % looks.size()]))
+		tries += 1
+		var id := Towns.make(_one(Seeds.LIST), looks[out.size() % looks.size()])
+		var old: Array = (been + out).filter(Towns.is_town)
+		if old.any(func(o: String) -> bool: return Towns.seed_of(o) == Towns.seed_of(id)):
+			continue
+		# 尽量不穿一样的打扮：一轮里每座都看得出是新地方
+		if tries < 60 and old.any(func(o: String) -> bool: return Towns.look_of(o) == Towns.look_of(id) and Towns.suit_of(o) == Towns.suit_of(id)):
+			continue
+		if tries < 60 and out.size() == 1 and Towns.time_of(out[0]) == Towns.time_of(id):
+			continue
+		out.append(id)
 	if stage > 0 and stage < LENGTH - 1 and been.all(Towns.is_town) and dice.randi() % 3 == 0:
 		out[dice.randi() % 2] = _one(GameMap.LIST).id
 	places[stage] = out

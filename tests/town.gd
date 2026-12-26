@@ -29,11 +29,11 @@ func plan() -> void:
 	for s: int in Seeds.LIST:
 		var p := TownPlan.new()
 		var t := Time.get_ticks_usec()
-		if p.build(s) != "" or p.starts.size() < 2 or p.breaches.is_empty() or p.hold_pts.any(func(l: Array) -> bool: return l.size() < 20):
+		if p.build(s) != "" or p.starts.size() < 2 or p.breaches.size() < 2 or p.hold_pts.any(func(l: Array) -> bool: return l.size() < 20):
 			bad.append(s)
 		slow = maxi(slow, Time.get_ticks_usec() - t)
 		h = (h * 31 + p.stamp()) & 0x7fffffff
-	ok(bad.is_empty(), "%d 座镇子都排得出来，出发点至少两处，每区守位至少 20 %s" % [Seeds.LIST.size(), bad])
+	ok(bad.is_empty(), "%d 座镇子都排得出来，出发点至少两处，每区守位至少 20，能炸的墙至少两处 %s" % [Seeds.LIST.size(), bad])
 	ok(h == Seeds.STAMP, "布局指纹 %d，应为 %d" % [h, Seeds.STAMP])
 	print("     平均 %.0f 毫秒，最慢 %.0f 毫秒" % [float(Time.get_ticks_msec() - t0) / Seeds.LIST.size(), slow / 1000.0])
 	for look: String in Towns.LOOKS:
@@ -82,7 +82,7 @@ func wall() -> void:
 			var p: Vector3 = b.pos + b.normal * 1.8
 			var q: Vector3 = b.pos - b.normal * 1.8
 			var before := _walk(m, p, q)
-			ok(before > b.saves - 4.0 and _blocked(m, p, q), "%s 第 %d 处：绕路 %.0f 米（记的是 %d），看不穿" % [id, k, before, b.saves])
+			ok(before >= 15.0 and _blocked(m, p, q), "%s 第 %d 处：绕路 %.0f 米，看不穿" % [id, k, before])
 			g.breach_near(p + Vector3.UP * 0.2, 1.0)
 			ok(not b.open, "离得远炸不开")
 			g.breach_near(p + Vector3.UP * 0.2, 3.5)

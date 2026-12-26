@@ -43,7 +43,7 @@ func _init(id: String) -> void:
 	gi_ground = ground_col * 0.68
 	bare = []
 	gi_ready = false
-	gi_floor = 0.05
+	gi_floor = 0.14 if _time == "noon" else 0.07       # 正午太阳直上直下，窄巷里全靠反光
 	edge_palms = []
 
 
@@ -215,9 +215,18 @@ func _build_heights() -> void:
 
 # ───────────────────────── 掩体与摆设 ─────────────────────────
 
+const BAGS := 8             # 沙袋最费三角面，一座镇子最多这么几处，多出来的砌成矮墙
+
 func _build_props() -> void:
+	var bags := plan.covers.filter(func(c: Array) -> bool: return c[0] == "bags").size()
+	var i := 0
 	for c: Array in plan.covers:
-		_thing(c[0], (c[1] + c[3] * 0.5) / CELL, (c[2] + c[4] * 0.5) / CELL, c[5] * PI / 2, c[6])
+		var k: String = c[0]
+		if k == "bags":
+			i += 1
+			if bags > BAGS and i * BAGS / bags == (i - 1) * BAGS / bags:
+				k = "kerb"
+		_thing(k, (c[1] + c[3] * 0.5) / CELL, (c[2] + c[4] * 0.5) / CELL, c[5] * PI / 2, c[6])
 
 
 ## 一件掩体或家具：中心在 (x, z) 格，正面朝 yaw，n 决定花样
@@ -242,6 +251,8 @@ func _thing(k: String, x: float, z: float, yaw: float, n: int) -> void:
 			_broken_wall(x, z, yaw, 1.1, n)
 		"bags":
 			_sandbags(x, z, yaw, 4, 4)
+		"kerb":
+			_kerb(x, z, yaw, n)
 		"car":
 			_truck(x, z, yaw, [Color(0.60, 0.46, 0.28), Color(0.23, 0.30, 0.38), Color(0.34, 0.40, 0.30), Color(0.55, 0.52, 0.46)][n % 4])
 		"box":
@@ -278,6 +289,16 @@ func _broken_wall(x: float, z: float, yaw: float, h: float, n: int) -> void:
 	for i in 5:                          # 掉在脚下的碎块
 		var s := rng.randf_range(0.12, 0.26)
 		_part("plaster", o, b, Vector3(rng.randf_range(-1.4, 1.4), s * 0.3, 0.42 if i % 2 else -0.42), Vector3(s * 1.4, s, s), Color(STONE * rng.randf_range(0.8, 1.0), 0.0), 0.03, Basis(Vector3.UP, rng.randf() * 3.0))
+
+
+## 和沙袋一样大的矮墙，压着石板
+func _kerb(x: float, z: float, yaw: float, n: int) -> void:
+	var o := _c(x, z)
+	var b := Basis(Vector3.UP, yaw)
+	_prop_col("stone", o + Vector3.UP * 0.47, Vector3(2.24, 0.94, 0.46), yaw)
+	_part("plaster", o, b, Vector3(0, 0.42, 0), Vector3(2.16, 0.84, 0.42), Color(plasters[n % plasters.size()], 0.9), 0.02)
+	for i in 3:
+		_part("plaster", o, b, Vector3((i - 1) * 0.75, 0.89, 0), Vector3(0.74, 0.1, 0.52), Color(STONE * (0.9 + 0.06 * ((n + i) % 3)), 0.0), 0.02)
 
 
 ## 码好的土坯砖

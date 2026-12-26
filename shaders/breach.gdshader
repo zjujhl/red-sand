@@ -74,7 +74,7 @@ void fragment() {
 		float cross_ = length(k) < 0.42 ? min(abs(k.x + k.y), abs(k.x - k.y)) * 0.7071 : 1.0;
 		float mark = 1.0 - smoothstep(0.030, 0.040, min(ring, cross_));
 		mark *= smoothstep(0.26, 0.40, n2 * 0.6 + dot(s, vec3(0.33)) * 0.25);
-		col = mix(col, vec3(0.86, 0.24, 0.03), mark * 0.9);
+		col = mix(col, vec3(0.80, 0.78, 0.72), mark * 0.9);
 		col *= 1.0 - 0.9 * dark;
 	}
 	vec3 nn = texture(nrm, q).rgb;
