@@ -5,7 +5,7 @@ class_name Voice
 ## 台词 -> [嗓音, 几种说法]；嗓音 0 表示三个普通嗓音都有，按人分配
 const LINES := {
 	"spot": [0, 3], "nade": [0, 2], "reload": [0, 1], "down": [0, 2], "push": [0, 2],
-	"call": [0, 2], "called": [0, 1],                       # 通讯兵
+	"call": [1, 2], "called": [1, 1],                       # 通讯兵
 	"block": [2, 2], "laser": [3, 1], "courier": [1, 1],    # 盾兵、猎手、通讯员
 	"boss_tu": [4, 4], "boss_ying": [5, 3],                 # 屠夫、老鹰
 }

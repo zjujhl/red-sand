@@ -213,5 +213,66 @@ func _ready() -> void:
 		if sn.begins_with("shot_") and not Sfx.stream(sn + "_far"):
 			miss.append(sn + "_far")
 	ok(miss.is_empty(), "音效齐全 %s" % [miss])
+	await voices()
 	print("失败 %d" % fails)
 	get_tree().quit(int(fails > 0))
+
+## 喊话：录音齐全、长短与响度合适；同时最多两个人说，一个人不会连着说
+func voices() -> void:
+	var bad := []
+	var loud := []
+	for n in Voice.clips():
+		var st := Sfx.stream(n) as AudioStreamOggVorbis
+		if st == null:
+			bad.append(n)
+			continue
+		var len := st.get_length()
+		var pb := st.instantiate_playback()
+		pb.start()
+		var f := pb.mix_audio(1.0, int(len * AudioServer.get_mix_rate()))
+		var e := 0.0
+		var pk := 0.0
+		for v in f:
+			e += v.x * v.x
+			pk = maxf(pk, absf(v.x))
+		var db := linear_to_db(sqrt(e / f.size()))
+		loud.append(db)
+		if len < 0.3 or len > 2.5 or pk > 1.05 or db < -22.0 or db > -11.0:
+			bad.append("%s %.2f 秒 %.1f dB 峰 %.2f" % [n, len, db, pk])
+	ok(bad.is_empty() and loud.size() >= 40, "喊话 %d 句，响度 %.1f 到 %.1f dB %s" % [loud.size(), loud.min(), loud.max(), bad])
+	var used: Array = Array(DirAccess.get_files_at("res://assets/sfx")).filter(func(x: String) -> bool: return x.begins_with("vo_") and x.ends_with(".import"))
+	ok(used.size() == loud.size(), "没有多余的录音 %d" % used.size())
+	var g := Game.new()
+	var cs: Array[Character] = []
+	for i in 5:
+		var c := Character.new()
+		c.cid = i
+		c.game = g
+		add_child(c)
+		c.position = Vector3(i, 0, -4)
+		c.set_physics_process(false)
+		cs.append(c)
+	g.clock = 10.0
+	ok(Voice.say(cs[0], "spot") and not Voice.say(cs[1], "spot") and Voice.say(cs[1], "push") and not Voice.say(cs[2], "boss_tu"), "同一句不抢着喊，同时最多两个人说")
+	g.clock = 12.0
+	ok(not Voice.say(cs[0], "down") and Voice.say(cs[2], "boss_tu"), "一个人四秒内只说一句")
+	g.clock = 13.0
+	ok(Voice.say(cs[3], "boss_tu") and not Voice.say(cs[4], "没有这句"), "首领的话不受同句间隔限制")
+	# 音量与枪声、脚步相称；关掉就没有
+	var lv := {}
+	for x: Array in [["开", "vo_1_spot1", 38.0, 2.0], ["关", "vo_1_spot1", 38.0, 2.0], ["脚步", "step1", 26.0, 0.0], ["枪", "shot_k47", 150.0, 4.0]]:
+		Settings.voice = float(x[0] != "关")
+		await quiet()
+		await get_tree().create_timer(1.2).timeout
+		cap.clear_buffer()
+		Sfx.play(x[1], Vector3(0, 0, -20), x[2], x[3])
+		await get_tree().create_timer(0.7).timeout
+		var pk := 0.0
+		for v in cap.get_buffer(cap.get_frames_available()):
+			pk = maxf(pk, maxf(absf(v.x), absf(v.y)))
+		lv[x[0]] = pk
+	Settings.voice = 1.0
+	ok(lv["开"] > lv["脚步"] * 1.5 and lv["开"] < lv["枪"] and lv["关"] < 0.01, "二十米外的喊话比脚步响、比枪声轻，关掉就没有 %s" % lv)
+	for c in cs:
+		c.queue_free()
+	g.free()

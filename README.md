@@ -126,11 +126,14 @@ sh tools/web/make.sh
 | `scripts/net_game.gd` | 加入者：本地预测与纠正、其他角色插值、播放事件 |
 | `scripts/hud.gd`、`buy_menu.gd`、`menu.gd` | 界面 |
 | `scripts/sfx.gd` | 音效播放：双耳方位、遮挡、混响 |
+| `scripts/voice.gd` | 敌人喊话：台词、嗓音与间隔 |
+| `scripts/death_anim.gd` | 倒下的动作：按中弹部位、武器和地形选择 |
 | `scripts/web.gd`、`rtc_peer.gd` | 网页版：按地图下载素材、锁鼠标；邀请码联机的连接 |
 | `web/src/` | 网页版的网页部分：加载页、声音、邀请码、素材解压 |
 | `web/engine/`、`tools/web/engine/` | 网页版引擎，以及它的补丁和编译脚本 |
 | `tools/web/` | 网页版打包：分地图、转贴图格式、生成网址版与单文件版 |
 | `tools/gen_sfx.py` | 音效生成 |
+| `tools/voice/gen_voice.py` | 敌人喊话生成（Kokoro 语音合成） |
 | `tools/art/build_arms.py`、`solve_grips.py` | 第一人称手臂的生成、每把枪的握姿求解 |
 | `tools/installer/` | 联网安装程序（Go）。`tools/installer/build.sh` 生成 `build/RedSand-Setup.exe` |
 | `tools/art/` | 人物、武器的减面与烘焙脚本（需要 Blender 的 bpy 模块和原始素材） |
