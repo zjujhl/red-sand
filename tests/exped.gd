@@ -1380,7 +1380,7 @@ func daily() -> void:
 	ok(g.downed.size() == 1 and g.downed[0].t <= 15.0, "倒下的人 %.0f 秒" % g.downed[0].t if g.downed.size() else "没倒下")
 	run.stage = 2
 	run.deal()
-	ok(run.cards.all(func(q: Dictionary) -> bool: return q.foes.size() == 3), "加码二：多一名特殊敌人")
+	ok(run.cards.all(func(q: Dictionary) -> bool: return q.foes.size() == (2 if q.kind == "hold" else 3)), "加码二：多一名特殊敌人")
 	# --- 生涯 ---
 	Career.data = Career.blank()
 	Career.locked = false

@@ -127,24 +127,29 @@ func _diff_rows(v: VBoxContainer, r: Expedition, again: Callable) -> void:
 	if Career.data.is_empty():
 		Career.load_file()
 	var top: int = Career.data.best.exp_ladder
-	r.ladder = mini(r.ladder, top) if r.diff > 0 else 0
+	if r.stage == 0:                       # 接着上次的，加码不变
+		r.ladder = mini(r.ladder, top) if r.diff > 0 else 0
+	var step := func(n: int) -> void:
+		r.ladder = n
+		r.deal(r.now.map)                    # 路线卡上的敌人跟着变
+		r.choose(0 if Expedition.INTEL[r.cards[0].intel].risk == 0 else 1, true)
 	var h := m._choice(Expedition.DIFFS, r.diff, func(i: int) -> void:
 		var was := r.diff
 		r.diff = i
-		if top > 0 and (i == 0) != (was == 0):
+		if i == 0 and r.ladder > 0 and r.stage == 0:        # 简单不能加码
+			step.call(0)
+		if net or top > 0 and (i == 0) != (was == 0):       # 联机时要告诉所有人
 			again.call())
-	if top > 0 and r.diff > 0:
+	if top > 0 and r.diff > 0 and r.stage == 0:
 		var b := UiKit.button("加码 %d / %d" % [r.ladder, top], func() -> void:
-			r.ladder = (r.ladder + 1) % (top + 1)
-			r.deal(r.now.map)                    # 路线卡上的敌人跟着变
-			r.choose(0 if Expedition.INTEL[r.cards[0].intel].risk == 0 else 1, true)
+			step.call((r.ladder + 1) % (top + 1))
 			again.call(), 17)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		h.add_child(b)
 	m._row(v, "难度", h)
 	if r.ladder > 0:
 		_line(v, "加码：" + "；".join(Expedition.LADDER.slice(0, r.ladder)) + "。", 14, UiKit.BAD)
-	elif top > 0 and r.diff > 0 and not net:
+	elif top > 0 and r.diff > 0 and not net and r.stage == 0:
 		_line(v, "点“加码”逐级变难；打赢最高一级，再解锁下一级。" if top < Expedition.LADDER.size() else "点“加码”逐级变难，五级都已解锁。", 14)
 
 # ---------- 每日远征 ----------
@@ -154,7 +159,7 @@ func show_daily(paste := "") -> void:
 	var got := Career.daily(day)
 	net = false
 	var v := m._panel("每日远征  " + _day(day))
-	v.add_theme_constant_override("separation", 7)
+	v.add_theme_constant_override("separation", 4)
 	_line(v, "同一天里，每个人碰到的队员、路线、敌情和指挥官都一样，难度固定为普通。每天第一次的成绩算数，之后再打是练习。")
 	_line(v, "过一关 1000 分，过得快最多再加 240；活着的队员每人 150，每打倒一人 10。打到一半退出、那一关再来一次，扣 200。", 16)
 	run = Expedition.new("", day)

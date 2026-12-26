@@ -283,6 +283,23 @@ func exped_room() -> void:
 	Net.push_lobby()
 	await fits("远征房间，有没打完的一轮")
 	Expedition.forget("room")
+	Net.set_exped(false)
+	Net.set_exped(true)
+	var keep := Career.data.duplicate(true)
+	Career.data.best.exp_ladder = 5
+	Net.run.diff = 1
+	Net.run.ladder = 4
+	Net.push_lobby()
+	m.show_room()
+	await fits("远征房间，加码")
+	for q: Array in [["加码 4 / 5", 1, 5], ["困难", 2, 5], ["简单", 0, 0]]:
+		var b: Array = m._right.find_children("*", "Button", true, false).filter(func(x: Button) -> bool: return x.is_visible_in_tree() and x.text == q[0])
+		ok(b.size() == 1, "有“%s”" % q[0])
+		if b.size() == 1:
+			b[0].pressed.emit()
+			await frames(5)
+			ok(Net.lobby.exp.diff == q[1] and Net.lobby.exp.ladder == q[2], "点“%s”后房间里都知道 %s" % [q[0], [Net.lobby.exp.diff, Net.lobby.exp.ladder]])
+	Career.data = keep
 	Net.lobby.players.resize(1)
 	Net.lobby.map = was                    # 打到别的图去了
 	Net.end_match()

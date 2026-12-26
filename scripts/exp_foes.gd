@@ -63,7 +63,7 @@ func wave(l: Array, n: int) -> void:
 	if who.is_empty() or l.is_empty() or n == 0:
 		return
 	make(l[-1], who[n % who.size()])
-	if n >= 3 and l.size() > 3:
+	if (n >= 3 or g.run.hard(2)) and l.size() > 3:
 		make(l[-2], who[(n + 1) % who.size()])
 
 func make(c: Character, id: String) -> void:
