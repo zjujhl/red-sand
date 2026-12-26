@@ -11,6 +11,7 @@ var ui_block := false             # 购买菜单打开
 var _fire_q := false
 var _fire2_q := false
 var _jump_q := false
+var _reload_q := 0.0              # 按过换弹：拉枪栓、掏枪时按的也算数，等能换的时候再换
 var _sel := ""
 var vm_id := ""                    # 第一人称手里的武器
 var _eye_h := 1.63
@@ -47,6 +48,7 @@ func setup(ch: Character, g: Game) -> void:
 func on_spawn() -> void:
 	look = Vector2(c.yaw, 0)
 	_sel = ""
+	_reload_q = 0.0
 	spec = null
 	_killer = null
 	_dead_t = 0.0
@@ -189,7 +191,7 @@ func _pick(id: String) -> void:
 	if id != "" and (id != c.cur or _sel != ""):
 		_sel = id
 
-func think(_dt: float) -> void:
+func think(dt: float) -> void:
 	var m := c.cmd
 	m.sel = Weapons.IDS.find(_sel) + 1 if _sel != "" and _sel != c.cur else 0
 	_sel = ""
@@ -206,6 +208,7 @@ func think(_dt: float) -> void:
 		_fire_q = false
 		_fire2_q = false
 		_jump_q = false
+		_reload_q = 0.0
 		# 购买菜单打开时仍可走动
 		if ui_block:
 			m.move = Input.get_vector("left", "right", "back", "fwd")
@@ -216,7 +219,13 @@ func think(_dt: float) -> void:
 	m.walk = Input.is_action_pressed("walk")
 	m.fire = Input.is_action_pressed("fire") or _fire_q
 	m.fire2 = Input.is_action_pressed("fire2") or _fire2_q
-	m.reload = Input.is_action_pressed("reload")
+	var it := c.inst()
+	if Input.is_action_pressed("reload"):
+		_reload_q = 1.6
+	elif _fire_q or m.sel > 0 or c.reload_t > 0.0 or it == null or it.ammo >= it.data().get("mag", 0):
+		_reload_q = 0.0
+	m.reload = _reload_q > 0.0
+	_reload_q -= dt
 	m.use = Input.is_action_pressed("use")
 	_fire_q = false
 	_fire2_q = false
