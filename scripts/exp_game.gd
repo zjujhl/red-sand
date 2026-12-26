@@ -402,6 +402,9 @@ static var _ins := {}
 func ways_in() -> Array:
 	if _ins.has(map_id):
 		return _ins[map_id]
+	if not map.start_pts.is_empty():         # 新镇子排布局时就挑好了
+		_ins[map_id] = map.starts()
+		return _ins[map_id]
 	var posts := map.hold_spots(0) + map.hold_spots(1) + map.hold_spots(2)
 	var out: Array = [floor_at(map.spawns(0)[0])]
 	var l := []
@@ -476,7 +479,10 @@ func set_exit(from: Array) -> void:
 	var near := func(e: Vector3) -> float: return from.map(func(p: Vector3) -> float: return _way(p, e)).min()
 	var ends := (ways_in() + [map.spawns(1)[0]]).filter(func(e: Vector3) -> bool: return kind == "hold" or e.distance_to(start) > 15.0)      # 不回到出发的地方
 	var ok := ends.filter(func(e: Vector3) -> bool: return near.call(e) >= 30.0)
-	exit_pos = ok.pick_random() if not ok.is_empty() else (ends[0] if near.call(ends[0]) > near.call(ends[1]) else ends[1])
+	if ok.is_empty():                        # 都不够远就挑最远的
+		ends.sort_custom(func(a: Vector3, b: Vector3) -> bool: return near.call(a) > near.call(b))
+		ok = ends.slice(0, 1) if not ends.is_empty() else [start]
+	exit_pos = ok.pick_random()
 
 func _snipe(c: Character) -> void:
 	c.weapons[0] = Weapons.Inst.new("n96")

@@ -22,12 +22,12 @@ func _init() -> void:
 		_mount(first)
 
 func _mount(id: String) -> void:
-	for n: String in str(js.packs(id)).split(",", false):
+	for n: String in str(js.packs(Towns.pack(id))).split(",", false):
 		if not _mounted.has(n):
 			_mounted[n] = ProjectSettings.load_resource_pack("/packs/%s.pck" % n)
 
 func has_map(id: String) -> bool:
-	return not on or str(js.status(id)) == ""
+	return not on or str(js.status(Towns.pack(id))) == ""
 
 ## 提前开始下载，不等待
 func want(id: String) -> void:
@@ -38,15 +38,16 @@ func want(id: String) -> void:
 ## 只是先下载好，不记成“选中的地图”
 func ahead(id: String) -> void:
 	if on:
-		js.need(id)
+		js.need(Towns.pack(id))
 
 ## 取得某张地图的素材；say 会不断收到进度文字。返回错误说明，成功为 ""
 func fetch(id: String, say: Callable) -> String:
 	if not on:
 		return ""
-	js.need(id)
+	var pack := Towns.pack(id)
+	js.need(pack)
 	while true:
-		var s := str(js.status(id))
+		var s := str(js.status(pack))
 		if s == "":
 			break
 		if s.begins_with("!"):
@@ -54,7 +55,7 @@ func fetch(id: String, say: Callable) -> String:
 		say.call(s)
 		await get_tree().process_frame
 	_mount(id)
-	js.setMap(id)
+	js.setMap(pack)
 	return ""
 
 ## 首包里人物、武器贴图先是一半尺寸的，原尺寸的随后才到：原地换上，用着它的材质不用动。每隔几帧换一张，免得卡

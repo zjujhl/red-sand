@@ -593,10 +593,7 @@ func _fill_rooms() -> void:
 		_rooms.add_child(UiKit.label("正在搜索同一网络内的房间…", 18, UiKit.DIM))
 	for r: Dictionary in Net.rooms.values():
 		var same: bool = r.v == Net.version
-		var name_ := "未知地图"
-		for m: Dictionary in GameMap.LIST:
-			if m.id == r.map:
-				name_ = m.name
+		var name_ := Towns.title(r.map) if Towns.known(r.map) else "未知地图"
 		var b := UiKit.button("", func() -> void: _rooms.get_meta("join").call("%s:%d" % [r.ip, r.port]), 19)
 		b.custom_minimum_size.y = 58
 		b.disabled = not same or r.n >= (Net.MAX_PARTY if r.exp else Net.MAX_PLAYERS)
@@ -697,14 +694,10 @@ func _fill_room() -> void:
 	var maps := GameMap.LIST.map(func(m: Dictionary) -> String: return m.name)
 	var mins := [5, 10, 15]
 	if own:
-		_row(_room_box, "从哪张地图开始" if lb.exped else "地图", _choice(maps, maxi(ids.find(lb.map), 0), func(i: int) -> void:
-			Settings.map_id = ids[i]
-			Web.want(ids[i])
-			if lb.exped:
-				Net.lobby.map = ids[i]
-				Net.new_run()
-				Net.push_lobby.call_deferred()
-			else:
+		if not lb.exped:
+			_row(_room_box, "地图", _choice(maps, maxi(ids.find(lb.map), 0), func(i: int) -> void:
+				Settings.map_id = ids[i]
+				Web.want(ids[i])
 				Net.set_option.call_deferred("map", ids[i])))
 		var mode_i := maxi(mins.find(lb.minutes), 0) + 1 if lb.dm else 0
 		_row(_room_box, "模式", _choice(["爆破", "死亡竞赛 5 分", "10 分", "15 分", "小队远征"], 4 if lb.exped else mode_i, func(i: int) -> void:
@@ -741,7 +734,7 @@ func _fill_room() -> void:
 				Settings.bots_per_team = i + 1
 				Net.set_option.call_deferred("per_team", i + 1)))
 	elif lb.exped:
-		_room_box.add_child(UiKit.label("小队远征   ·   从%s开始   ·   %s" % [maps[maxi(ids.find(lb.map), 0)], Expedition.DIFFS[clampi(lb.exp.get("diff", 1), 0, 2)] + (" 加码 %d" % lb.exp.ladder if lb.exp.get("ladder", 0) > 0 else "")], 19, UiKit.ACC))
+		_room_box.add_child(UiKit.label("小队远征   ·   从%s开始   ·   %s" % [Towns.title(lb.map), Expedition.DIFFS[clampi(lb.exp.get("diff", 1), 0, 2)] + (" 加码 %d" % lb.exp.ladder if lb.exp.get("ladder", 0) > 0 else "")], 19, UiKit.ACC))
 	else:
 		var s := "%s   ·   %s" % [maps[maxi(ids.find(lb.map), 0)], "死亡竞赛 %d 分钟" % lb.minutes if lb.dm else "爆破，先赢 %d 回合" % lb.first_to]
 		s += "   ·   每队 %d 人，空位由%s机器人补上" % [lb.per_team, ["简单", "普通", "困难"][clampi(lb.diff, 0, 2)]] if lb.bots else "   ·   不补机器人"

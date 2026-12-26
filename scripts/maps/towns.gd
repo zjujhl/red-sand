@@ -1,0 +1,157 @@
+class_name Towns
+extends RefCounted
+## 新镇子的名册：编号形如 g1-种子-外观（1 是布局算法的版本）。编号就是整座镇子，
+## 存档、联机、每日远征都只传它。对战、训练仍只用 GameMap.LIST 里的手工图。
+
+## pack 是网页版要下载哪张手工图的素材包
+const LOOKS := {
+	sand = {name = "沙漠", pack = "town", script = "res://scripts/maps/gen.gd"},
+}
+const TIMES := {noon = "正午", dusk = "黄昏", dawn = "清晨"}
+const STYLES := ["窄巷老城", "一条长街", "大集市", "高低错落"]
+
+const NAMES := {
+	sand = ["枣盐驼沙石风铜陶井羊麦灰赤青杏榴鹰狐棘苇砾云泥甘", "泉口寨营集关坡原湾堡渡岗窑屯埠沟台谷桥滩梁门"],
+}
+
+
+static func make(s: int, look: String) -> String:
+	return "g%d-%d-%s" % [TownPlan.VER, s, look]
+
+
+static func is_town(id: String) -> bool:
+	var l := id.split("-")
+	return l.size() == 3 and l[0] == "g%d" % TownPlan.VER and LOOKS.has(l[2]) and l[1].is_valid_int() and l[1] == str(int(l[1])) and int(l[1]) in Seeds.LIST
+
+
+## 本机认得这张图：手工图或名单里的镇子
+static func known(id: String) -> bool:
+	return is_town(id) or GameMap.LIST.any(func(m: Dictionary) -> bool: return m.id == id)
+
+
+static func seed_of(id: String) -> int:
+	return int(id.get_slice("-", 1))
+
+
+static func look_of(id: String) -> String:
+	return id.get_slice("-", 2)
+
+
+## 要用哪张手工图的素材
+static func pack(id: String) -> String:
+	return LOOKS[look_of(id)].pack if is_town(id) else id
+
+
+## 镇名，和种子绑定；手工图就是它自己的名字
+static func title(id: String) -> String:
+	for m: Dictionary in GameMap.LIST:
+		if m.id == id:
+			return m.name
+	if not is_town(id):
+		return id
+	var n: Array = NAMES[look_of(id)]
+	var i := Seeds.LIST.find(seed_of(id))
+	return n[0][i % n[0].length()] + n[1][(i / n[0].length() + i * 5) % n[1].length()] + "镇"
+
+
+## 什么时辰；同一座镇子总是一样
+static func time_of(id: String) -> String:
+	return TIMES.keys()[(seed_of(id) / 4 + LOOKS.keys().find(look_of(id))) % TIMES.size()]
+
+
+## “沙漠黄昏”
+static func look_name(id: String) -> String:
+	return LOOKS[look_of(id)].name + TIMES[time_of(id)]
+
+
+## 一句话说明长什么样
+static func note(id: String) -> String:
+	return "%s，%s" % [look_name(id), STYLES[seed_of(id) % STYLES.size()]]
+
+
+# ───────────────────────── 布局搬进地图 ─────────────────────────
+
+const YARDS := {
+	market = ["集市", "布市", "香料市", "骆驼市"], well = ["水井场", "甜井", "老井台"], garage = ["修车场", "车马店", "停车场"],
+	garden = ["椰枣园", "棕榈园", "石榴园"], yard = ["货场", "盐场", "卸货场"], ruin = ["塌楼", "旧城墙", "老宅院"], post = ["哨卡", "检查站", "岗楼前"],
+}
+const HALLS := {home = ["石匠家", "老宅", "民宅", "祖屋"], shop = ["茶馆", "布庄", "药铺", "面包房"], store = ["粮仓", "货仓", "地窖", "油坊"], work = ["铁匠铺", "陶坊", "染坊", "裁缝铺"]}
+const STREETS := ["驼铃街", "铜匠街", "朝圣街", "香料街", "长街", "盐商街", "织工街", "星月街", "河滩街", "骆驼街", "旧税街", "金匠街"]
+const ALLEYS := ["水井巷", "风铃巷", "猫巷", "磨刀巷", "陶罐巷", "枣树巷", "驴巷", "暗巷", "油灯巷", "石阶巷", "鸽子巷", "窄巷", "晾衣巷", "酱菜巷", "后墙巷", "羊圈巷", "药渣巷", "木梯巷", "回声巷", "断墙巷", "灰墙巷", "铁门巷", "井绳巷", "盲巷"]
+const GATES := ["北门", "东门", "南门", "西门"]
+
+
+static func fit(m: GameMap, p: TownPlan) -> void:
+	m.plan = p
+	m.gw = p.gw
+	m.gh = p.gh
+	for k: String in ["carve", "fill", "platforms", "ramps", "lintels", "spawn_pts", "spawn_yaws", "buy_rects", "site_rects", "site_centers", "plant_pts", "route_pts", "hold_pts"]:
+		m.set(k, p.get(k))
+	m.start_pts = p.starts
+	m.buttresses = []
+	m.weak_pts = [[], [], []]
+	m.areas = _areas(p)
+	m.signs = _signs(p)
+
+
+## 给每处起名字：不影响布局，所以另用一串随机数
+static func _areas(p: TownPlan) -> Array:
+	var g := RandomNumberGenerator.new()
+	g.seed = p.turn * 100 + p.carve.size() + p.covers.size() * 1000
+	var used := {}
+	var one := func(l: Array) -> String:
+		var i := g.randi() % l.size()
+		for k in l.size():
+			var n: String = l[(i + k) % l.size()]
+			if not used.has(n):
+				used[n] = 1
+				return n
+		return l[i]
+	var out := []
+	for h: Array in p.halls:
+		var n: String = one.call(HALLS[h[4]])
+		out.append([n, h[0], h[1], h[2], h[3]])
+		for d: Array in p.doors:
+			if d[4] == p.halls.find(h):
+				out.append([n, d[0], d[1], 1, 1])
+	for r: Array in p.roofs:
+		out.append(["屋顶", r[0], r[1], r[2], r[3]])
+	for y: Array in p.yards:
+		var n: String = GATES[(p.turn + (2 if y[6] == "t" else 0)) % 4] if y[6] in ["t", "ct"] else one.call(YARDS[y[4]])
+		if y[6] in ["a", "b"]:
+			n = "%s 点·%s" % [y[6].to_upper(), n]
+		out.append([n, y[0], y[1], y[2], y[3]])
+	var way := {}
+	for r: Array in p.roads:
+		if not way.has(r[4]):
+			way[r[4]] = one.call(STREETS if r[5] > 2 else ALLEYS)
+		out.append([way[r[4]], r[0], r[1], r[2], r[3]])
+	for b: Array in p.breaches:
+		out.append(["破墙口", b[0], b[1], 1, 1])
+	return out
+
+
+## 包点墙上和地上的大字
+static func _signs(p: TownPlan) -> Array:
+	var out := []
+	for y: Array in p.yards:
+		var i := ["a", "b"].find(y[6])
+		if i < 0:
+			continue
+		var col: Color = [GameMap.SIGN_RED, GameMap.SIGN_BLUE][i]
+		var lift := 0.0
+		for r: Array in p.platforms:
+			if r[0] == y[0] and r[1] == y[1] and r[2] == y[2]:
+				lift = r[4]
+		for side in 4:                          # 四面墙各找一段够宽的
+			var d: Vector2i = TownPlan.DIR[side]
+			var n: int = y[2] if d.x == 0 else y[3]
+			for k in range(1, n - 1):
+				var c := Vector2i(y[0] + k, y[1] - 1 if d.y < 0 else y[1] + y[3]) if d.x == 0 else Vector2i(y[0] - 1 if d.x < 0 else y[0] + y[2], y[1] + k)
+				if not p.open_at(c.x, c.y) and not p.open_at(c.x + absi(d.y), c.y + absi(d.x)):
+					var q := Vector3(c.x + 1, 0, c.y + int(d.y < 0)) if d.x == 0 else Vector3(c.x + int(d.x < 0), 0, c.y + 1)
+					out.append(["AB"[i], q * 2.0 + Vector3.UP * (3.8 + lift), [0.0, -PI / 2, PI, PI / 2][side], 2.4, col, false])
+					break
+		var s: Array = p.site_centers[i]
+		out.append(["AB"[i], Vector3(s[0] * 2, lift, s[1] * 2), 0.0, 2.6, col, true])
+	return out

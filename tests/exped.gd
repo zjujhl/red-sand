@@ -183,7 +183,7 @@ func flow() -> void:
 	await press(main, "简单")
 	await press(main, "出发")
 	ok(await until(func() -> bool: return main.game is ExpGame), "进入第一关")
-	ok(main.game.run == run and main.game.player.weapons[0].id == "s12" and run.diff == 0 and main.map_id == "town", "带上选的武器和难度")
+	ok(main.game.run == run and main.game.player.weapons[0].id == "s12" and run.diff == 0 and main.map_id == run.map_id() and Towns.is_town(main.map_id), "带上选的武器和难度，在 %s" % Towns.title(main.map_id))
 	var maps := {}
 	for st in 5:
 		g = main.game
@@ -1000,9 +1000,11 @@ func special() -> void:
 func more() -> void:
 	# --- 路线与奖励 ---
 	var seen := {}
+	var hands := 0
 	for i in 60:
 		var q := Expedition.new("town")
-		ok(q.cards.size() == 2 and q.cards.all(func(c: Dictionary) -> bool: return c.map == "town"), "第一关两张卡都在载入的地图") if i == 0 else null
+		if q.cards.size() != 2 or q.cards[0].map == q.cards[1].map or not q.cards.all(func(c: Dictionary) -> bool: return Towns.is_town(c.map) and Towns.pack(c.map) == "town"):
+			ok(false, "第一关两张卡是用同一套素材的两座新镇子 %s" % str(q.cards))
 		q.choose(randi() % 2)
 		for st in 4:
 			var was: Dictionary = q.now
@@ -1025,6 +1027,14 @@ func more() -> void:
 		q.finish(true, "", 1.0, 1, [])
 		if not q.won:
 			ok(false, "五关打完要算赢")
+		var all := []
+		for l: Array in q.places.values():
+			all.append_array(l)
+		var hand := all.filter(func(id: String) -> bool: return not Towns.is_town(id))
+		hands += hand.size()
+		if hand.size() > 1 or not Towns.is_town(q.now.map) or all.map(func(id: String) -> int: return Towns.seed_of(id) if Towns.is_town(id) else hash(id)).any(func(s: int) -> bool: return all.filter(func(id: String) -> bool: return Towns.is_town(id) and Towns.seed_of(id) == s).size() > 1) or not all.all(Towns.known):
+			ok(false, "镇子重复，或手工图太多 %s" % str(all))
+	ok(hands > 20 and hands < 58, "60 轮里有 %d 轮出现手工图" % hands)
 	ok(seen.size() == 6, "六种任务都会出现 %s" % str(seen.keys()))
 	# --- 伤势 ---
 	var run := perks([], "raid")
