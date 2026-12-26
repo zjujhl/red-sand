@@ -57,6 +57,7 @@ var intro := false             # 新手试玩：短局、简单机器人，不�
 var exped := false             # 小队远征，见 ExpGame
 var xs: ExpState               # 远征的现状，联机时每台机器都有
 var foes: ExpFoes              # 远征的特殊敌人，只有房主有
+var tact: ExpTactics           # 远征的敌人怎么找掩体、压制、绕侧，只有房主有
 var net := false               # 联机对局：不能暂停，玩家用自己的名字
 var fill := true               # 空位由机器人补上
 var _uid := 0

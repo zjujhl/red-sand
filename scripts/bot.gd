@@ -163,6 +163,9 @@ func think(dt: float) -> void:
 	if c.special != "" and game.foes.think(self, dt):
 		_flee_fire()
 		return
+	if game.exped and c.team == 0 and game.tact.think(self, dt):
+		_flee_fire()
+		return
 	late = brain.catch_up(c) if game.exped else Vector3.INF
 	if not job.is_empty() and target == null:
 		_do_nade(dt)

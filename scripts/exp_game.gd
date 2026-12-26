@@ -104,6 +104,7 @@ func _begin_run(r: Expedition, party: Array) -> void:
 	gear = ExpGear.new(self)
 	job = ExpJobs.new(self)
 	foes = ExpFoes.new(self)
+	tact = ExpTactics.new(self)
 	brain = [ExpBrain.new(), ExpBrain.new()]
 	for t in 2:
 		brain[t].game = self
@@ -602,6 +603,7 @@ func _foe(pos: Vector3, todo: Dictionary, tier := -1) -> Character:
 			names = FOES.duplicate()
 			names.shuffle()
 		c.display_name = names.pop_back()
+		tact.drop(c)
 		c.visible = true
 		c.process_mode = Node.PROCESS_MODE_INHERIT
 		c.set_special("")
