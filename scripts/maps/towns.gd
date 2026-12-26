@@ -13,7 +13,7 @@ const STYLES := ["窄巷老城", "一条长街", "大集市", "高低错落"]
 
 const NAMES := {
 	sand = ["枣盐驼沙石风铜陶井羊麦灰赤青杏榴鹰狐棘苇砾云泥甘", "泉口寨营集关坡原湾堡渡岗窑屯埠沟台谷桥滩梁门"],
-	snow = ["霜雪冰松杉白寒银鹿熊狼鸦钟桦云雾灰石鹰羊柴", "岭峰谷坡湖溪口营堡林渡台关崖原坳桥垭窝冲泉"],
+	snow = ["霜雪冰松杉白寒银鹿熊狼鸦钟桦云雾灰石鹰羊柴月柏獾", "岭峰谷坡湖溪口营堡林渡台关崖原坳桥垭窝冲泉"],
 }
 
 
@@ -53,7 +53,7 @@ static func title(id: String) -> String:
 		return id
 	var n: Array = NAMES[look_of(id)]
 	var i := Seeds.LIST.find(seed_of(id))
-	return n[0][i % n[0].length()] + n[1][(i / n[0].length() + i * 5) % n[1].length()] + "镇"
+	return n[0][i % n[0].length()] + n[1][(i / n[0].length() + i * 3) % n[1].length()] + "镇"
 
 
 ## 什么时辰；同一座镇子总是一样

@@ -107,6 +107,11 @@ static func fault(m: GameMap) -> String:
 			return "有守位走不到"
 		if absf(NavigationServer3D.map_get_closest_point(nav, q).y - q.y) > 0.4:
 			return "守位悬空"
+	for i in 2:                                  # 每个包点边上都有一处值得炸的墙
+		var c := m.site_center(i)
+		if not m.breaches.any(func(b: Dictionary) -> bool:
+				return b.pos.distance_to(c) <= 16.0 and absf(way.call(b.pos + b.normal * 1.5, c) - way.call(b.pos - b.normal * 1.5, c)) - 3.0 >= 15.0):
+			return "破墙省不了路"
 	return ""
 
 
@@ -114,17 +119,22 @@ func check() -> void:
 	var tally := {}
 	var good := PackedStringArray()
 	for s: String in FileAccess.get_file_as_string(a.check).split("\n", false):
-		var m: GameMap = (load("res://scripts/maps/gen.gd") as GDScript).new(Towns.make(int(s), "sand"))
-		add_child(m)
-		m.build(0)
-		await get_tree().physics_frame
-		await get_tree().physics_frame
-		var why := fault(m)
+		var why := ""
+		for look: String in Towns.LOOKS:          # 两种外观的掩体、陈设不一样，都要走得通
+			var m: GameMap = (load(Towns.LOOKS[look].script) as GDScript).new(Towns.make(int(s), look))      # 还不在名单里，GameMap.create 不认
+			add_child(m)
+			m.build(0)
+			await get_tree().physics_frame
+			await get_tree().physics_frame
+			why = fault(m)
+			m.free()
+			if why != "":
+				why = look + " " + why
+				break
 		tally[why] = tally.get(why, 0) + 1
 		if why == "":
 			good.append(s)
 		else:
 			print(s, " ", why)
-		m.free()
 	print(tally)
 	FileAccess.open(a.out, FileAccess.WRITE).store_string("\n".join(good) + "\n")

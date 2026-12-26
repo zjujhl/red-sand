@@ -133,16 +133,20 @@ func set_map() -> void:
 		await snap("%s%d" % [Settings.map_id, i])
 
 ## 新镇子：照正常流程载入，记下载入、算光各多久和每帧画多少；炸一处墙，天黑再看一眼。
-## ids=逗号隔开的编号，不写就沙漠、雪岭各抽几座
+## ids=逗号隔开的编号（手工图也行，拿来比），不写就沙漠、雪岭各抽几座
 func set_towns() -> void:
 	main.menu.visible = false
 	var h := 0
 	var t0 := Time.get_ticks_msec()
+	var each := []
 	for s: int in Seeds.LIST:
 		var p := TownPlan.new()
 		p.build(s)
+		each.append("%d:%x" % [s, p.stamp()])
 		h = (h * 31 + p.stamp()) & 0x7fffffff
-	print("LOOK 布局指纹%s，每座排 %.0f 毫秒" % ["一致" if h == Seeds.STAMP else " ERROR 不一致", float(Time.get_ticks_msec() - t0) / Seeds.LIST.size()])
+	print("LOOK 布局指纹 %d，%s，每座排 %.0f 毫秒" % [h, "和名单里记的一样" if h == Seeds.STAMP else "ERROR 名单里记的是 %d" % Seeds.STAMP, float(Time.get_ticks_msec() - t0) / Seeds.LIST.size()])
+	for i in range(0, each.size(), 12):          # 两边不一样时，逐个种子比出是哪一座
+		print("LOOK 指纹 ", " ".join(each.slice(i, i + 12)))
 	if ids.is_empty():
 		for i in 4:
 			ids.append(Towns.make(Seeds.LIST[(i * 71 + 9) % Seeds.LIST.size()], Towns.LOOKS.keys()[i % 2]))
@@ -158,7 +162,7 @@ func set_towns() -> void:
 			print("LOOK ERROR 没载入 ", id)
 			continue
 		print("LOOK %s：下载 %.1f 秒，载入 %.1f 秒，其中算光 %.1f 秒，光%s" % [id, (got - t) / 1000.0, (Time.get_ticks_msec() - got) / 1000.0, GiLive.took, "算好了" if m.gi_ready else "没算"])
-		var eyes: Array = [m.starts()[0], m.hold_spots(2)[0].pos, m.hold_spots(0)[1].pos, m.hold_spots(1)[1].pos, m.starts()[1]]
+		var eyes: Array = [m.spawns(0)[0], m.hold_spots(2)[0].pos, m.hold_spots(0)[1].pos, m.hold_spots(1)[1].pos, m.spawns(1)[0]]
 		var most := [0, 0]
 		var sum := [0, 0]
 		for p: Vector3 in eyes:

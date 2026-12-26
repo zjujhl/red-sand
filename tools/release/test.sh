@@ -35,6 +35,11 @@ res://tests/exped.tscn -- flow=day
 --fixed-fps 64 res://tests/exped.tscn -- part=start map=town
 --fixed-fps 64 res://tests/exped.tscn -- part=start map=port
 --fixed-fps 64 res://tests/exped.tscn -- part=start map=frost
+--fixed-fps 64 res://tests/exped.tscn -- part=start map=g1-5305-sand
+--fixed-fps 64 res://tests/exped.tscn -- part=start map=g1-30253-snow
+--fixed-fps 64 res://tests/town.tscn -- part=plan
+--fixed-fps 64 res://tests/town.tscn -- part=build
+--fixed-fps 64 res://tests/town.tscn -- part=wall
 res://tests/ui.tscn
 --fixed-fps 64 res://tests/hud.tscn
 res://tests/guard.tscn
