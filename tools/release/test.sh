@@ -25,7 +25,9 @@ res://tests/exped.tscn -- flow
 --fixed-fps 64 res://tests/exped.tscn -- part=rules
 --fixed-fps 64 res://tests/exped.tscn -- part=party
 --fixed-fps 64 res://tests/exped.tscn -- part=more
+--fixed-fps 64 res://tests/exped.tscn -- part=led
 res://tests/ui.tscn
+res://tests/hud.tscn
 res://tests/guard.tscn
 res://tests/audio.tscn
 res://tests/career.tscn
