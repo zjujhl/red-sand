@@ -47,8 +47,8 @@ func show_start(keep := false) -> void:
 		run.gun = old.gun if old else "r4"
 	net = false
 	var v := m._panel("小队远征（测试中）")
-	v.add_theme_constant_override("separation", 9)
-	_line(v, "你带三名队员，连打五关，以少打多，最后端掉指挥部。每关之前挑一条路：险的那条奖励多一样。倒下的人 25 秒内能救，每人每关只能救一次，没救回来就不会再回来。中途退出不保存。")
+	v.add_theme_constant_override("separation", 7)
+	_line(v, "你带三名队员连打五关，以少打多。险的那条路奖励多一样。倒下的人 25 秒内能救，每关一次，没救回来就没了。中途退出不保存。")
 	v.add_child(m._spacer(2))
 	for x: Dictionary in run.members:
 		_member(v, x, Expedition.ROLES[x.role].text)

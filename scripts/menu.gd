@@ -154,7 +154,7 @@ func show_main() -> void:
 
 func show_pause(net := false, hints := false, exped := false) -> void:
 	mode = "pause"
-	_exp_help = exped
+	_help_tab = int(exped)
 	visible = true
 	_dim.visible = true
 	_clear(_left)
@@ -905,6 +905,7 @@ func _input(ev: InputEvent) -> void:
 
 func _show_settings() -> void:
 	var v := _panel("设置")
+	v.add_theme_constant_override("separation", 7)
 	_settings_tabs(v, 0)
 	_row(v, "鼠标灵敏度", _slider(0.1, 8.0, 0.05, Settings.sensitivity, "%.2f", func(x: float) -> void: Settings.sensitivity = x))
 	_row(v, "开镜灵敏度", _slider(0.2, 2.0, 0.05, Settings.zoom_sens, "%.2f", func(x: float) -> void: Settings.zoom_sens = x))
@@ -1020,11 +1021,11 @@ func _show_career(tab := 0, msg := "", bad := false) -> void:
 	v.add_child(b)
 	v.add_child(tip)
 
-var _exp_help := false            # 操作说明先翻到小队远征那一页
+var _help_tab := 0                # 操作说明先翻到哪一页：通用、小队远征、远征的敌人
 func _show_help() -> void:
 	var v := _panel("操作说明")
-	v.add_child(_choice(["通用", "小队远征"], int(_exp_help), func(i: int) -> void:
-		_exp_help = i == 1
+	v.add_child(_choice(["通用", "小队远征", "远征的敌人"], _help_tab, func(i: int) -> void:
+		_help_tab = i
 		_show_help.call_deferred()))
 	var g := GridContainer.new()
 	g.columns = 4
@@ -1034,7 +1035,10 @@ func _show_help() -> void:
 	var k := Settings.key
 	var two := func(a: String, b: String) -> String: return k.call(a) + " / " + k.call(b)
 	var move := " ".join(["fwd", "left", "back", "right"].map(k))
-	if _exp_help:
+	if _help_tab == 2:
+		_foe_page(v)
+		return
+	if _help_tab == 1:
 		_exp_page(v, g)
 		return
 	for p: Array in [[move, "移动"], [k.call("jump"), "跳跃"], [k.call("walk"), "静步"], [k.call("crouch"), "蹲下"], [k.call("fire"), "开火 / 投掷 / 安放"], [k.call("fire2"), "开镜 / 重击 / 轻抛"], [k.call("reload"), "换弹"], [k.call("use"), "拆包 / 捡枪"], [k.call("buy"), "购买菜单"], [k.call("drop"), "丢弃"], [k.call("slot1") + " - " + k.call("slot5"), "切换武器"], [two.call("prev", "next"), "切换武器"], [k.call("lastweapon"), "上一把武器"], [k.call("score"), "计分板"], [k.call("cmd1"), "队友跟我来"], [two.call("cmd2", "cmd3"), "队友去 A / B 点（远征里不同）"], [two.call("cmd4", "cmd5"), "原地防守 / 自由行动"], [k.call("chat"), "联机聊天"], ["阵亡后 " + k.call("use"), "接管正在观看的队友"], ["Esc", "暂停"]]:
@@ -1046,6 +1050,23 @@ func _show_help() -> void:
 	if mode == "main":
 		v.add_child(_spacer(2))
 		v.add_child(UiKit.button("再玩一次新手试玩" if Settings.intro_done else "新手试玩", func() -> void: intro_requested.emit(), 19))
+
+## 特殊敌人和指挥官怎么对付
+func _foe_page(v: VBoxContainer) -> void:
+	for q: Array in [["每关会有一两名特殊敌人，路线卡和简报上写着是谁。", Expedition.FOES], ["最后一关的指挥官，出发时就定了。前几关打赢都会削弱他。", Expedition.BOSSES]]:
+		v.add_child(UiKit.label(q[0], 17, UiKit.DIM))
+		for d: Dictionary in q[1].values():
+			var h := HBoxContainer.new()
+			var t4 := UiKit.label(d.name, 21, UiKit.ACC)
+			t4.custom_minimum_size.x = 96
+			t4.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			var t3 := UiKit.label(d.text, 18)
+			t3.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+			t3.custom_minimum_size.x = 540
+			h.add_child(t4)
+			h.add_child(t3)
+			v.add_child(h)
+		v.add_child(_spacer(6))
 
 func _exp_page(v: VBoxContainer, g: GridContainer) -> void:
 	var k := Settings.key
@@ -1066,15 +1087,3 @@ func _exp_page(v: VBoxContainer, g: GridContainer) -> void:
 		"走到医护兵身边会慢慢回血。"]:
 		var t2 := UiKit.label("·  " + t, 17, UiKit.DIM)
 		v.add_child(t2)
-	v.add_child(_spacer(4))
-	for d: Dictionary in Expedition.FOES.values() + Expedition.BOSSES.values():
-		var h := HBoxContainer.new()
-		var t4 := UiKit.label(d.name, 17, UiKit.BAD)
-		t4.custom_minimum_size.x = 76
-		t4.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-		var t3 := UiKit.label(d.text, 17, UiKit.DIM)
-		t3.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		t3.custom_minimum_size.x = 560
-		h.add_child(t4)
-		h.add_child(t3)
-		v.add_child(h)
