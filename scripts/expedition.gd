@@ -193,19 +193,34 @@ func save(online: bool) -> void:
 	var d := {}
 	for k: String in SENT:
 		d[k] = get(k)
+	var text := var_to_str({format = FORMAT, version = Net.version, run = d})
+	if Web.on:                                # 网页版写进 localStorage：存完马上关页面也不丢
+		JavaScriptBridge.eval("(()=>{try{localStorage.setItem('%s',%s)}catch(e){}})()" % [_key(online), JSON.stringify(text)])
+		return
 	var f := FileAccess.open(_file(online), FileAccess.WRITE)
 	if f:
-		f.store_string(var_to_str({format = FORMAT, version = Net.version, run = d}))
+		f.store_string(text)
+
+static func _key(online: bool) -> String:
+	return "red-sand-expedition-" + ("room" if online else "solo")
+
+static func _read(online: bool) -> String:
+	if Web.on:
+		return str(JavaScriptBridge.eval("(()=>{try{return localStorage.getItem('%s')||''}catch(e){return ''}})()" % _key(online)))
+	return FileAccess.get_file_as_string(_file(online)) if FileAccess.file_exists(_file(online)) else ""
 
 static func forget(online: bool) -> void:
+	if Web.on:
+		JavaScriptBridge.eval("(()=>{try{localStorage.removeItem('%s')}catch(e){}})()" % _key(online))
 	if FileAccess.file_exists(_file(online)):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(_file(online)))
 
 ## 上次没打完的那一轮；没有、坏了、或者是旧格式都返回 null
 static func saved(online: bool) -> Expedition:
-	if not FileAccess.file_exists(_file(online)):
+	var text := _read(online)
+	if text == "":
 		return null
-	var d: Variant = str_to_var(FileAccess.get_file_as_string(_file(online)))
+	var d: Variant = str_to_var(text)
 	if not d is Dictionary or d.get("format", 0) != FORMAT or not d.get("run") is Dictionary or not d.run.has_all(SENT):
 		return null
 	return from(d.run)

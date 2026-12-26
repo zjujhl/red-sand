@@ -87,7 +87,7 @@ func sim() -> void:
 				for k in int(a.get("cuts", "4")):
 					run.cuts.append(run.cut_of(["raid", "hold", "bomb", "ambush", "loot", "rescue"].pick_random()))
 			for k in run.stage - 1:
-				run.take(run.offers()[0])
+				run.take(_best(run))
 		while not run.over:
 			await load_map(run.map_id())
 			await fresh(run)
@@ -115,9 +115,16 @@ func sim() -> void:
 				break
 			if not run.over:
 				if run.due:
-					run.take(run.offers()[0])
+					run.take(_best(run))
 				run.choose(randi() % run.cards.size())
 		print("RUN won=%d stages=%d left=%d" % [int(run.won), run.log.size(), run.alive().size()])
+
+## 像会玩的人那样凑套装（set=1）；否则随手拿一样
+func _best(run: Expedition) -> String:
+	var l := run.offers()
+	if a.has("set"):
+		l.sort_custom(func(x: String, y: String) -> bool: return Expedition.style_n(run.perks, Expedition.PERKS[x].style) > Expedition.style_n(run.perks, Expedition.PERKS[y].style))
+	return l[0]
 
 func perks(l: Array, kind = 0) -> Expedition:
 	var r := Expedition.new("town")
