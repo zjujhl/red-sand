@@ -626,6 +626,9 @@ func _obey(dt: float) -> bool:
 	var o: Dictionary = brain.order
 	if o.is_empty():
 		return false
+	if o.get("who") is Character and not o.who.alive:        # 下命令的人倒了，别在原地站到回合结束
+		brain.order = {}
+		return false
 	if o.kind == "hold":
 		if not o.at.has(c):
 			return false

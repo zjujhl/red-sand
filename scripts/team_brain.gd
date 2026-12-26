@@ -206,7 +206,7 @@ func on_ally_down(c: Character) -> void:
 	_down += 1
 	# 倒下前看见了对手：最后报一声
 	if not c.is_player and c.controller is Bot and c.controller.last_enemy and c.controller.last_enemy.alive and game.clock - c.controller.last_seen_t < 1.5:
-		_later(c, "down", "我倒了，%s有人" % _place(c.controller.last_seen), 0.25, 7.0, true)
+		_later(c, "down", "我倒了，%s有人" % _place(c.controller.last_seen).strip_edges(true, false), 0.25, 7.0, true)
 	# 丢人后不一定立刻冲：时间充裕时稳住阵型
 	if team == 0 and (_down >= 3 or live_t > _wait * 0.8 or randf() < (0.35 if _down >= 2 else 0.12)):
 		go = true
