@@ -20,6 +20,7 @@ var show_fps := true
 var hit_marker := true     # 打中敌人时准星处的标记
 var headphones := true     # 双耳立体声（耳机）；关掉则按音箱做左右声像
 var hit_sound := true      # 打中、爆头、击杀的提示音
+var key_tips := true         # 远征里一直显示按键
 var difficulty := 1
 var team := 2               # 0 T 1 CT 2 随机
 var bots_per_team := 5
@@ -41,7 +42,7 @@ const CROSS_COLORS: Array[Color] = [Color(0.35, 1.0, 0.45), Color(0.3, 0.95, 1.0
 const SCALES: Array[int] = [50, 60, 75, 85, 100]
 const LENGTHS: Array[int] = [5, 7, 9, 13]
 const CAPS: Array[int] = [60, 120, 144, 240, 0]
-const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "headphones", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "net_exp", "last_ip", "intro_done"]
+const _KEYS := ["sensitivity", "zoom_sens", "volume", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "key_tips", "headphones", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "net_exp", "last_ip", "intro_done"]
 
 func _ready() -> void:
 	binds = default_binds()
@@ -145,7 +146,9 @@ const ACTIONS := [
 	["武器", [["slot1", "主武器", KEY_1, 0], ["slot2", "手枪", KEY_2, 0], ["slot3", "匕首", KEY_3, 0], ["slot4", "投掷物", KEY_4, 0], ["slot5", "炸药包", KEY_5, 0],
 		["next", "下一把", -MOUSE_BUTTON_WHEEL_DOWN, 0], ["prev", "上一把", -MOUSE_BUTTON_WHEEL_UP, 0], ["lastweapon", "切回上次武器", KEY_Q, 0]]],
 	["指挥", [["cmd1", "跟我来", KEY_F1, 0], ["cmd2", "去 A 点", KEY_F2, 0], ["cmd3", "去 B 点", KEY_F3, 0], ["cmd4", "原地防守", KEY_F4, 0], ["cmd5", "自由行动", KEY_F5, 0], ["chat", "联机聊天", KEY_Y, 0]]],
+	["远征道具", [["tool_charge", "遥控炸药", KEY_F, 0], ["tool_drone", "侦察无人机", KEY_V, 0], ["tool_mortar", "迫击炮", KEY_X, 0], ["tool_sync", "同步开火", KEY_Z, 0], ["tool_decoy", "诱饵", KEY_T, 0]]],
 ]
+const _SPARE := [KEY_F, KEY_V, KEY_X, KEY_Z, KEY_T, KEY_H, KEY_J, KEY_K, KEY_N, KEY_M]
 const _MOUSE_NAMES := {1: "左键", 2: "右键", 3: "中键", 4: "滚轮上", 5: "滚轮下", 8: "侧键 1", 9: "侧键 2"}
 const _KEY_NAMES := {KEY_SPACE: "空格", KEY_SHIFT: "Shift", KEY_CTRL: "Ctrl", KEY_ALT: "Alt", KEY_TAB: "Tab", KEY_ENTER: "回车", KEY_BACKSPACE: "退格", KEY_CAPSLOCK: "Caps",
 	KEY_UP: "↑", KEY_DOWN: "↓", KEY_LEFT: "←", KEY_RIGHT: "→"}
@@ -242,3 +245,15 @@ func _load_binds(cf: ConfigFile) -> void:
 		var v: Variant = cf.get_value("keys", a, binds[a])
 		if v is Array and v.size() == 2 and v[0] is int and v[1] is int:
 			binds[a] = [v[0], v[1]]
+	# 新版本多出来的动作：默认的键要是已经被玩家改作别的用途，就换一个空着的
+	for a: String in binds:
+		if cf.has_section_key("keys", a):
+			continue
+		var used := {}
+		for o: String in binds:
+			if o != a:
+				used[binds[o][0]] = true
+				used[binds[o][1]] = true
+		if binds[a][0] != 0 and used.has(binds[a][0]):
+			var free := _SPARE.filter(func(k: int) -> bool: return not used.has(k))
+			binds[a] = [free[0] if not free.is_empty() else 0, 0]

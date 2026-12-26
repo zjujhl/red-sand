@@ -2,7 +2,7 @@ class_name ExpGear
 extends RefCounted
 ## 远征的主动道具：迫击炮、无人机、诱饵、遥控炸药、同步开火。每关有次数，全队共用。
 
-const NEXT := 1.0
+const NEXT := 0.7               # 同一样道具连按两下，第二下不算
 const SYNC_T := 12.0
 const DECOY_T := 9.0
 
@@ -26,6 +26,8 @@ func use(c: Character, i: int) -> void:
 	if i < 0 or i >= Expedition.TOOLS.size() or g.state != Game.State.LIVE:
 		return
 	var id: String = Expedition.TOOLS[i]
+	if g.clock < c.get_meta("tool_" + id, 0.0):
+		return
 	if id == "charge" and charges.any(_mine.bind(c)):
 		_blow(c)
 		return
@@ -34,7 +36,7 @@ func use(c: Character, i: int) -> void:
 		return
 	if call("_" + id, c):
 		left[id] -= 1
-		c.set_meta("order_cd", g.clock + NEXT)
+		c.set_meta("tool_" + id, g.clock + NEXT)
 
 func _mortar(c: Character) -> bool:
 	return mortar_at(c, g._aim_floor(c))
@@ -79,9 +81,9 @@ func _charge(c: Character) -> bool:
 	if p == Vector3.INF or p.distance_to(c.global_position) > 3.5:
 		p = g.floor_at(c.global_position + Vector3.UP * 0.3)
 	charges.append({pos = p, by = c})
-	g.things.append(["charge", p, c.yaw, 0])
+	g.things.append(["charge", p, c.yaw, c.cid])
 	Sfx.at("nade_bounce", p, 12.0, -4.0)
-	g.tell("放好了，再按一次 [%s] 引爆" % Settings.key("cmd3") if c == g.player else "放好了，再按一次引爆", c)
+	g.tell("放好了，再按一次 [%s] 引爆" % Settings.key("tool_charge") if c == g.player else "放好了，再按一次引爆", c)
 	return true
 
 ## 自己放的，或者放的人已经倒下
@@ -89,7 +91,7 @@ func _mine(q: Dictionary, c: Character) -> bool:
 	return q.by == c or not q.by.alive
 
 func _blow(c: Character) -> void:
-	c.set_meta("order_cd", g.clock + 0.4)
+	c.set_meta("tool_charge", g.clock + 0.4)
 	for q: Dictionary in charges.duplicate():
 		if _mine(q, c):
 			charges.erase(q)

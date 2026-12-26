@@ -222,6 +222,9 @@ func _gift(have: Array) -> String:
 		l.append("supply")
 	if not "recruit" in have and alive().size() + int("person" in have) < MATES:
 		l.append("recruit")
+	if l.is_empty() and "perk" in have:         # 都给过了：直接再送一样强化
+		var o := offers().filter(func(p: String) -> bool: return not "perk:" + p in have)
+		return "perk:" + o[0] if not o.is_empty() else ""
 	return l.pick_random() if not l.is_empty() else ""
 
 ## 走哪条路。peek 只是先看着（还能改），牌留着
@@ -276,6 +279,10 @@ func finish(win: bool, why: String, secs: float, kills: int, lost: Array, got :=
 			"recruit":
 				if alive().size() < MATES:
 					e.new = _hire(_missing()).name
+	for p: String in gifts:
+		if p.begins_with("perk:"):
+			perks.append(p.get_slice(":", 1))
+			due = due and not offers().is_empty()
 	e.gifts = gifts.filter(func(p: String) -> bool: return p != "")
 	stage += 1
 	deal()
@@ -288,10 +295,10 @@ static func map_name(id: String) -> String:
 
 static func perk_text(p: String) -> String:
 	var d: Dictionary = PERKS[p]
-	return d.text % ("[" + Settings.key("cmd3") + "]") if d.has("uses") else d.text
+	return d.text % ("[" + Settings.key("tool_" + p) + "]") if d.has("uses") else d.text
 
 static func gift_text(l: Array) -> String:
-	return " + ".join(l.filter(func(p: String) -> bool: return p != "").map(func(p: String) -> String: return GIFTS[p].name))
+	return " + ".join(l.filter(func(p: String) -> bool: return p != "").map(func(p: String) -> String: return GIFTS[p].name if GIFTS.has(p) else "强化“%s”" % PERKS[p.get_slice(":", 1)].name))
 
 ## 地图上“出生点”这种叫法只适合对战
 static func place(n: String) -> String:

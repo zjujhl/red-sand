@@ -154,6 +154,7 @@ func show_main() -> void:
 
 func show_pause(net := false, hints := false, exped := false) -> void:
 	mode = "pause"
+	_exp_help = exped
 	visible = true
 	_dim.visible = true
 	_clear(_left)
@@ -824,13 +825,13 @@ func _show_keys(msg := "点击要改的按键，再按下新的键或鼠标键�
 	var v := _panel("设置")
 	_settings_tabs(v, 2)
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 36)
+	h.add_theme_constant_override("separation", 20)
 	v.add_child(h)
-	for half in 2:
+	for half in 3:
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override("separation", 3)
 		h.add_child(col)
-		for gi in [half * 2, half * 2 + 1]:
+		for gi: int in [half * 2, half * 2 + 1] if half < 2 else [4]:
 			var g: Array = Settings.ACTIONS[gi]
 			if gi % 2 == 1:
 				col.add_child(_spacer(4))
@@ -839,7 +840,7 @@ func _show_keys(msg := "点击要改的按键，再按下新的键或鼠标键�
 				var r := HBoxContainer.new()
 				r.add_theme_constant_override("separation", 6)
 				var l := UiKit.label(a[1], 17)
-				l.custom_minimum_size.x = 124
+				l.custom_minimum_size.x = 104
 				r.add_child(l)
 				for slot in 2:
 					r.add_child(_key_button(a[0], slot))
@@ -859,7 +860,7 @@ func _key_button(action: String, slot: int) -> Button:
 	var b := Button.new()
 	var t := Settings.code_name(Settings.binds[action][slot])
 	b.text = t if t != "" else "—"
-	b.custom_minimum_size = Vector2(104, 29)
+	b.custom_minimum_size = Vector2(74, 29)
 	b.clip_text = true
 	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_size_override("font_size", 16)
@@ -910,6 +911,7 @@ func _show_settings() -> void:
 	_row(v, "显示帧率", _choice(["关", "开"], int(Settings.show_fps), func(i: int) -> void: Settings.show_fps = i == 1))
 	_row(v, "命中标记", _choice(["关", "开"], int(Settings.hit_marker), func(i: int) -> void: Settings.hit_marker = i == 1))
 	_row(v, "命中提示音", _choice(["关", "开"], int(Settings.hit_sound), func(i: int) -> void: Settings.hit_sound = i == 1))
+	_row(v, "远征按键提示", _choice(["关", "开"], int(Settings.key_tips), func(i: int) -> void: Settings.key_tips = i == 1))
 	_row(v, "准星颜色", _choice(["绿", "青", "黄", "粉", "白"], Settings.crosshair_color, func(i: int) -> void: Settings.crosshair_color = i))
 	_row(v, "动态准星", _choice(["关", "开"], int(Settings.crosshair_dynamic), func(i: int) -> void: Settings.crosshair_dynamic = i == 1))
 
@@ -1010,8 +1012,12 @@ func _show_career(tab := 0, msg := "", bad := false) -> void:
 	v.add_child(b)
 	v.add_child(tip)
 
+var _exp_help := false            # 操作说明先翻到小队远征那一页
 func _show_help() -> void:
 	var v := _panel("操作说明")
+	v.add_child(_choice(["通用", "小队远征"], int(_exp_help), func(i: int) -> void:
+		_exp_help = i == 1
+		_show_help.call_deferred()))
 	var g := GridContainer.new()
 	g.columns = 4
 	g.add_theme_constant_override("h_separation", 22)
@@ -1020,7 +1026,10 @@ func _show_help() -> void:
 	var k := Settings.key
 	var two := func(a: String, b: String) -> String: return k.call(a) + " / " + k.call(b)
 	var move := " ".join(["fwd", "left", "back", "right"].map(k))
-	for p: Array in [[move, "移动"], [k.call("jump"), "跳跃"], [k.call("walk"), "静步"], [k.call("crouch"), "蹲下"], [k.call("fire"), "开火 / 投掷 / 安放"], [k.call("fire2"), "开镜 / 重击 / 轻抛"], [k.call("reload"), "换弹"], [k.call("use"), "拆包 / 捡枪"], [k.call("buy"), "购买菜单"], [k.call("drop"), "丢弃"], [k.call("slot1") + " - " + k.call("slot5"), "切换武器"], [two.call("prev", "next"), "切换武器"], [k.call("lastweapon"), "上一把武器"], [k.call("score"), "计分板"], [k.call("cmd1"), "队友跟我来"], [two.call("cmd2", "cmd3"), "队友去 A / B 点"], [two.call("cmd4", "cmd5"), "原地防守 / 自由行动"], [k.call("chat"), "联机聊天"], ["阵亡后 " + k.call("use"), "接管正在观看的队友"], ["Esc", "暂停"]]:
+	if _exp_help:
+		_exp_page(v, g)
+		return
+	for p: Array in [[move, "移动"], [k.call("jump"), "跳跃"], [k.call("walk"), "静步"], [k.call("crouch"), "蹲下"], [k.call("fire"), "开火 / 投掷 / 安放"], [k.call("fire2"), "开镜 / 重击 / 轻抛"], [k.call("reload"), "换弹"], [k.call("use"), "拆包 / 捡枪"], [k.call("buy"), "购买菜单"], [k.call("drop"), "丢弃"], [k.call("slot1") + " - " + k.call("slot5"), "切换武器"], [two.call("prev", "next"), "切换武器"], [k.call("lastweapon"), "上一把武器"], [k.call("score"), "计分板"], [k.call("cmd1"), "队友跟我来"], [two.call("cmd2", "cmd3"), "队友去 A / B 点（远征里不同）"], [two.call("cmd4", "cmd5"), "原地防守 / 自由行动"], [k.call("chat"), "联机聊天"], ["阵亡后 " + k.call("use"), "接管正在观看的队友"], ["Esc", "暂停"]]:
 		g.add_child(UiKit.label(p[0], 18, UiKit.ACC))
 		g.add_child(UiKit.label(p[1], 18))
 	v.add_child(_spacer(4))
@@ -1029,3 +1038,23 @@ func _show_help() -> void:
 	if mode == "main":
 		v.add_child(_spacer(2))
 		v.add_child(UiKit.button("再玩一次新手试玩" if Settings.intro_done else "新手试玩", func() -> void: intro_requested.emit(), 19))
+
+func _exp_page(v: VBoxContainer, g: GridContainer) -> void:
+	var k := Settings.key
+	var l := [[k.call("cmd1"), "队员跟我来"], [k.call("cmd2"), "队员去准星指的地方守着"], [k.call("cmd4"), "队员原地守住"], [k.call("cmd5"), "队员自由行动，见敌就打"],
+		["按住 " + k.call("use"), "救人、拆弹、开箱、松绑"], ["倒下后 " + k.call("use"), "接管正在观看的队员"]]
+	for t: String in ["charge", "drone", "mortar", "sync", "decoy"]:
+		l.append([k.call("tool_" + t), Expedition.PERKS[t].name + ("（再按一次引爆）" if t == "charge" else "")])
+	l.append([k.call("score"), "计分板"])
+	for p: Array in l:
+		g.add_child(UiKit.label(p[0], 18, UiKit.ACC))
+		g.add_child(UiKit.label(p[1], 18))
+	v.add_child(_spacer(4))
+	for t: String in ["移动、开枪、换弹和对战时一样。远征里不买枪，武器在出发前选。",
+		"道具要在过关后挑到强化才有，有几次写在左边队员下面。",
+		"没被发现时队员不会先开枪，等你开第一枪。",
+		"队员倒下后，走到旁边按住 %s 救他，超过 %d 秒就救不回来了。" % [k.call("use"), int(ExpGame.DOWN_TIME)],
+		"拆弹：爆破手 5 秒，别人 10 秒。撤离时进圈等倒数，没赶上的队员会被俘。",
+		"走到医护兵身边会慢慢回血。"]:
+		var t2 := UiKit.label("·  " + t, 17, UiKit.DIM)
+		v.add_child(t2)
