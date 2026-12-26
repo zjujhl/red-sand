@@ -1028,10 +1028,10 @@ func _show_career(tab := 0, msg := "", bad := false) -> void:
 	v.add_child(b)
 	v.add_child(tip)
 
-var _help_tab := 0                # 操作说明先翻到哪一页：通用、小队远征、远征的敌人
+var _help_tab := 0                # 操作说明先翻到哪一页：通用、小队远征、敌人的打法、特殊敌人
 func _show_help() -> void:
 	var v := _panel("操作说明")
-	v.add_child(_choice(["通用", "小队远征", "远征的敌人"], _help_tab, func(i: int) -> void:
+	v.add_child(_choice(["通用", "小队远征", "敌人的打法", "特殊敌人"], _help_tab, func(i: int) -> void:
 		_help_tab = i
 		_show_help.call_deferred()))
 	var g := GridContainer.new()
@@ -1043,6 +1043,9 @@ func _show_help() -> void:
 	var two := func(a: String, b: String) -> String: return k.call(a) + " / " + k.call(b)
 	var move := " ".join(["fwd", "left", "back", "right"].map(k))
 	if _help_tab == 2:
+		_ways_page(v)
+		return
+	if _help_tab == 3:
 		_foe_page(v)
 		return
 	if _help_tab == 1:
@@ -1058,8 +1061,8 @@ func _show_help() -> void:
 		v.add_child(_spacer(2))
 		v.add_child(UiKit.button("再玩一次新手试玩" if Settings.intro_done else "新手试玩", func() -> void: intro_requested.emit(), 19))
 
-## 特殊敌人和指挥官怎么对付
-func _foe_page(v: VBoxContainer) -> void:
+## 普通敌人怎么配合，听见喊话该怎么办
+func _ways_page(v: VBoxContainer) -> void:
 	v.add_child(UiKit.label("普通敌人会互相配合，听他们喊什么就知道要干什么：", 17, UiKit.DIM))
 	for t: String in ["中了枪就找掩体，躲一下再探头。一个人躲，另一个人就朝你开枪。",
 		"喊“我从侧面绕”“包抄他们”：有人绕到你旁边来了，派队员盯住侧面，或者换个地方。",
@@ -1070,7 +1073,9 @@ func _foe_page(v: VBoxContainer) -> void:
 		t5.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 		t5.custom_minimum_size.x = 640
 		v.add_child(t5)
-	v.add_child(_spacer(6))
+
+## 特殊敌人和指挥官怎么对付
+func _foe_page(v: VBoxContainer) -> void:
 	for q: Array in [["每关会有一两名特殊敌人，路线卡和简报上写着是谁。", Expedition.FOES], ["最后一关的指挥官，出发时就定了。前几关打赢都会削弱他。", Expedition.BOSSES]]:
 		v.add_child(UiKit.label(q[0], 17, UiKit.DIM))
 		for d: Dictionary in q[1].values():
