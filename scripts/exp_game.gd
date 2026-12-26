@@ -53,6 +53,7 @@ var intel := ""
 var _more := 0.0                 # 下一批增援
 var _queue := 0                  # 等着进场的人数
 var _queue_t := 0.0
+var _from := Vector3.INF         # 正在进场的这一组从哪来
 var _heal_t := 0.0
 var _rings: Array = []
 var secs := 0.0
@@ -294,9 +295,9 @@ func _setup_bomb() -> void:
 ## 撤离点：离这些地方都别太近
 func set_exit(from: Array) -> void:
 	var near := func(e: Vector3) -> float: return from.map(func(p: Vector3) -> float: return _way(p, e)).min()
-	exit_pos = map.spawns(1)[0]
-	if near.call(exit_pos) < 30.0:
-		exit_pos = map.spawns(0)[0]
+	var ends := [map.spawns(0)[0], map.spawns(1)[0]]
+	var ok := ends.filter(func(e: Vector3) -> bool: return near.call(e) >= 30.0)
+	exit_pos = ok.pick_random() if not ok.is_empty() else (ends[0] if near.call(ends[0]) > near.call(ends[1]) else ends[1])
 
 func _snipe(c: Character) -> void:
 	c.weapons[0] = Weapons.Inst.new("n96")
@@ -359,7 +360,8 @@ func _plan_wave() -> void:
 	for o: Dictionary in l.slice(0, 1 if wave == 0 or wave == 1 and l.size() < 3 else (3 if wave == waves.size() - 1 else 2)):
 		var best := Vector3.INF
 		var bs := INF
-		for p: Vector3 in o.from:
+		o.from.shuffle()
+		for p: Vector3 in o.from.slice(0, 14):
 			if eyes.any(func(c: Character) -> bool: return c.global_position.distance_to(p) < 20.0 or _clear(c.eye(), p + Vector3.UP * 1.5)):
 				continue
 			var s := _way(p, point) + randf() * 25.0
@@ -457,22 +459,36 @@ func _way(a: Vector3, b: Vector3) -> float:
 	return l if seg.size() > 1 else 999.0
 
 ## 增援从哪冒出来：小队看不见、走过来也不太近的地方
+var _came: Array = []            # 最近几批增援冒出来的地方，新的一批离它们远一点
 func _entry(at: Vector3, near := 32.0) -> Vector3:
 	var eyes := team_chars(1)
-	var best := Vector3.INF
-	var bs := INF
-	for i in 24:
-		var p: Vector3 = dm_points.pick_random()
+	var l := []
+	var some := dm_points.duplicate()
+	some.shuffle()
+	for p: Vector3 in some.slice(0, 32):       # 挑一部分来算，免得卡一下
 		if eyes.any(func(c: Character) -> bool: return c.global_position.distance_to(p) < 20.0 or _clear(c.eye(), p + Vector3.UP * 1.5)):
 			continue
 		var d := _way(p, at)
-		if d < near:
+		if d >= near and d < 900.0:
+			l.append([d, p])
+	if l.is_empty():
+		return map.spawns(0)[0] if at.distance_to(map.spawns(0)[0]) > at.distance_to(map.spawns(1)[0]) else map.spawns(1)[0]
+	var least: float = l.map(func(q: Array) -> float: return q[0]).min()
+	var best := Vector3.INF
+	var bs := -INF
+	for q: Array in l:
+		if q[0] > least + 28.0:               # 太远的赶不过来
 			continue
-		var s := d + randf() * 14.0
-		if s < bs:
+		var s := randf() * 14.0
+		for o: Vector3 in _came:
+			s -= maxf(0.0, 26.0 - o.distance_to(q[1]))
+		if s > bs:
 			bs = s
-			best = p
-	return best if best != Vector3.INF else map.spawns(0)[0] if at.distance_to(map.spawns(0)[0]) > at.distance_to(map.spawns(1)[0]) else map.spawns(1)[0]
+			best = q[1]
+	_came.append(best)
+	if _came.size() > 2:
+		_came.pop_front()
+	return best
 
 func alive_foes() -> int:
 	return alive_count(0)
@@ -534,7 +550,9 @@ func _live(dt: float) -> void:
 		_queue_t -= dt
 		if _queue_t <= 0.0:
 			_queue_t = 0.5
-			if _foe(_entry(_target()), {k = "hunt", at = Vector3.INF}):
+			if _queue % 2 == 1 or _from == Vector3.INF:      # 两人一组从同一处来，下一组换个方向
+				_from = _entry(_target())
+			if _foe(_from + Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)), {k = "hunt", at = Vector3.INF}):
 				_queue -= 1
 	match kind:
 		"raid":
