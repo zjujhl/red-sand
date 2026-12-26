@@ -31,7 +31,7 @@ const KINDS := {
 	"ambush": {name = "伏击", goal = "截住通讯员", text = "一名通讯员带着护卫穿过镇子。到他会经过的地方埋伏好。惊动了他，他会先躲一阵，再抄近路跑向终点等车。"},
 	"loot": {name = "搜刮", goal = "抢补给，然后撤离", text = "镇上有三箱补给。拿到一箱就能走，每多拿一箱多一样奖励，但每拿一箱来的敌人也更多。"},
 	"rescue": {name = "营救", goal = "救出被俘的人", text = "先解开他的绳子，再护着他走到撤离点。他要是死了，任务就失败。"},
-	"hq": {name = "端掉指挥部", goal = "击毙指挥官，然后撤离", text = "最后一关。指挥官身边全是好手，得手之后整个镇子都会来追你们。"},
+	"hq": {name = "端掉指挥部", goal = "击毙指挥官，然后撤离", text = "最后一关。指挥官身边全是好手，得手之后剩下的人都会来追你们。"},
 }
 const LENGTH := 5
 ## 情报：改变敌人的打法和装备。risk 为 1 的奖励多一样
@@ -50,6 +50,25 @@ const GIFTS := {
 	"supply": {name = "补给", text = "治好所有的伤，下一关每人多带一颗手雷"},
 	"person": {name = "救出的人", text = "加入小队"},
 }
+## 特殊敌人：每关一两名，打法各不相同
+const FOES := {
+	"radio": {name = "通讯兵", text = "背着天线。你们暴露后他会呼叫增援，要喊 8 秒。先打掉他，增援就不来了。"},
+	"hunter": {name = "猎手", text = "狙击手。瞄准你时有一道红色激光，看见就躲。开完枪他会换地方。"},
+	"shield": {name = "盾兵", text = "正面子弹打不动。打脚、绕到侧面、扔雷，或者等他换子弹。"},
+}
+## 最后一关的指挥官，出发时就定了
+const BOSSES := {
+	"tu": {name = "屠夫", text = "一身重甲，端着霰弹枪朝你们压过来。拉开距离，边退边打。", armor = "他的重甲没了"},
+	"ying": {name = "老鹰", text = "狙击手，在几个位置之间换着打。他一换地方就追上去，近身他就慌。", armor = "他没有护甲"},
+}
+## 前几关能怎么削弱他。同样的只算一次，护卫可以一直减
+const CUTS := {
+	"guards": {name = "少两名护卫"},
+	"armor": {name = "没有护甲"},
+	"where": {name = "知道他在哪"},
+	"chase": {name = "追兵减半"},
+}
+const CUT_OF := {"raid": "guards", "hold": "chase", "bomb": "chase", "ambush": "where", "loot": "armor", "rescue": "where"}
 const MATES := 4                 # 队员最多几名（不算队长）
 const GUNS := ["r4", "c9", "s12", "n96"]
 const DIFFS := ["简单", "普通", "困难"]
@@ -66,6 +85,8 @@ var members: Array = []          # {name, role, alive, kills, rank, died, who, b
 var recruits: Array = []         # 联机：自己的队员没了的人，之后以补充兵上场
 var humans := 1                  # 几名真人，人多敌人也多
 var perks: Array = []
+var boss := "tu"                 # 最后一关的指挥官
+var cuts: Array = []             # 已经怎么削弱了他
 var log: Array = []              # 每关 {kind, map, win, why, secs, kills, lost}
 var over := false
 var won := false
@@ -73,6 +94,7 @@ var _names := Game.NAMES.duplicate()
 
 func _init(first_map := "town") -> void:
 	_names.shuffle()
+	boss = BOSSES.keys().pick_random()
 	captain = _new("队长", "lead")
 	for r: String in ["assault", "sniper", "engineer"]:
 		_hire(r)
@@ -105,7 +127,7 @@ func _missing() -> String:
 
 # ---------- 联机：真人与队员 ----------
 
-const SENT := ["diff", "gun", "stage", "now", "cards", "due", "stock", "captain", "members", "recruits", "humans", "perks", "log", "over", "won"]
+const SENT := ["diff", "gun", "stage", "now", "cards", "due", "stock", "captain", "members", "recruits", "humans", "perks", "boss", "cuts", "log", "over", "won"]
 
 ## 发给其他人看的一份（不含身份）
 func dump() -> Dictionary:
@@ -187,7 +209,7 @@ func deal(only_map := "") -> void:
 		maps.erase(now.map)
 		maps.append(now.map)
 	if stage >= LENGTH - 1:
-		cards = [{kind = "hq", map = maps[0], intel = "", gifts = []}]
+		cards = [{kind = "hq", map = maps[0], intel = "", gifts = [], foes = ["shield", "radio"], cut = ""}]
 		return
 	var pool := ["raid", "hold", "bomb", "ambush", "loot", "rescue"]
 	if alive().size() >= MATES:
@@ -198,6 +220,8 @@ func deal(only_map := "") -> void:
 		pool.erase("rescue")
 		pool.insert(randi() % 2, "rescue")
 	cards = []
+	var who := FOES.keys()
+	who.shuffle()
 	for i in 2:
 		var k: String = pool[i]
 		var c := {kind = k, map = only_map if only_map != "" else maps[i], intel = "", gifts = ["person" if k == "rescue" else "perk"]}
@@ -210,8 +234,30 @@ func deal(only_map := "") -> void:
 		if k == "rescue":
 			var cap := captives()
 			c.who = cap[0].name if not cap.is_empty() else ""
+		c.cut = cut_of(k)
+		c.foes = []                              # 两张卡先碰到的特殊敌人不一样；死守没有通讯兵，敌人本来就一波波来
+		for j in FOES.size():
+			var f: String = who[(j + i) % who.size()]
+			if c.foes.size() < (1 if stage < 2 else 2) and not (f == "radio" and k == "hold"):
+				c.foes.append(f)
 		cards.append(c)
 	cards.shuffle()
+
+func cut_of(k: String) -> String:
+	var c: String = CUT_OF.get(k, "")
+	return "guards" if c in cuts else c
+
+func cut_text(c: String) -> String:
+	return BOSSES[boss].armor if c == "armor" else CUTS[c].name
+
+## 指挥官现在被削弱成什么样
+func cuts_text() -> String:
+	var l := []
+	for c: String in CUTS:
+		var n := cuts.count(c)
+		if n > 0:
+			l.append("少 %d 名护卫" % (n * 2) if c == "guards" else cut_text(c))
+	return "，".join(l)
 
 ## 再加一样什么奖励
 func _gift(have: Array) -> String:
@@ -235,7 +281,7 @@ func choose(i: int, peek := false) -> void:
 
 ## 三个没拿过的强化。已经走了某种打法，就至少有一样是同一路的
 func offers() -> Array:
-	var l: Array = PERKS.keys().filter(func(p: String) -> bool: return not p in perks)
+	var l: Array = PERKS.keys().filter(func(p: String) -> bool: return not p in perks and not (p == "sync" and humans > alive().size()))      # 全是真人时没有队员能同时开枪
 	l.shuffle()
 	var out := l.slice(0, 3)
 	if not perks.is_empty():
@@ -259,6 +305,9 @@ func finish(win: bool, why: String, secs: float, kills: int, lost: Array, got :=
 		over = true
 		won = win
 		return
+	if now.get("cut", "") != "":
+		cuts.append(now.cut)
+		e.cut = now.cut
 	var medic := alive().any(func(m: Dictionary) -> bool: return m.role == "medic")
 	for m: Dictionary in alive() + [captain]:
 		if not is_same(m, captain):

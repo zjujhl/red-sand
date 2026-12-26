@@ -644,6 +644,9 @@ func _exp_kinds(run: Expedition, kinds: Array) -> void:
 		if k == "hq":
 			await _exp_hq(run)
 			continue
+		if k == "foes":
+			await _exp_foes(run)
+			continue
 		run.due = false
 		run.stage = 2
 		run.now = {kind = k, map = main.map_id, intel = "" if k != "loot" else "nades", gifts = ["perk"]}
@@ -679,6 +682,58 @@ func _exp_kinds(run: Expedition, kinds: Array) -> void:
 		await frames(10)
 		await snap("exp_%s" % k)
 		Input.action_release("use")
+
+## 特殊敌人站成一排：近、中、远各一张，看剪影认不认得出
+func _exp_foes(run: Expedition) -> void:
+	run.stage = 4
+	run.boss = "tu"
+	run.cuts = ["guards", "where"]
+	run.now = {kind = "hq", map = main.map_id, intel = "", gifts = [], foes = ["shield", "radio"], cut = ""}
+	run.cards = []
+	await main.start_exp(run)
+	var g: ExpGame = main.game
+	await frames(3)
+	await snap("exp_foes_brief")
+	g.time_left = 0.0
+	await frames(6)
+	_freeze(g)
+	var l := g.team_chars(0).filter(func(c: Character) -> bool: return c != g.chief)
+	g.foes.make(l[0], "radio")
+	g.foes.make(l[1], "hunter")
+	g.foes.make(l[2], "shield")
+	g.foes.make(l[3], "ying")
+	g.foes.boss = "tu"
+	var row: Array = [l[0], l[1], l[2], g.chief, l[3], l[4]]
+	var way := g.player.aim_dir() * Vector3(1, 0, 1)
+	var far := 8.0
+	for d: float in [18.0, 14.0]:                 # 找一个前面开阔的方向
+		for i in 24:
+			var w := Vector3(sin(i * TAU / 24), 0, cos(i * TAU / 24))
+			if g._clear(g.player.eye(), g.player.eye() + w * d):
+				way = w
+				far = d
+				break
+	_face(g.player, g.player.global_position + way * 10.0)
+	main.pc.look.y = -0.03
+	for m in g.team_chars(1):
+		if m != g.player:
+			m.global_position.y -= 40.0
+	for d: float in [4.5, minf(far - 2.0, 13.0)]:
+		for i in row.size():
+			var c: Character = row[i]
+			c.global_position = g.floor_at(g.player.global_position + way * d + way.cross(Vector3.UP) * (i - 2.5) * 1.15 + Vector3.UP)
+			c.yaw = atan2(way.x, way.z) + (0.5 if i % 2 else -0.35)
+			c.cmd.yaw = c.yaw
+			c.reset_physics_interpolation()
+		g.foes.calling = 3.0
+		g.foes.st[l[1]].aim = 1.0
+		l[1].yaw = atan2(way.x, way.z)
+		l[1].cmd.yaw = l[1].yaw
+		l[1].controller.target = g.player
+		g.chief.hp = 170
+		g.spotted[g.chief] = g.clock + 9.0
+		await frames(8)
+		await snap("exp_foes_%d" % int(d))
 
 func _exp_hq(run: Expedition) -> void:
 	run.stage = 4

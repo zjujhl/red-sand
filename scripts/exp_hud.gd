@@ -103,8 +103,9 @@ func _top() -> void:
 			sub = "人关在 %s 点" % "AB"[x.zone]
 			hot = t < 40.0
 		"hq":
-			goal = "击毙指挥官"
-			sub = "指挥官在 A 点或 B 点" if not x.chief_known else "指挥官在 %s 点一带" % "AB"[x.zone]
+			var bn: String = Expedition.BOSSES[x.boss].name if x.boss != "" else "指挥官"
+			goal = "击毙%s" % bn
+			sub = "%s在 A 点或 B 点" % bn if not x.chief_known else "%s在 %s 点一带" % [bn, "AB"[x.zone]]
 			hot = t < 40.0
 	if x.phase == 1:
 		goal = "赶到撤离点"
@@ -120,9 +121,26 @@ func _top() -> void:
 		_text(Vector2(cx + 166, 54), _clock(t), 29, UiKit.BAD if hot else UiKit.TEXT, 2)
 	if x.kind != "hold" and g.state == Game.State.LIVE:
 		_text(Vector2(cx, 98), "已经暴露" if x.alarmed else "还没被发现", 16, UiKit.BAD if x.alarmed else UiKit.GOOD, 1)
+	if g.state != Game.State.LIVE:
+		return
+	# 警告从上往下排，不会叠在一起
+	var y := 124.0
+	var ch := x.the_chief()
+	if x.boss != "" and x.phase == 0 and x.chief_known and ch and ch.alive and (x.boss_k < 1.0 or g.spotted.get(ch, 0.0) > g.clock):
+		_text(Vector2(cx - 170, y), ch.display_name, 18, UiKit.BAD)
+		_text(Vector2(cx + 170, y), "" if x.boss != "tu" else ("重甲碎了" if x.bare else "正面有重甲"), 15, UiKit.DIM, 2)
+		_bar(Vector2(cx - 170, y + 9), 340, 9, x.boss_k, UiKit.BAD)
+		y += 42
 	if x.cap > 0.0:
-		_text(Vector2(cx, 120), "据点正在被占领，快回去", 19, UiKit.BAD, 1)
-		_bar(Vector2(cx - 130, 130), 260, 8, x.cap / ExpGame.CAP_TIME, UiKit.BAD)
+		_text(Vector2(cx, y), "据点正在被占领，快回去", 19, UiKit.BAD, 1)
+		_bar(Vector2(cx - 130, y + 10), 260, 8, x.cap / ExpGame.CAP_TIME, UiKit.BAD)
+		y += 40
+	if not x.call.is_empty():
+		_text(Vector2(cx, y), "通讯兵在呼叫增援，打掉他", 19, UiKit.BAD, 1)
+		_bar(Vector2(cx - 130, y + 10), 260, 8, x.call[1] / ExpFoes.CALL_T, UiKit.BAD)
+		y += 40
+	if pc.c.alive and x.aimed_at(pc.c.cid):
+		_text(Vector2(cx, y), "%s瞄着你，快躲" % x.aimed_at(pc.c.cid).display_name, 21, Color(UiKit.BAD, 0.65 + 0.35 * sin(g.clock * 14.0)), 1)
 
 func _squad() -> void:
 	var y := 292.0
@@ -226,6 +244,8 @@ func _marks() -> void:
 				_text(p + Vector2(0, -14), ch.display_name, 16, Color(UiKit.BAD, a), 1)
 	if ch and ch.alive and x.chief_known and g.spotted.get(ch, 0.0) > g.clock and not smoke and x.scanned(ch) < 0.0:
 		_mark(ch.head_pos() + Vector3.UP * 0.35, ch.display_name, UiKit.BAD, false)
+	if not x.call.is_empty() and x.who(x.call[0]):
+		_mark(x.who(x.call[0]).head_pos() + Vector3.UP * 0.45, "通讯兵  %d 秒" % ceili(ExpFoes.CALL_T - x.call[1]), UiKit.BAD)
 	for q: Array in x.goals():
 		_mark(q[0] + Vector3.UP * q[3], q[1], q[2])
 	for d: Array in x.downed:
@@ -331,6 +351,13 @@ func _brief() -> void:
 	var lines := []
 	if tip.text != "":
 		lines.append(["情报：%s。%s" % [tip.name, tip.text], UiKit.BAD if tip.risk else UiKit.GOOD])
+	if x.kind == "hq" and x.boss != "":
+		var b: Dictionary = Expedition.BOSSES[x.boss]
+		lines.append(["%s：%s" % [b.name, b.text], UiKit.BAD])
+		if x.cuts != "":
+			lines.append(["前几关的成果：%s" % x.cuts, UiKit.GOOD])
+	for f: String in x.foes:
+		lines.append(["%s：%s" % [Expedition.FOES[f].name, Expedition.FOES[f].text], UiKit.BAD])
 	if x.kind != "hold":
 		lines.append(["没被发现时队员不会先开枪，等你开第一枪；叫他们自由行动就不等了。", UiKit.DIM])
 	if not x.tools.is_empty():
@@ -338,6 +365,8 @@ func _brief() -> void:
 	draw_rect(Rect2(o, Vector2(w, 158 + lines.size() * 28)), Color(0.05, 0.05, 0.05, 0.82))
 	draw_rect(Rect2(o, Vector2(w, 4)), UiKit.ACC)
 	_text(o + Vector2(24, 44), "第 %d / %d 关  %s" % [x.stage + 1, Expedition.LENGTH, d.name], 29, UiKit.TEXT)
+	if x.from != Vector3.INF and g.map.area_name(x.from) != "":
+		_text(o + Vector2(w - 24, 42), "从%s进入" % Expedition.place(g.map.area_name(x.from)), 18, UiKit.ACC, 2)
 	draw_multiline_string(font, o + Vector2(24, 76), d.text, HORIZONTAL_ALIGNMENT_LEFT, w - 48, 18, 2, UiKit.DIM)
 	var k := func(a: String) -> String: return "[" + Settings.key(a) + "]"
 	for i in lines.size():

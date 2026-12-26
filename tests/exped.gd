@@ -875,7 +875,7 @@ func more() -> void:
 	run.stage = 4
 	await fresh(run, true)
 	await still()
-	ok(g.chief.display_name == "指挥官" and g.alive_foes() >= 9, "指挥部 %d 人" % g.alive_foes())
+	ok(g.chief.display_name == Expedition.BOSSES[run.boss].name and g.alive_foes() >= 9, "指挥部 %d 人" % g.alive_foes())
 	g._kill(g.chief, g.player, "r4", false, false, Vector3.FORWARD)
 	await ticks(2)
 	ok(g.phase == 1 and g.state == Game.State.LIVE and g._way(g.point, g.exit_pos) > 28.0, "击毙后还要撤离")
