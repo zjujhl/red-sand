@@ -20,6 +20,47 @@ func _ready() -> void:
 			m.position += Vector3((i % 3 - 1) * 2.0, 0, (i / 3) * 2.0)
 		cam.fov = 45; cam.position = Vector3(0, 3.2, -4.6); cam.look_at(Vector3(0, 0, 0.8))
 		await _shot(a[0], "dead"); get_tree().quit(); return
+	if a[1] == "hurt":                      # 中弹反应：每行头 胸 腹 腿 挡弹，前 5 个时刻
+		var sheet := Image.create(1800, 2000, false, Image.FORMAT_RGB8)
+		cam.fov = 26; cam.position = Vector3(2.4, 1.6, -3.4); cam.look_at(Vector3(0, 0.95, 0))
+		for n in 5:
+			var m := CharacterModel.new(); add_child(m); m.build(n % 2, 0); m.set_weapon("r4")
+			var c := Doll.new(); c.cur = "r4"; c.on_ground = true
+			for q in 40: m.animate(c, 0.0156)
+			for k in 6:
+				if k == 1:
+					if n == 4: m.on_block(Vector3.BACK)
+					else: m.on_hurt(n, Vector3(0.4, 0, 1))
+				for q in [0, 1, 1, 2, 4, 6][k]: m.animate(c, 0.0156)
+				for q in 2: await RenderingServer.frame_post_draw
+				var im := get_viewport().get_texture().get_image(); im.convert(Image.FORMAT_RGB8)
+				im = im.get_region(Rect2i((im.get_width() - im.get_height() * 3 / 4) / 2, 0, im.get_height() * 3 / 4, im.get_height())); im.resize(300, 400)
+				sheet.blit_rect(im, Rect2i(0, 0, 300, 400), Vector2i(k * 300, n * 400))
+			c.free(); m.free()
+		sheet.save_png(a[0] + "/hurt.png"); get_tree().quit(); return
+	if a[1] == "fall":                      # 倒地分解动作：每行一种倒法，8 个时刻；fall 序号 种子
+		cam.fov = 40
+		var rows := [[Vector3(0.1, 0, 1), 1, "", Vector3.ZERO], [Vector3(0.2, 0, 1), 0, "", Vector3.ZERO], [Vector3(0.3, 0, 1), 2, "", Vector3.ZERO],
+			[Vector3(0.2, 0, 1), 1, "", Vector3(0, 0, -5)], [Vector3(0.4, 0.3, 1), 1, "he", Vector3.ZERO], [Vector3(-0.3, 0, -1), 1, "", Vector3.ZERO]]
+		for r in a.slice(2):
+			var row: Array = rows[int(r) % 6]
+			var sheet := Image.create(2240, 960, false, Image.FORMAT_RGB8)
+			for n in 2:
+				for k in 8:
+					var m := CharacterModel.new(); add_child(m); m.build(int(r) % 2, n); m.set_weapon("r4")
+					var c := Doll.new(); c.cur = "r4"; c.on_ground = true; c.velocity = row[3]
+					for q in 40: m.animate(c, 0.0156)
+					c.free()
+					m.die(row[0] + Vector3(0, 0.001 * (n + int(r) / 6), 0), 0.0, row[1], row[2], row[3])
+					for q in int([0.03, 0.12, 0.25, 0.4, 0.55, 0.7, 0.9, 1.6][k] * 64): m.animate_dead(q / 64.0)
+					if k == 7: m.animate_dead(1.6)
+					cam.fov = 36; cam.position = Vector3(3.0, 1.9, -2.6); cam.look_at(Vector3(0, 0.75, 0))
+					for q in 2: await RenderingServer.frame_post_draw
+					var im := get_viewport().get_texture().get_image(); im.convert(Image.FORMAT_RGB8)
+					im = im.get_region(Rect2i((im.get_width() - im.get_height()) / 2, 0, im.get_height(), im.get_height())); im.resize(560, 560)
+					sheet.blit_rect(im, Rect2i(0, 40, 280 * 2, 480), Vector2i(k % 4 * 560, k / 4 * 480)); m.free()
+				sheet.save_png("%s/fall_%s_%d.png" % [a[0], r, n])
+		get_tree().quit(); return
 	if a[1] == "grip":                      # 右手握把左右两侧近景；s12 附护木前后两个位置
 		for id in a.slice(2):
 			var c := Doll.new(); c.cur = id; c.on_ground = true; c.weapons = [Weapons.Inst.new(id), Weapons.Inst.new(id), null]

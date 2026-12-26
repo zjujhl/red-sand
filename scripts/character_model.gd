@@ -17,11 +17,12 @@ var _move_yaw := 0.0
 var _kick := 0.0
 var _reload := 0.0
 var _reload_len := 1.0
-var _die_axis := Vector3.RIGHT
-var _die_yaw := 0.0
-var _die_side := 1.0
-var _flinch := 0.0
-var _flinch_side := 1.0
+var _fall: DeathAnim
+var _flinch := 0.0               # 中弹后的抖动，1 -> 0
+var _hurt := 1                   # 中弹部位
+var _push := Vector3.ZERO        # 子弹方向（自身坐标，水平）
+var _twist := 1.0
+var _block := 0.0
 var _breath := randf() * 10.0
 var _stand := 0.9
 var _ankle := 0.08
@@ -59,13 +60,16 @@ func on_fire() -> void:
 	_kick = 1.0
 
 ## 中弹：group 0 头 1 胸 2 腹 3 腿，dir 为子弹方向（世界坐标）
-func on_hurt(_group := 1, _dir := Vector3.ZERO) -> void:
+func on_hurt(group := 1, dir := Vector3.ZERO) -> void:
 	_flinch = 1.0
-	_flinch_side = 1.0 if randf() < 0.5 else -1.0
+	_hurt = group
+	_push = Basis(Vector3.UP, -global_rotation.y) * (dir * Vector3(1, 0, 1)) if dir != Vector3.ZERO else Vector3.BACK
+	_push = _push.normalized() if _push.length() > 0.1 else Vector3.BACK
+	_twist = signf(_push.x) if absf(_push.x) > 0.25 else (1.0 if randf() < 0.5 else -1.0)      # 正面来的随机一侧肩膀
 
 ## 盾牌挡下一枪：往后一顿
 func on_block(_dir := Vector3.ZERO) -> void:
-	_kick = 0.6
+	_block = 1.0
 
 func play_reload(t: float) -> void:
 	_reload = t
@@ -80,6 +84,8 @@ func revive() -> void:
 		gun.visible = true
 	_kick = 0.0
 	_flinch = 0.0
+	_block = 0.0
+	_fall = null
 
 ## 骨盆到胸口平滑过渡
 func _torso(pelvis: Vector3, rp: Basis, rc: Basis) -> void:
@@ -107,7 +113,16 @@ func animate(c: Character, dt: float) -> void:
 	var sp := v.length()
 	var cr := c.crouch
 	_kick = maxf(0.0, _kick - dt * 9.0)
-	_flinch = maxf(0.0, _flinch - dt * 5.0)
+	_flinch = maxf(0.0, _flinch - dt * 3.4)
+	_block = maxf(0.0, _block - dt * 5.0)
+	# 中弹：约 0.04 秒推到头，再缓缓回来。命中盒不动，所以幅度以头部偏离几厘米为限
+	var hit := 1.35 * smoothstep(1.0, 0.86, _flinch) * _flinch * _flinch if _flinch > 0.0 else 0.0
+	var jolt := 1.2 * smoothstep(1.0, 0.85, _block) * _block if _block > 0.0 else 0.0
+	var on_head := hit if _hurt == 0 else 0.0
+	var on_chest := hit if _hurt == 1 else 0.0
+	var on_gut := hit if _hurt == 2 else 0.0
+	var on_leg := hit if _hurt == 3 else 0.0
+	var axis := Vector3.UP.cross(_push)
 	_reload = maxf(0.0, _reload - dt)
 	_breath += dt
 	# 下身朝移动方向转，后退时反向迈步
@@ -130,14 +145,17 @@ func animate(c: Character, dt: float) -> void:
 	# 骨盆：起伏、左右换重心、随步伐扭转
 	var bob := absf(sin(_phase)) * 0.045 * run
 	var hip_h := lerpf(_stand, _stand - 0.455, cr) - 0.035 * run + bob
-	var hips := Vector3(sin(_phase + 0.6) * 0.018 * run, hip_h, lerpf(0.0, 0.09, cr) + 0.05 * run)
+	var hips := Vector3(sin(_phase + 0.6) * 0.018 * run, hip_h - 0.075 * on_leg - 0.03 * on_gut, lerpf(0.0, 0.09, cr) + 0.05 * run + 0.08 * jolt)
+	hips += _push * (0.05 * on_gut + 0.025 * on_chest)
 	var blade := (0.0 if small else -0.42) * (1.0 - 0.45 * run)         # 持长枪时侧身
 	var hip_yaw := _move_yaw + blade * 0.5 * (1.0 - walk) + cos(_phase) * 0.12 * run
 	var rp := Basis(Vector3.UP, hip_yaw) * Basis(Vector3.BACK, sin(_phase + 0.6) * 0.045 * run) * Basis(Vector3.RIGHT, -0.10 * run - 0.18 * cr)
 	# 胸口：前倾、侧身、呼吸
 	var p := c.pitch
-	var lean := -0.07 - 0.10 * run - 0.16 * cr + p * 0.20 + _flinch * 0.12 + sin(_breath * 1.7) * 0.008 - (0.45 if busy else 0.0) + _kick * 0.025
-	var rc := Basis(Vector3.RIGHT, lean) * Basis(Vector3.UP, blade - cos(_phase) * 0.05 * run + _flinch * _flinch_side * 0.10)
+	var lean := -0.07 - 0.10 * run - 0.16 * cr + p * 0.20 + sin(_breath * 1.7) * 0.008 - (0.45 if busy else 0.0) + _kick * 0.025 + jolt * 0.12 - on_gut * 0.17 - on_leg * 0.06
+	var rc := Basis(Vector3.RIGHT, lean) * Basis(Vector3.UP, blade - cos(_phase) * 0.05 * run)
+	if hit > 0.0:
+		rc = Basis(axis, 0.17 * on_chest + 0.05 * on_head) * Basis(Vector3.UP, _twist * (0.42 * on_chest + 0.15 * on_gut)) * Basis(Vector3.BACK, _twist * 0.10 * on_leg) * rc
 	_torso(hips, rp, rc)
 	# 双腿
 	var air := not c.on_ground
@@ -158,12 +176,15 @@ func animate(c: Character, dt: float) -> void:
 			pitch_foot = 0.35
 		var kneel := cr * (1.0 - walk) if i == 0 else 0.0                   # 蹲下时右膝着地
 		pitch_foot += 0.75 * kneel
+		kneel = maxf(kneel, 0.6 * on_leg * (1.0 if side == _twist else 0.0))
 		var fy := Basis(Vector3.UP, _move_yaw - side * lerpf(0.26, 0.06, run))
 		var off := Basis(Vector3.UP, _move_yaw) * Vector3(side * lerpf(0.135, 0.085, run), 0, -(fwd + idle))
 		var ankle := Vector3(0, _ankle + lift + sin(pitch_foot) * 0.11 * (1.0 if pitch_foot > 0.0 else 0.0), hips.z * 0.5) + off
 		_leg(i, ankle, fy * Basis(Vector3.RIGHT, -pitch_foot), fy * Vector3(side * (0.12 + 0.25 * kneel), -0.15 * kneel, -1))
 	# 头始终看向瞄准方向，持长枪时贴腮
-	var rh := Basis(Vector3.RIGHT, p * 0.92 - _flinch * 0.18 - (0.35 if busy else 0.0)) * Basis(Vector3.UP, _flinch * _flinch_side * 0.2) * Basis(Vector3.BACK, 0.0 if small or busy else -0.13)
+	var rh := Basis(Vector3.RIGHT, p * 0.92 - 0.16 * on_gut - 0.05 * on_leg - (0.35 if busy else 0.0)) * Basis(Vector3.BACK, 0.0 if small or busy else -0.13)
+	if hit > 0.0:                        # 头：爆头顺着子弹猛甩；打胸口时头留在后面
+		rh = Basis(axis, 0.55 * on_head - 0.16 * on_chest) * Basis(Vector3.UP, _twist * (0.35 * on_head - 0.10 * on_chest)) * rh
 	rig.face("neck_01", Basis(rc.get_rotation_quaternion().slerp(rh.get_rotation_quaternion(), 0.55)))
 	rig.face("head", rh)
 	# 枪：绕肩部中心俯仰
@@ -176,9 +197,11 @@ func animate(c: Character, dt: float) -> void:
 	if w.has("bomb"):
 		off = Vector3(0.0, -0.24, -0.33)
 	off.y += sin(_breath * 1.7) * 0.003 - bob * 0.35 * run
-	off.z += _kick * 0.040
-	var gp := p + _kick * 0.05
-	var gr := 0.0
+	off.z += _kick * 0.040 + jolt * 0.06
+	if hit > 0.0:                        # 枪跟着肩膀一晃
+		off += Basis(Vector3.RIGHT, -p) * (_push * 0.05 * on_chest + Vector3(0, -0.05 * on_gut - 0.03 * on_leg - 0.02 * on_head, 0))
+	var gp := p + _kick * 0.05 + jolt * 0.05 + 0.16 * on_chest - 0.18 * on_gut
+	var gr := _twist * (0.10 * on_chest + 0.05 * on_head)
 	var arc := 0.0
 	if _reload > 0.0:
 		arc = sin(clampf(1.0 - _reload / _reload_len, 0, 1) * PI)
@@ -222,51 +245,19 @@ func _hand(k: int, gx: Transform3D, p: Vector3, f: Vector3, n: Vector3) -> void:
 	var s := 1.0 if k == 0 else -1.0
 	rig.arm(k, _shoulder(k), rig.wrist(k, gx * p, r), r, Vector3((0.75 if k == 0 else 0.45) * s, -1.0, 0.12))
 
-func die(dir: Vector3, yaw: float, _grp := 1, _id := "", _vel := Vector3.ZERO) -> void:
-	_die_yaw = yaw
-	var d := dir
-	d.y = 0
-	if d.length() < 0.05:
-		d = Basis(Vector3.UP, yaw) * Vector3.BACK
-	_die_axis = Vector3.UP.cross(d.normalized()).normalized()
-	_die_side = 1.0 if randf() < 0.5 else -1.0
+## dir 子弹方向，grp 中弹部位，id 武器，vel 倒下时的速度：共同决定怎么倒
+func die(dir: Vector3, yaw: float, grp := 1, id := "", vel := Vector3.ZERO) -> void:
 	if gun:
 		gun.visible = false
 	pack_bomb.visible = false
 	for k in 2:
 		rig.fingers(k, HumanRig.FLAT[0], HumanRig.FLAT[1])
-
-## 把倒地后的手脚压到地面高度
-func _ground(p: Vector3, ld: Vector3) -> Vector3:
-	return p + ld * (0.105 - p.dot(ld))
+	rotation = Vector3(0, yaw, 0)
+	_fall = DeathAnim.new()
+	var at := global_transform * _body.transform if is_inside_tree() else Transform3D(Basis(Vector3.UP, yaw), Vector3.ZERO)
+	var space := get_world_3d().direct_space_state if is_inside_tree() and at.origin.y > -40.0 else null     # 藏在地底的不用看地形
+	_fall.start(rig, at, space, dir, grp, id, vel, hash(dir))
 
 func animate_dead(t: float) -> void:
-	if t > 1.4:
-		return
-	# 先膝盖一软，再整个人倒下，落地轻弹
-	var k := clampf(t / 0.62, 0.0, 1.0)
-	var e := k * k * (3.0 - 2.0 * k)
-	var buckle := sin(clampf(t / 0.5, 0.0, 1.0) * PI)
-	var bounce := sin(clampf((t - 0.60) / 0.22, 0.0, 1.0) * PI) * 0.05
-	basis = Basis(_die_axis, e * (PI / 2 - 0.03) - bounce) * Basis(Vector3.UP, _die_yaw)
-	position.y = 0.155 * e
-	var s := _die_side
-	var hips := Vector3(0, _stand - 0.16 * buckle, 0.05 * buckle)
-	var rc := Basis(Vector3.RIGHT, 0.10 * e - 0.25 * buckle) * Basis(Vector3.UP, 0.28 * e * s) * Basis(Vector3.BACK, 0.12 * e * s)
-	_torso(hips, Basis(Vector3.UP, 0.10 * e * s), rc)
-	var rh := rc * Basis(Vector3.UP, 0.65 * e * s) * Basis(Vector3.RIGHT, 0.18 * e)
-	rig.face("neck_01", Basis(rc.get_rotation_quaternion().slerp(rh.get_rotation_quaternion(), 0.5)))
-	rig.face("head", rh)
-	var ld := Basis(Vector3.UP, -_die_yaw) * Vector3.UP.cross(_die_axis) * -1.0      # 模型空间里朝向地面的方向
-	for i in 2:
-		var q := 1.0 if i == 0 else -1.0
-		var bent := 0.26 if q == s else 0.05                  # 一条腿蜷起
-		var fy := Basis(Vector3.UP, -q * (0.25 + 0.35 * e))
-		var foot := Vector3(q * (0.12 + 0.10 * e), _ankle + bent * e, -0.02 - bent * 0.35 * e)
-		var knee := (fy * Vector3(q * 0.35, 0, -1)).lerp(Vector3(q, 0, 0) - ld * 0.6, e)
-		_leg(i, foot.lerp(_ground(foot, ld), e), fy * Basis(Vector3.RIGHT, -0.6 * e), knee)
-		var sh := _shoulder(i)
-		var hand := sh + Vector3(q * lerpf(0.10, 0.38, e), lerpf(-0.30, 0.08 if q == s else -0.30, e), lerpf(-0.34, 0.0, e))
-		hand = hand.lerp(_ground(hand, ld), e)
-		var r := rig.hand_turn(i, Vector3(q * 0.8, -0.2, -0.3), Vector3(0, -0.2, 1 if e > 0.5 else -1))
-		rig.arm(i, sh, hand, r, Vector3(q, -0.5, 0.05) + ld * 0.5 * e)
+	if _fall:
+		_fall.step(t)
