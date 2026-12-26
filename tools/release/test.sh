@@ -30,6 +30,8 @@ res://tests/ui.tscn
 --fixed-fps 64 res://tests/hud.tscn
 res://tests/guard.tscn
 res://tests/audio.tscn
+res://tests/hitbox.tscn
+res://tests/bodies.tscn
 res://tests/career.tscn
 L
 r=$?

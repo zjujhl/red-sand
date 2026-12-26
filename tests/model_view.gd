@@ -11,7 +11,7 @@ func _ready() -> void:
 	e.environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY; e.environment.ssao_enabled = true
 	var l := DirectionalLight3D.new(); l.rotation = Vector3(-0.7, 2.5, 0); l.light_energy = 2.2; l.shadow_enabled = true; add_child(l)
 	var g := MeshInstance3D.new(); g.mesh = PlaneMesh.new(); g.mesh.size = Vector2(40, 40); g.material_override = MeshKit.mat(Color(0.35, 0.33, 0.30), 0.9); add_child(g)
-	var cam := Camera3D.new(); add_child(cam); cam.current = true; cam.cull_mask = 0xFFFFF; cam.near = 0.01
+	var cam := Camera3D.new(); cam.physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_OFF; add_child(cam); cam.current = true; cam.cull_mask = 0xFFFFF; cam.near = 0.01
 	await get_tree().process_frame
 	if a[1] == "dead":
 		for i in 6:

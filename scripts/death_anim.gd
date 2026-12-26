@@ -122,9 +122,12 @@ func start(r: HumanRig, body: Transform3D, space: PhysicsDirectSpaceState3D, dir
 		var w := _wall(Vector3(0, 0.75, 0), way * 0.95)
 		var w2 := _wall(Vector3(0, 0.25, 0), way * 0.95)
 		if w < 0.70 and absf(w - w2) < 0.12 and absf(_floor(way * minf(w - 0.2, 0.4)) - _floor(Vector3.ZERO)) < 0.12:
-			table = SLUMP
-			_sit(way, w)
-			return
+			var mid := Vector3(0, 0.45, 0) + way * minf(w - 0.28, 0.46)
+			var s := way.cross(Vector3.UP) * 0.6
+			if _wall(mid, s) > 0.55 and _wall(mid, -s) > 0.55:      # 两边也得放得下胳膊
+				table = SLUMP
+				_sit(way, w)
+				return
 	_lie(_choose(way), want)
 
 func _flat(w: Vector3) -> Vector3:
@@ -322,7 +325,7 @@ func _lie(f: Vector3, want: float) -> void:
 			if pose == 0 and style == 3 and table != BLAST:
 				pole = Vector3.UP + out * 0.5               # 一条腿支着
 		var p := hip - f * (o.x + r.randf_range(-0.04, 0.04)) + out * (o.y + r.randf_range(-0.03, 0.05))
-		p = _reach(hip, p, LEGS)
+		p = _reach(hip, p, LEGS, 0.22)
 		_low[2 + k] = _floor(p, hip.y + 0.45) + 0.05
 		p.y = _low[2 + k] + lift - 0.05 + 0.02
 		if p.y < hip.y - 0.55:
@@ -348,7 +351,7 @@ func _lie(f: Vector3, want: float) -> void:
 ## 靠墙坐着：f 指向墙，w 为墙有多远
 func _sit(f: Vector3, w: float) -> void:
 	var r := _rng
-	var at := f * clampf(w - 0.24, -0.2, 0.46)
+	var at := f * clampf(w - 0.27, -0.2, 0.46)
 	at.y = _floor(at)
 	_base = at.y
 	var fwd := -f
@@ -372,7 +375,7 @@ func _sit(f: Vector3, w: float) -> void:
 		_low[k] = _floor(p) + 0.035
 		p.y = maxf(_low[k], sh.y - 0.48)
 		p = sh + (p - sh).limit_length(ARM)
-		var fix := _clear(k, sh, p, (out * 0.9 + f * 0.15).normalized(), out)
+		var fix := _clear(k, sh, p, (out * 0.9 - f * 0.25).normalized(), out)
 		p = fix[0]
 		_p1[7 + k] = fix[1]
 		_p1[1 + k] = p - sh
@@ -391,14 +394,14 @@ func _sit(f: Vector3, w: float) -> void:
 		_q1.append(Quaternion((base * Basis(Vector3.UP, -q * r.randf_range(0.1, 0.5)) * Basis(Vector3.RIGHT, 0.0 if knee else 0.95)).orthonormalized()))
 
 ## 从 a 伸到 p：不超过 most，碰到墙就收回来
-func _reach(a: Vector3, p: Vector3, most: float) -> Vector3:
+func _reach(a: Vector3, p: Vector3, most: float, gap := 0.12) -> Vector3:
 	var to := (p - a) * Vector3(1, 0, 1)
 	to = to.limit_length(most * 0.98)
 	var b := Vector3(a.x, a.y + 0.08, a.z)
 	var n := to.normalized()
-	var h := _wall(b, to + n * 0.12)
-	if h < to.length() + 0.12:
-		to = n * maxf(h - 0.12, 0.02)
+	var h := _wall(b, to + n * gap)
+	if h < to.length() + gap:
+		to = n * maxf(h - gap, 0.02)
 	return a + to
 
 ## 手脚与肘膝都不能卡在实体里：先换弯曲的方向，都不行就把手脚往回收
@@ -406,7 +409,7 @@ func _clear(k: int, root: Vector3, end: Vector3, pole: Vector3, out: Vector3) ->
 	if _space == null:
 		return [end, pole]
 	var m := rig.limbs[k]
-	var alts := [pole, pole + Vector3.UP, Vector3.UP + out * 0.3, Vector3.UP - out * 0.4, -pole + Vector3.UP * 0.6]
+	var alts := [pole, pole + Vector3.UP, Vector3.UP + out * 0.3, Vector3.UP - out * 0.4, -pole + Vector3.UP * 0.6, -pole, out.cross(Vector3.UP) + Vector3.UP * 0.2, Vector3.UP.cross(out) + Vector3.UP * 0.2]
 	for n in 5:
 		var to := end - root
 		var d := clampf(to.length(), 0.05, m.l1 + m.l2 - 0.002)
