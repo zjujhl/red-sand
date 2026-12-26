@@ -99,6 +99,8 @@ func report(e: Character, by: Character = null) -> void:
 			eg.chief_known = true
 			_later(by if by and not by.is_player else _talker(), "chief", "看到%s了，在%s" % [eg.chief.display_name, _place(e.global_position)], 0.2, 30.0)
 		return
+	if by and game.clock - seen_t > 8.0:
+		Voice.say(by, "spot")
 	seen_pos = e.global_position
 	seen_t = game.clock
 	if eg.alarm < 0.0 and by and not alert.has(by):

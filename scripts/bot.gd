@@ -315,6 +315,8 @@ func _fight(dt: float) -> void:
 					return
 			c.select("knife")
 		else:
+			if game.exped and c.team == 0 and c.reload_t <= 0.0:
+				Voice.say(c, "reload", 26.0)
 			_cmd.reload = true
 			_retreat(e)
 		return

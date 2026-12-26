@@ -138,6 +138,7 @@ func _ambush_tick(dt: float) -> void:
 		if g.time_left > 0.0:
 			return
 		gone = true
+		Voice.say(g.chief, "courier", 45.0)
 		g.tell("通讯员出发了")
 	if g._tick % 32 == 0:
 		_far = _left()
