@@ -123,6 +123,7 @@ func _ready() -> void:
 	main.to_menu()
 	await frames()
 	ok(absf(main._chat.size.y - 42.0) < 4.0 and main._chat.size.x == 520.0 and main._chat.position.y > 600.0, "聊天框位置 %s" % main._chat.get_rect())
+	stored()
 	await exped_pages()
 	main.menu.show_lan()
 	ok(Net.open_room() == "", "创建房间")
@@ -239,3 +240,29 @@ func exped_room() -> void:
 	Net.set_exped(false)
 	m.show_room()
 	await frames()
+
+## 每一项设置都存得住，直接关窗口也不丢
+func stored() -> void:
+	var was := {}
+	for k: String in Settings._KEYS:
+		was[k] = Settings.get(k)
+	var want := {sensitivity = 2.5, zoom_sens = 0.7, volume = 0.3, fov = 80.0, quality = 2, render_scale = 75, fps_cap = 144, crosshair_color = 3, first_to = 7, difficulty = 2, team = 1, bots_per_team = 3, map_id = "frost", practice_mode = 1, practice_count = 6, dm_minutes = 15, player_name = "改过的名字", last_ip = "10.0.0.8"}
+	for k: String in was:
+		Settings.set(k, want.get(k, not was[k] if was[k] is bool else was[k]))
+	var old: Array = Settings.binds.chat.duplicate()
+	Settings.bind("chat", 0, KEY_F9)
+	var keep_keys := Settings.binds.duplicate(true)
+	get_tree().root.propagate_notification(NOTIFICATION_WM_CLOSE_REQUEST)
+	var s: Node = load("res://scripts/settings.gd").new()
+	add_child(s)
+	var bad := []
+	for k: String in was:
+		if s.get(k) != Settings.get(k):
+			bad.append(k)
+	ok(bad.is_empty() and s.binds == keep_keys, "关掉重开后设置都还在 %s" % ", ".join(bad))
+	s.queue_free()
+	for k: String in was:
+		Settings.set(k, was[k])
+	Settings.binds.chat = old
+	Settings.apply_binds()
+	Settings.apply()
