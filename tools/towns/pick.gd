@@ -4,6 +4,7 @@ extends Node3D
 ## 把筛过的搭起来，用物理和寻路再核对一遍（慢，每座一两秒），合格的写进名单：
 ##   … -- check=/tmp/a.txt out=/tmp/b.txt
 ## 全套见 pick.sh。画成文字看布局：… -- show=种子
+const MOST := 1220000        # 三角面最多是赤砂小镇（94 万）的 1.3 倍
 var a := {}
 
 
@@ -115,6 +116,17 @@ static func fault(m: GameMap) -> String:
 	return ""
 
 
+## 整张图有多少三角面
+func _tris(m: GameMap) -> int:
+	var n := 0
+	for q: Node in m.find_children("*", "GeometryInstance3D", true, false):
+		var mesh: Mesh = q.mesh if q is MeshInstance3D else (q.multimesh.mesh if q is MultiMeshInstance3D and q.multimesh else null)
+		for i in (mesh.get_surface_count() if mesh else 0):
+			var l := mesh.surface_get_arrays(i)
+			n += (l[Mesh.ARRAY_INDEX].size() if l[Mesh.ARRAY_INDEX] else l[Mesh.ARRAY_VERTEX].size()) / 3 * (q.multimesh.instance_count if q is MultiMeshInstance3D else 1)
+	return n
+
+
 func check() -> void:
 	var tally := {}
 	var good := PackedStringArray()
@@ -127,6 +139,8 @@ func check() -> void:
 			await get_tree().physics_frame
 			await get_tree().physics_frame
 			why = fault(m)
+			if why == "" and _tris(m) > MOST:
+				why = "三角面太多"
 			m.free()
 			if why != "":
 				why = look + " " + why

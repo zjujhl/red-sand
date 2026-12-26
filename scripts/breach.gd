@@ -25,6 +25,8 @@ func setup(m: GameMap, o: Vector3, yaw: float, scan: String, tint: Color, s: int
 	_mat.set_shader_parameter("size", GameMap.SCANS[scan][0])
 	_mat.set_shader_parameter("mean", GameMap.SCANS[scan][1])
 	_mat.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
+	if tint.get_luminance() > 0.45:          # 浅墙上白漆看不清，换红漆
+		_mat.set_shader_parameter("paint", Color(0.66, 0.16, 0.09))
 	_mat.set_shader_parameter("noise_tex", m._noise_tex)
 	m._gi_params(_mat)
 	var panel := MeshInstance3D.new()
