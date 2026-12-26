@@ -290,6 +290,31 @@ function unfit() {
 	return '';
 }
 
+// 从邀请链接打开：不等游戏下载完，马上给出回应码。之后引擎用同一个邀请码接手这条连接
+function invited(load) {
+	const m = location.hash.match(/j=([\w-]{60,})/), box = $('inv');
+	if (!m || !window.RS_RTC || !window.RTCPeerConnection) return;
+	const [head, row, tip] = box.children, [code, copy] = row.children;
+	const say = (h, t, c) => { if (head.textContent !== h) { head.textContent = h; box.className = c || ''; } if (tip.textContent !== t) tip.textContent = t; };
+	const bad = RS_RTC.ahead(m[1], load);
+	box.hidden = false;
+	if (bad) { say('这张邀请用不了', bad, 'bad'); row.hidden = true; row.style.display = 'none'; return; }
+	copy.onclick = () => { RS.copy(code.value); RS_RTC.copied = true; copy.textContent = '已复制'; };
+	code.onfocus = () => code.select();
+	const t = setInterval(() => {
+		const l = RS_RTC.last;
+		if (!$('load') || !RS_RTC.early) { clearInterval(t); return; }
+		if (RS_RTC.err) say('没能生成回应码', RS_RTC.err, 'bad');
+		else if (l && l.open && !l.dead) say('已经和房主连上了', '游戏下载完会自动进入房间，请不要关闭或刷新这个网页。', 'on');
+		else if (l && l.dead) say('和房主的连接断开了', '请让房主重新发一张邀请。游戏会继续下载，下次打开就快了。', 'bad');
+		else if (!RS_RTC.code) say('你收到了朋友的邀请', '正在生成回应码…');
+		else {
+			if (!code.value) { code.value = RS_RTC.code; copy.disabled = false; }
+			say('先把这段回应码发回给房主', RS_RTC.copied ? '用微信、QQ 等发给房主，他填入后就会连上。游戏在继续下载，不用等它；请不要关闭或刷新这个网页。' : '不用等游戏下载完。请不要关闭或刷新这个网页，否则要重新邀请。');
+		}
+	}, 100);
+}
+
 async function boot() {
 	const cover = RS.cover = $('load');
 	const ask = CFG.single ? '' : wrong();
@@ -308,6 +333,7 @@ async function boot() {
 		bar.style.transform = 'scaleX(' + (0.7 * p[0] / Math.max(1, p[1]) + 0.27 * (p[3] ? p[2] / p[3] : 0)) + ')';
 		msg.textContent = p[0] >= p[1] && p[2] >= p[3] && p[3] ? (store.get('rs_ran') ? '启动引擎' : '准备画面，第一次会久一点，请稍等') : RS.text(p);
 	}, 100);
+	invited(() => { const p = RS.sum(['engine', ...names]); return Math.floor(90 * p[0] / Math.max(1, p[1])); });
 	try { RS.times.cached = !!(await (await caches.open('red-sand')).match(CFG.packs.base.f)); } catch (e) { /* 没有缓存功能 */ }
 	RS_AUDIO.create();
 	const real = window.fetch.bind(window);

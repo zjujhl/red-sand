@@ -26,6 +26,8 @@ h1{font-size:clamp(40px,6vw,76px);font-weight:700;letter-spacing:.06em;margin:0 
 #tip{margin-top:6px;font-size:14px;color:#7e7365;line-height:1.7}
 .err #track,.err #tip{display:none}#ask{margin-top:18px;display:flex;gap:12px;flex-wrap:wrap}#ask button{font:inherit;font-size:16px;padding:10px 20px;border-radius:3px;border:1px solid #6b5a49;background:#241d17;color:#e6d9c6;cursor:pointer}#ask button.main{background:#e0803a;border-color:#e0803a;color:#1a120b}
 .err #msg{font-size:18px;color:#f0b48a;user-select:text}
+#inv{margin-top:34px;padding:18px 20px 16px;background:#1d1813;border-left:3px solid #e0803a;font-size:15px;line-height:1.7;color:#b9ad9c}#inv[hidden]{display:none}#inv b{display:block;font-size:18px;font-weight:600;color:#f0e6d6;margin-bottom:10px}
+#inv div{display:flex;gap:10px;margin-bottom:10px}#inv input{flex:1;min-width:0;font:14px Consolas,Menlo,monospace;padding:0 12px;height:42px;box-sizing:border-box;border:1px solid #4a3f34;border-radius:3px;background:#0f0c0a;color:#d8cfc2;user-select:text}#inv button{font:inherit;font-size:16px;padding:0 20px;height:42px;border:0;border-radius:3px;background:#e0803a;color:#1a120b;cursor:pointer;white-space:nowrap}#inv button:disabled{background:#4a3f34;color:#8f8374;cursor:default}#inv.on div{display:none}#inv.bad{border-color:#c9543a}.err #inv{display:none}
 </style>
 </head>
 <body>
@@ -37,6 +39,7 @@ h1{font-size:clamp(40px,6vw,76px);font-weight:700;letter-spacing:.06em;margin:0 
 <div id="msg">准备中</div>
 <div id="tip">%TIP%</div>
 <div id="ask"></div>
+<div id="inv" hidden><b></b><div><input readonly aria-label="回应码"><button disabled>复制回应码</button></div><span></span></div>
 </div></div>
 <noscript>请开启 JavaScript 后刷新页面。</noscript>
 %PACKS%

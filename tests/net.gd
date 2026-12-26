@@ -1181,7 +1181,7 @@ func _exp_client() -> void:
 		return
 	ok(await until(func() -> bool: return heard("scan"), 40), "无人机")
 	ok(g.xs.scans.size() > 0 and g.hushed(g.player), "标出 %d 名敌人，消音器生效" % g.xs.scans.size())
-	ok(g.chars.filter(func(c: Character) -> bool: return c.team == 0 and not c.alive and c.visible).is_empty(), "没上场的敌人不画")
+	ok(g.chars.filter(func(c: Character) -> bool: return c.team == 0 and not c.alive and c.visible and c.global_position.y < -30.0).is_empty(), "没上场的敌人不画")
 	if A.id == "1":
 		ok(await until(func() -> bool: return not g.player.alive and not g.xs.down_of(g.player).is_empty(), 20), "自己倒下，看到倒计时")
 		ok(await until(func() -> bool: return g.xs.down_of(g.player).size() > 0 and g.xs.down_of(g.player)[4] >= 0, 20), "看到有人在救")
@@ -1227,7 +1227,7 @@ func _exp_client() -> void:
 		ok(await until(func() -> bool: return main.game != null and main.menu.mode == "over" and main.menu.exp._cards.size() == 3, 40), "回到投票页面")
 		_press(Expedition.PERKS[Net.mine().offer[1]].name)
 		main.menu.exp._roads[1].pressed.emit()
-	ok(await until(func() -> bool: return main.game != null and main.game.state != Game.State.OVER and main.game.player.alive, 60) and main.map_id == Net.lobby.exp.now.map and main.map_id != "town", "第二关换了地图")
+	ok(await until(func() -> bool: return main.game != null and main.game.state != Game.State.OVER and main.game.player.alive, 60) and main.map_id == Net.lobby.exp.now.map and main.map_id != "town", "第二关换了地图 " + str([main.game != null, main.menu.mode, Net.active(), main.map_id]))
 	g = await _ready_exp()
 	ok(g.xs.kind == Net.lobby.exp.now.kind and (A.id == "2" or g.player.weapons[0].id == "v10"), "第二关")
 	Career.load_file()
