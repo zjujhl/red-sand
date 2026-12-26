@@ -2,7 +2,7 @@ class_name FoeKit
 extends Node3D
 ## 特殊敌人身上的东西：天线背包、猎手的兜帽、盾牌、指挥官的重甲。跟着骨骼走，一眼认得出是谁。
 
-const STEEL := Color(0.13, 0.14, 0.15)
+const STEEL := Color(0.24, 0.26, 0.28)
 const SHIELD_W := 0.62            # 盾的宽，与命中判定一致（Character.shield_hit）
 
 var id := ""
@@ -33,24 +33,43 @@ func setup(what: String) -> void:
 			_box(chest, Vector3(0.30, 0.05, 0.02), Vector3(0, 0.12, -0.17), Color(0.62, 0.10, 0.06))
 		"shield":
 			var s := _box(hand, Vector3(SHIELD_W, 1.44, 0.035), Vector3.ZERO, STEEL)
-			s.material_override.metallic = 0.55
-			s.material_override.roughness = 0.5
+			s.material_override.roughness = 0.45
 			for x: float in [-1.0, 1.0]:
 				_box(hand, Vector3(0.03, 1.46, 0.055), Vector3(x * SHIELD_W * 0.5, 0, 0), Color(0.05, 0.05, 0.05))
 			for y: float in [-1.0, 1.0]:
 				_box(hand, Vector3(SHIELD_W + 0.03, 0.03, 0.055), Vector3(0, y * 0.72, 0), Color(0.05, 0.05, 0.05))
-			_box(hand, Vector3(0.36, 0.10, 0.05), Vector3(0, 0.50, -0.004), Color(0.10, 0.16, 0.18))
+			_box(hand, Vector3(0.44, 0.15, 0.05), Vector3(0, 0.56, -0.004), Color(0.05, 0.09, 0.11)).material_override.roughness = 0.12      # 观察窗
+			_box(hand, Vector3(0.24, 0.24, 0.05), Vector3(0.10, 0.31, -0.004), Color(0.03, 0.03, 0.03))      # 射击口
 			_box(hand, Vector3(SHIELD_W - 0.04, 0.10, 0.045), Vector3(0, -0.10, -0.002), Color(0.72, 0.22, 0.05))      # 橙色横条，远处一眼看见
 		"tu":
-			for q: Array in [[Vector3(0.44, 0.40, 0.09), Vector3(0, -0.02, -0.17)], [Vector3(0.42, 0.42, 0.09), Vector3(0, -0.02, 0.19)], [Vector3(0.17, 0.10, 0.24), Vector3(0.25, 0.20, 0)], [Vector3(0.17, 0.10, 0.24), Vector3(-0.25, 0.20, 0)], [Vector3(0.30, 0.14, 0.10), Vector3(0, 0.22, -0.13)]]:
+			for q: Array in [[Vector3(0.46, 0.36, 0.10), Vector3(0, -0.01, -0.215)], [Vector3(0.36, 0.20, 0.08), Vector3(0, -0.27, -0.20)], [Vector3(0.40, 0.44, 0.09), Vector3(0, -0.04, 0.115)], [Vector3(0.30, 0.13, 0.20), Vector3(0, 0.20, -0.11)]]:
 				var p := _box(chest, q[0], q[1], Color(0.11, 0.10, 0.10))
 				p.material_override.metallic = 0.5
 				p.material_override.roughness = 0.55
 				plates.append(p)
 			for x: float in [-0.12, 0.0, 0.12]:
-				plates.append(_box(chest, Vector3(0.05, 0.36, 0.02), Vector3(x, -0.02, -0.222), Color(0.45, 0.07, 0.04)))
-			_box(head, Vector3(0.20, 0.15, 0.05), Vector3(0, 0.02, -0.135), Color(0.14, 0.13, 0.13)).material_override.metallic = 0.6
-			_box(head, Vector3(0.14, 0.025, 0.06), Vector3(0, 0.05, -0.138), Color(0.02, 0.02, 0.02))
+				plates.append(_box(chest, Vector3(0.05, 0.30, 0.02), Vector3(x, -0.01, -0.262), Color(0.45, 0.07, 0.04)))
+			for q: Array in [[Vector3(0.27, 0.27, 0.31), Vector3(0, 0.045, 0.012)], [Vector3(0.225, 0.25, 0.27), Vector3(0, -0.055, -0.022)]]:       # 整个包住的钢盔，只留一条缝
+				_egg(head, q[0], q[1], Color(0.17, 0.16, 0.16))
+			_box(head, Vector3(0.17, 0.034, 0.05), Vector3(0, -0.01, -0.135), Color(0.01, 0.01, 0.01)).material_override.roughness = 0.2
+			_box(head, Vector3(0.20, 0.018, 0.05), Vector3(0, 0.018, -0.132), Color(0.10, 0.10, 0.10))
+			for x: float in [-1.0, 1.0]:
+				plates.append(_egg(chest, Vector3(0.21, 0.19, 0.25), Vector3(x * 0.215, 0.165, 0.01), Color(0.11, 0.10, 0.10)))
+
+func _egg(to: Node3D, size: Vector3, at: Vector3, col: Color) -> MeshInstance3D:
+	var m := MeshInstance3D.new()
+	var e := SphereMesh.new()
+	e.radius = 0.5
+	e.height = 1.0
+	e.radial_segments = 20
+	e.rings = 10
+	m.mesh = e
+	_mat(m, col)
+	m.material_override.roughness = 0.45
+	m.scale = size
+	m.position = at
+	to.add_child(m)
+	return m
 
 func _box(to: Node3D, size: Vector3, at: Vector3, col: Color, glow := 0.0) -> MeshInstance3D:
 	var m := MeshInstance3D.new()
@@ -88,7 +107,7 @@ func _cape(to: Node3D, col: Color) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var n := 22
-	var rows := [[0.115, 0.115, 0.255], [0.235, 0.165, 0.20], [0.275, 0.205, 0.02], [0.265, 0.225, -0.20]]      # 半宽、半深、高
+	var rows := [[0.115, 0.10, 0.275], [0.245, 0.135, 0.20], [0.285, 0.165, 0.02], [0.275, 0.185, -0.24]]      # 半宽、半深、高
 	var at := func(r: int, i: int) -> Vector3:
 		var a := lerpf(0.42, TAU - 0.42, float(i) / n) - PI * 0.5       # 前面敞开一条
 		var q: Array = rows[r]
@@ -133,14 +152,14 @@ func follow(rig: HumanRig, c: Character, dt: float) -> void:
 	chest.transform = Transform3D(turn, b.origin + turn * Vector3(0, 0.02, 0))
 	var h := rig.pose[rig.ix["head"]]
 	var ht: Basis = h.basis * rig.rest[rig.ix["head"]].basis.inverse()
-	head.transform = Transform3D(ht, h.origin + ht * Vector3(0, 0.09, -0.01))
+	head.transform = Transform3D(ht, h.origin + ht * Vector3(0, 0.03, -0.01))
 	if id == "shield":
 		_down = move_toward(_down, 0.0 if c.shield_up() else 1.0, dt * 5.0)
 		var mid := lerpf((Character.SHIELD_Y.x + Character.SHIELD_Y.y) * 0.5, 0.80, c.crouch)
 		hand.transform = Transform3D(Basis(Vector3.UP, _down * 1.25), Vector3(-0.02 - _down * 0.38, mid - _down * 0.14, -Character.SHIELD_Z + _down * 0.30))
 		var s := rig.pose[rig.clavicle[1]] * rig.local[rig.limbs[1].a].origin
 		var r := rig.hand_turn(1, Vector3(0.9, 0.3, -0.2), Vector3(0, 0, -1))
-		rig.arm(1, s, hand.transform * Vector3(-0.02, 0.06, 0.07), r, Vector3(-0.8, -0.9, 0.2))
+		rig.arm(1, s, hand.transform * Vector3(-0.02, 0.06, 0.13), r, Vector3(-0.8, -0.9, 0.2))
 
 ## 倒下时盾牌掉在一边，其余的还穿在身上
 func drop() -> void:

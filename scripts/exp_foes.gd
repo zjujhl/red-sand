@@ -17,6 +17,7 @@ var _told := {}                  # 已经提醒过的种类
 var boss := ""                   # 这一关的指挥官
 var second := false              # 指挥官已经变招
 var bare := false                # 重甲没了
+var tally := {calls = 0, came = 0, shots = 0, met = -1.0, fell = -1.0}      # 统计，自动测试看难度用
 
 func _init(game: ExpGame) -> void:
 	g = game
@@ -98,13 +99,23 @@ func make(c: Character, id: String) -> void:
 	c.controller.lvl = maxi(c.controller.lvl, 1 if id in ["hunter", "tu", "ying"] and g.difficulty > 0 else 0)
 	g._tell_name(c)
 
-## 重甲挡掉一部分正面的子弹
-func scale(v: Character, id: String, dir: Vector3) -> float:
-	if v.special != "tu" or bare or id in ["he", "bomb", "inc", "molly", "fall"]:
+## 指挥官比别人耐打得多。血量联机时按一个字节发，所以多出来的都算在减伤里。
+## 屠夫：正面有重甲，从背后打疼得多；甲碎了以后就没有前后之分
+func scale(v: Character, id: String, dir: Vector3, grp: int) -> float:
+	if v != g.chief or boss == "" or id in ["bomb", "fall"]:
 		return 1.0
-	return 0.6 if (Basis(Vector3.UP, v.yaw) * Vector3.FORWARD).dot(dir) < 0.2 else 1.0
+	if id in ["he", "inc", "molly", "knife"]:
+		return 0.5
+	var k := 0.28
+	if boss == "tu":
+		k = 0.27
+		if not bare and (Basis(Vector3.UP, v.yaw) * Vector3.FORWARD).dot(dir) < 0.2:
+			k = 0.15
+	return k * (0.45 if grp == 0 else 1.0)          # 爆头照样划算，但不会一两枪就倒
 
 func hurt(v: Character) -> void:
+	if v == g.chief and boss != "" and tally.met < 0.0:
+		tally.met = g.clock
 	if v == radio and calling > 0.0:
 		calling = maxf(0.0, calling - 1.2)
 
@@ -120,6 +131,8 @@ func seen(e: Character, by: Character) -> void:
 
 func tick(dt: float) -> void:
 	_cd -= dt
+	if boss != "" and g.chief and not g.chief.alive and tally.fell < 0.0:
+		tally.fell = g.clock
 	if had_radio and radio and not (radio.alive and radio.special == "radio"):
 		radio = null
 		calling = -1.0
@@ -140,6 +153,7 @@ func tick(dt: float) -> void:
 			Voice.say(radio, "call", 45.0)
 		if calling >= CALL_T:
 			calling = -1.0
+			tally.came += 1
 			_cd = 34.0 * (0.55 if g.intel == "fast" else 1.0)
 			g._queue += g._n(3.0)
 			g.tell("通讯兵叫来了增援")
@@ -212,6 +226,7 @@ func _radio(b: Bot, s: Dictionary, dt: float) -> bool:
 	if b._go(s.move, dt, 1.0) or g.clock > s.until:
 		s.move = Vector3.INF
 		calling = 0.0
+		tally.calls += 1
 		_beep = 0.0
 		g.tell("通讯兵在呼叫增援，先打掉他")
 	else:
@@ -285,6 +300,7 @@ func _hunter(b: Bot, s: Dictionary, dt: float) -> bool:
 	if s.aim >= AIM_T[c.special] and c.zoom > 0 and off < 0.8 + rad_to_deg(atan(0.3 / d)):
 		b._cmd.fire = true
 		s.shot = true
+		tally.shots += 1
 	return true
 
 ## 换一个射击位置，离人远、离原来的地方也远

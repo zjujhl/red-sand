@@ -58,8 +58,8 @@ const FOES := {
 }
 ## 最后一关的指挥官，出发时就定了
 const BOSSES := {
-	"tu": {name = "屠夫", text = "一身重甲，端着霰弹枪朝你们压过来。拉开距离，边退边打。", armor = "他的重甲没了"},
-	"ying": {name = "老鹰", text = "狙击手，在几个位置之间换着打。他一换地方就追上去，近身他就慌。", armor = "他没有护甲"},
+	"tu": {name = "屠夫", short = "一身重甲，端着霰弹枪压过来", text = "一身重甲，端着霰弹枪朝你们压过来。拉开距离，边退边打。", armor = "他的重甲没了"},
+	"ying": {name = "老鹰", short = "狙击手，在几个位置之间换着打", text = "狙击手，在几个位置之间换着打。他一换地方就追上去，近身他就慌。", armor = "他没有护甲"},
 }
 ## 前几关能怎么削弱他。同样的只算一次，护卫可以一直减
 const CUTS := {
@@ -235,11 +235,17 @@ func deal(only_map := "") -> void:
 			var cap := captives()
 			c.who = cap[0].name if not cap.is_empty() else ""
 		c.cut = cut_of(k)
-		c.foes = []                              # 两张卡先碰到的特殊敌人不一样；死守没有通讯兵，敌人本来就一波波来
-		for j in FOES.size():
-			var f: String = who[(j + i) % who.size()]
-			if c.foes.size() < (1 if stage < 2 else 2) and not (f == "radio" and k == "hold"):
-				c.foes.append(f)
+		if not cards.is_empty() and cards[0].cut == c.cut:       # 两条路削弱的不一样才值得挑
+			var rest := ["armor", "where", "chase"].filter(func(x: String) -> bool: return not x in cuts)
+			if c.cut != "guards":
+				c.cut = "guards"
+			elif not rest.is_empty():
+				c.cut = rest.pick_random()
+		# 两张卡打头的特殊敌人不一样；死守没有通讯兵，敌人本来就一波波来
+		var l := who.filter(func(f: String) -> bool: return not (f == "radio" and k == "hold"))
+		if not cards.is_empty() and l[0] == cards[0].foes[0]:
+			l.push_back(l.pop_front())
+		c.foes = l.slice(0, 1 if stage < 2 else 2)
 		cards.append(c)
 	cards.shuffle()
 

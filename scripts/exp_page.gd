@@ -67,7 +67,7 @@ func _gun_row(v: VBoxContainer) -> void:
 ## 最后要对付谁、已经怎么削弱了他
 func _boss_line(v: Container) -> void:
 	var b: Dictionary = Expedition.BOSSES[run.boss]
-	_line(v, "最后一关的指挥官是%s：%s" % [b.name, b.text], 17, UiKit.BAD)
+	_line(v, "最后一关的指挥官：%s，%s" % [b.name, b.short], 17, UiKit.BAD)
 	if not run.cuts.is_empty():
 		_line(v, "已经做到：" + run.cuts_text(), 17, UiKit.GOOD)
 

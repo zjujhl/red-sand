@@ -13,6 +13,21 @@ func _ready() -> void:
 	var g := MeshInstance3D.new(); g.mesh = PlaneMesh.new(); g.mesh.size = Vector2(40, 40); g.material_override = MeshKit.mat(Color(0.35, 0.33, 0.30), 0.9); add_child(g)
 	var cam := Camera3D.new(); cam.physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_OFF; add_child(cam); cam.current = true; cam.cull_mask = 0xFFFFF; cam.near = 0.01
 	await get_tree().process_frame
+	if a[1] == "foes":                      # 特殊敌人：正面、侧后各一排
+		var ids := ["radio", "hunter", "shield", "tu", "ying"]
+		for i in 5:
+			for back in 2:
+				var m := CharacterModel.new(); add_child(m); m.build(0, i)
+				var gun: String = ["v10", "n96", "g9", "s12", "n96"][i]
+				m.set_weapon(gun if Weapons.IDS.has(gun) else Weapons.IDS[1]); m.wear(ids[i])
+				var c := Doll.new(); c.model = m; c.special = ids[i]; c.cur = gun if Weapons.IDS.has(gun) else Weapons.IDS[1]; c.on_ground = true; c.alive = true
+				for q in 40: m.animate(c, 0.0156)
+				m.position = Vector3((2 - i) * 1.1, 0, back * 30.0); m.rotation.y = 0.35 if back == 0 else 2.4
+		cam.fov = 24
+		for back in 2:
+			cam.position = Vector3(0, 1.45, -4.9 + back * 30.0); cam.look_at(Vector3(0, 1.1, back * 30.0))
+			await _shot(a[0], "foes%d" % back)
+		get_tree().quit(); return
 	if a[1] == "dead":
 		for i in 6:
 			var m := CharacterModel.new(); add_child(m); m.build(i % 2, i / 2)

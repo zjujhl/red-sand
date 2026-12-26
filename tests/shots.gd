@@ -718,13 +718,15 @@ func _exp_foes(run: Expedition) -> void:
 	for m in g.team_chars(1):
 		if m != g.player:
 			m.global_position.y -= 40.0
-	for d: float in [4.5, minf(far - 2.0, 13.0)]:
+	for d: float in [3.4, minf(far - 2.0, 13.0)]:
 		for i in row.size():
 			var c: Character = row[i]
-			c.global_position = g.floor_at(g.player.global_position + way * d + way.cross(Vector3.UP) * (i - 2.5) * 1.15 + Vector3.UP)
+			c.global_position = g.floor_at(g.player.global_position + way * d + way.cross(Vector3.UP) * (i - 2.5) * 1.05 + Vector3.UP)
 			c.yaw = atan2(way.x, way.z) + (0.5 if i % 2 else -0.35)
 			c.cmd.yaw = c.yaw
 			c.reset_physics_interpolation()
+			for t in 12:                      # 人是冻住的，手动让动作跟上
+				c.model.animate(c, 0.05)
 		g.foes.calling = 3.0
 		g.foes.st[l[1]].aim = 1.0
 		l[1].yaw = atan2(way.x, way.z)

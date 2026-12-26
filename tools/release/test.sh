@@ -6,7 +6,7 @@ one() {
 	n=$(echo "$*" | tr -c 'a-z0-9\n' _)
 	s=$(date +%s)
 	if [ "$1" = net ]; then shift; NETLOG="$T/$n" LIMIT=150 bash tests/net.sh "$@" > "$T/$n.log" 2>&1; else XDG_DATA_HOME="$T/$n" timeout 600 godot --headless --path . "$@" > "$T/$n.log" 2>&1; fi
-	if [ $? = 0 ]; then
+	if [ $? = 0 ] && ! grep -q "SCRIPT ERROR" "$T/$n.log"; then       # 脚本出错会让测试半途停下，也算没过
 		echo "通过 $(($(date +%s) - s)) 秒  $*"
 	else
 		echo "没有通过  $*"; cat "$T/$n.log"; [ -d "$T/$n" ] && tail -n 60 "$T/$n"/*.log; return 1
@@ -26,6 +26,7 @@ res://tests/exped.tscn -- flow
 --fixed-fps 64 res://tests/exped.tscn -- part=party
 --fixed-fps 64 res://tests/exped.tscn -- part=more
 --fixed-fps 64 res://tests/exped.tscn -- part=led
+--fixed-fps 64 res://tests/exped.tscn -- part=foes
 res://tests/ui.tscn
 --fixed-fps 64 res://tests/hud.tscn
 res://tests/guard.tscn
