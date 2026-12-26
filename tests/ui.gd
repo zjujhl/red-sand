@@ -59,6 +59,23 @@ func _ready() -> void:
 	ok(cf.get_value("keys", "reload") == [int(KEY_F), 0], "已存盘")
 	buttons("恢复默认")[0].pressed.emit()
 	await frames()
+	# 新版本多出来的键撞上玩家自己改过的键：换一个空着的
+	cf = ConfigFile.new()
+	cf.set_value("keys", "drop", [int(KEY_F), 0])
+	Settings.reset_binds()
+	Settings._load_binds(cf)
+	ok(Settings.binds.drop[0] == KEY_F and Settings.binds.tool_charge[0] not in [0, int(KEY_F)] and Settings.binds.values().filter(func(q: Array) -> bool: return q[0] == Settings.binds.tool_charge[0]).size() == 1, "新道具键让开玩家改过的键：%s" % Settings.key("tool_charge"))
+	Settings.reset_binds()
+	# 每一页都要放得下（画布 1600×900）
+	for q: Array in [["常规", main.menu._show_settings], ["画面", main.menu._show_video], ["按键", main.menu._show_keys], ["说明", main.menu._show_help], ["远征说明", func() -> void:
+		main.menu._exp_help = true
+		main.menu._show_help()
+		main.menu._exp_help = false], ["对局", main.menu._show_setup], ["训练场", main.menu._show_practice]]:
+		q[1].call()
+		await frames(4)
+		var r: Rect2 = main.menu._right.get_global_rect()
+		ok(r.end.x <= 1590.0 and r.size.y <= 870.0, "“%s”放得下 %s" % [q[0], r])
+	await frames()
 	ok(Settings.key("reload") == "R" and Settings.key("use") == "E", "恢复默认")
 	main.menu._show_settings()
 	await frames()

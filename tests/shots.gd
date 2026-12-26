@@ -72,6 +72,14 @@ func set_menu() -> void:
 	main.menu._show_help()
 	await frames(2)
 	await snap("menu_help")
+	main.menu._exp_help = true
+	main.menu._show_help()
+	await frames(2)
+	await snap("menu_help_exp")
+	main.menu._exp_help = false
+	main.menu._show_keys()
+	await frames(2)
+	await snap("menu_keys")
 	main.menu._show_practice()
 	await frames(2)
 	await snap("menu_practice")

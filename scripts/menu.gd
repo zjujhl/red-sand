@@ -825,7 +825,7 @@ func _show_keys(msg := "点击要改的按键，再按下新的键或鼠标键�
 	var v := _panel("设置")
 	_settings_tabs(v, 2)
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 36)
+	h.add_theme_constant_override("separation", 20)
 	v.add_child(h)
 	for half in 3:
 		var col := VBoxContainer.new()
@@ -840,7 +840,7 @@ func _show_keys(msg := "点击要改的按键，再按下新的键或鼠标键�
 				var r := HBoxContainer.new()
 				r.add_theme_constant_override("separation", 6)
 				var l := UiKit.label(a[1], 17)
-				l.custom_minimum_size.x = 124
+				l.custom_minimum_size.x = 104
 				r.add_child(l)
 				for slot in 2:
 					r.add_child(_key_button(a[0], slot))
@@ -860,7 +860,7 @@ func _key_button(action: String, slot: int) -> Button:
 	var b := Button.new()
 	var t := Settings.code_name(Settings.binds[action][slot])
 	b.text = t if t != "" else "—"
-	b.custom_minimum_size = Vector2(104, 29)
+	b.custom_minimum_size = Vector2(74, 29)
 	b.clip_text = true
 	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_size_override("font_size", 16)
