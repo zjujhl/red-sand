@@ -261,6 +261,16 @@ func _ready() -> void:
 	g.next_swap = 8
 	g._start_round()
 	ok(g.next_swap == 11 and g.chars[0].money == 10000, "加时每 3 回合换边，资金 10000")
+	g.free()
+	g = Game.new()
+	add_child(g)
+	g.setup(map)
+	g.start_intro()
+	g.score = [2, 1]
+	g.round_no = 4
+	g.state = Game.State.LIVE
+	g._end_round(1 if not g.swapped else 0, "elim")
+	ok(g.score == [2, 2] and g.target == 3, "新手试玩不打加时 %s 目标 %d" % [str(g.score), g.target])
 	# --- 阵亡信息与命中提示 ---
 	fresh(2)
 	g.state = Game.State.LIVE

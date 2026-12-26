@@ -590,8 +590,8 @@ func _end_round(win_team: int, reason: String) -> void:
 		Net.host.ev(["banner", "%s 获胜" % TEAM_NAMES[win_team], sub, win_team])
 	if player:
 		Sfx.ui("round_win" if player.team == win_team else "round_lose", -4.0)
-	# 平在赛点（如 12:12）进入加时
-	if score[0] == target - 1 and score[1] == target - 1:
+	# 平在赛点（如 12:12）进入加时；新手试玩是短局，2:2 就一回合定胜负
+	if not intro and score[0] == target - 1 and score[1] == target - 1:
 		target += 3
 		next_swap = round_no
 
