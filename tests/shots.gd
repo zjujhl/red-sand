@@ -851,3 +851,37 @@ func set_party() -> void:
 	await frames(3)
 	await snap("party_end")
 	Net.close()
+
+## 夜间行动：同一处地方，开手电和关手电；前面 7、17 米各站一个敌人，都打着手电
+func set_night() -> void:
+	main.menu.exp.show_start()
+	var run: Expedition = main.menu.exp.run
+	run.now = {kind = "raid", map = main.map_id, intel = "night", gifts = ["perk"]}
+	main.start_exp(run)
+	await frames(3)
+	var g: ExpGame = main.game
+	g.time_left = 0.0
+	_freeze(g)
+	var foes := g.team_chars(0)
+	for c: Character in g.chars:
+		if c != g.player and c not in foes.slice(0, 2):
+			c.global_position = Vector3(0, -60, 0)
+	for i in 3:
+		if not only.is_empty() and str(i) not in only:
+			continue
+		var h: Dictionary = main.map.hold_spots(i % 2)[i / 2]
+		place(g, h.pos, h.look + Vector3.UP * 1.3)
+		var d: Vector3 = (h.look - h.pos) * Vector3(1, 0, 1)
+		d = d.normalized()
+		for k in 2:
+			var p: Vector3 = h.pos + d * [7.0, 17.0][k] + d.cross(Vector3.UP) * [1.0, -1.2][k]
+			foes[k].global_position = Vector3(p.x, main.map.floor_height(p), p.z)
+			foes[k].reset_physics_interpolation()
+			foes[k].yaw = atan2(d.x, d.z) + [0.9, 0.12][k]
+			foes[k].cmd.yaw = foes[k].yaw
+			foes[k].lamp = true
+		for on in [true, false]:
+			main.pc.lamp = on
+			g.player.lamp = on
+			await frames(6)
+			await snap("%s%d%s" % [main.map_id, i, "a" if on else "b"])

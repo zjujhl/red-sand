@@ -239,6 +239,8 @@ func to_menu() -> void:
 	menu_cam.make_current()
 
 func _end_game() -> void:
+	if map:
+		Night.rise(map)
 	Net.host = null
 	Net.client = null
 	_close_chat(false)
@@ -356,6 +358,10 @@ func _enter() -> void:
 		exp_hud.process_mode = Node.PROCESS_MODE_PAUSABLE
 		ui.add_child(exp_hud)
 		exp_hud.setup(game, pc)
+		if (game.xs.intel if not game.net or Net.is_host() else str(Net.lobby.exp.now.intel)) == "night":
+			var n := Night.new()
+			game.add_child(n)
+			n.start(game, pc)
 	ui.move_child(menu, -1)
 	game.match_over.connect(_on_over)
 	if game.intro:

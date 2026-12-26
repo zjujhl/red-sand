@@ -111,8 +111,7 @@ func on_snapshot(b: PackedByteArray) -> void:
 		var ar := s.get_u8()
 		var pos := Vector3(s.get_float(), s.get_float(), s.get_float())
 		var vel := Vector3(s.get_float(), s.get_float(), s.get_float())
-		list.append([f, ep, hp, ar, pos, vel, s.get_16() / 10000.0, s.get_16() / 10000.0, s.get_16() / 10000.0, s.get_u8(), s.get_u8(), s.get_u8()])
-		s.get_u8()
+		list.append([f, ep, hp, ar, pos, vel, s.get_16() / 10000.0, s.get_16() / 10000.0, s.get_16() / 10000.0, s.get_u8(), s.get_u8(), s.get_u8(), s.get_u8()])
 	var at := _snaps.size()
 	while at > 0 and _snaps[at - 1][0] >= tk:
 		at -= 1
@@ -297,6 +296,7 @@ func puppet_tick(c: Character, dt: float) -> void:
 	var a: Array = _a[1][c.cid]
 	var b: Array = _b[1][c.cid]
 	var u := a if _k < 1.0 else b
+	c.lamp = u[12] > 0
 	if exped:                            # 没上场的敌人停在地底，不画
 		c.visible = c.alive or c.global_position.y > -40.0
 	if u[1] != c.epoch and u[0] & 1:

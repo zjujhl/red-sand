@@ -27,6 +27,8 @@ var controller: Node
 var cmd := Cmd.new()
 var team := 0
 var display_name := ""
+var lamp := false                 # 夜间行动：手电开着
+var flash_t := -99.0              # 上一次枪口冒火是什么时候
 var is_player := false
 var bot_index := 0
 
@@ -373,6 +375,7 @@ func _animate(dt: float) -> void:
 func step(dt: float) -> void:
 	if cmd.sel > 0:
 		select(Weapons.IDS[cmd.sel - 1])
+	lamp = cmd.lamp
 	yaw = cmd.yaw
 	pitch = clampf(cmd.pitch, -1.55, 1.55)
 	blind_t = maxf(0.0, blind_t - dt)

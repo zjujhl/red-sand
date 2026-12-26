@@ -57,6 +57,7 @@ const INTEL := {
 	"nades": {name = "弹药充足", text = "敌人人人带着投掷物。", risk = 1},
 	"fast": {name = "增援很近", text = "敌人的增援来得更快。", risk = 1},
 	"crowd": {name = "加派人手", text = "比平时多几名敌人。", risk = 1},
+	"night": {name = "夜间行动", text = "谁都看不远。敌人打着手电；你开枪、开手电也会暴露。", risk = 1},
 }
 const GIFTS := {
 	"perk": {name = "强化", text = "三选一"},

@@ -190,6 +190,11 @@ func _squad() -> void:
 		_text(Vector2(36, y + 19), s, 16, UiKit.TEXT if on else Color(UiKit.TEXT, 0.3))
 		_text(Vector2(224, y + 19), "[%s]" % Settings.key("tool_" + t[0]), 15, UiKit.ACC if on else Color(UiKit.TEXT, 0.3), 2)
 		y += 29
+	if x.intel == "night" and pc.c.alive:
+		draw_rect(Rect2(24, y, 208, 26), Color(0.05, 0.05, 0.05, 0.62))
+		draw_rect(Rect2(24, y, 3, 26), Color(1.0, 0.9, 0.6) if pc.lamp else Color(1, 1, 1, 0.2))
+		_text(Vector2(36, y + 19), "手电开着" if pc.lamp else "手电关着", 16, UiKit.TEXT)
+		_text(Vector2(224, y + 19), "[%s]" % Settings.key("lamp"), 15, UiKit.ACC, 2)
 
 ## 按住计分板键：小队每个人的情况，和手里的强化各是什么用
 func _board() -> void:

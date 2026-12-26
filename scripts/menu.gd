@@ -1087,6 +1087,7 @@ func _exp_page(v: VBoxContainer, g: GridContainer) -> void:
 		["按住 " + k.call("use"), "救人、拆弹、开箱、松绑"], ["倒下后 " + k.call("use"), "接管正在观看的队员"]]
 	for t: String in ["charge", "drone", "mortar", "sync", "decoy"]:
 		l.append([k.call("tool_" + t), Expedition.PERKS[t].name + ("（再按一次引爆）" if t == "charge" else "")])
+	l.append([k.call("lamp"), "开关手电（只在夜间行动里有）"])
 	l.append([k.call("score"), "计分板"])
 	for p: Array in l:
 		g.add_child(UiKit.label(p[0], 18, UiKit.ACC))

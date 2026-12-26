@@ -149,7 +149,7 @@ const ACTIONS := [
 	["武器", [["slot1", "主武器", KEY_1, 0], ["slot2", "手枪", KEY_2, 0], ["slot3", "匕首", KEY_3, 0], ["slot4", "投掷物", KEY_4, 0], ["slot5", "炸药包", KEY_5, 0],
 		["next", "下一把", -MOUSE_BUTTON_WHEEL_DOWN, 0], ["prev", "上一把", -MOUSE_BUTTON_WHEEL_UP, 0], ["lastweapon", "切回上次武器", KEY_Q, 0]]],
 	["指挥", [["cmd1", "跟我来", KEY_F1, 0], ["cmd2", "去 A 点", KEY_F2, 0], ["cmd3", "去 B 点", KEY_F3, 0], ["cmd4", "原地防守", KEY_F4, 0], ["cmd5", "自由行动", KEY_F5, 0], ["chat", "联机聊天", KEY_Y, 0]]],
-	["远征道具", [["tool_charge", "遥控炸药", KEY_F, 0], ["tool_drone", "侦察无人机", KEY_V, 0], ["tool_mortar", "迫击炮", KEY_X, 0], ["tool_sync", "同步开火", KEY_Z, 0], ["tool_decoy", "诱饵", KEY_T, 0]]],
+	["远征道具", [["tool_charge", "遥控炸药", KEY_F, 0], ["tool_drone", "侦察无人机", KEY_V, 0], ["tool_mortar", "迫击炮", KEY_X, 0], ["tool_sync", "同步开火", KEY_Z, 0], ["tool_decoy", "诱饵", KEY_T, 0], ["lamp", "手电（夜间行动）", KEY_L, 0]]],
 ]
 const _SPARE := [KEY_F, KEY_V, KEY_X, KEY_Z, KEY_T, KEY_H, KEY_J, KEY_K, KEY_N, KEY_M]
 const _MOUSE_NAMES := {1: "左键", 2: "右键", 3: "中键", 4: "滚轮上", 5: "滚轮下", 8: "侧键 1", 9: "侧键 2"}

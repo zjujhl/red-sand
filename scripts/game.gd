@@ -1042,6 +1042,8 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 		_fx("tracer", [mz, final], [gunpoint, final])
 	if mirror:
 		return
+	if not supp and not hushed(sh):
+		sh.flash_t = clock
 	# 子弹掠过：机器人警觉，玩家听到呼啸
 	for c in chars:
 		if c.alive and c.team != sh.team and not c in hit_chars:
@@ -1442,6 +1444,10 @@ func in_smoke(p: Vector3) -> float:
 
 func visible_between(a: Vector3, b: Vector3) -> bool:
 	return not smoke_blocks(a, b) and _clear(a, b)
+
+## 机器人最远能看清多远处的这个人
+func sight(_e: Character) -> float:
+	return 95.0
 
 ## 开枪声音是否被压低（远征的消音器）
 func hushed(c: Character) -> bool:

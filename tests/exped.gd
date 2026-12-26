@@ -65,9 +65,9 @@ func _ready() -> void:
 			await flow_day()
 		else:
 			await flow()
-	else:                                # 几段互不依赖，part=rules|party|more|led|foes|own|day 可以分开同时跑
+	else:                                # 几段互不依赖，part=rules|party|more|led|foes|own|day|night 可以分开同时跑
 		await load_map("town")
-		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily]]:
+		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily], ["night", night]]:
 			if a.get("part", p[0]) == p[0] and not (a.has("quick") and p[0] == "party"):
 				await p[1].call()
 		print("exped: 失败 ", fails)
@@ -1323,6 +1323,47 @@ func _gate(p: Vector3, cl: Array) -> Vector3:
 
 
 ## 0.13.0：每个人自己的专长、枪、强化、套装，和存盘
+## 夜间行动：看得多远、谁打手电、天亮之后恢复原样
+func night() -> void:
+	var run := perks([], "raid")
+	run.now.intel = "night"
+	await fresh(run, true)
+	await still()
+	var p := g.player
+	g._lamps()
+	p.lamp = true
+	ok(g.sight(p) == 45.0, "开着手电 45 米能看见")
+	p.lamp = false
+	p.crouch = 0.0
+	ok(g.sight(p) == 24.0, "关了手电 24 米")
+	p.crouch = 1.0
+	ok(g.sight(p) == 17.0, "蹲着更近")
+	p.flash_t = g.clock
+	ok(g.sight(p) == 95.0, "开了枪老远就看得见")
+	p.flash_t = -99.0
+	run = perks([], "raid")
+	await fresh(run, true)
+	ok(g.sight(g.player) == 95.0, "白天照旧")
+	run = perks([], "raid")
+	run.now.intel = "night"
+	await fresh(run, true)
+	g.time_left = 0.0
+	await ticks(20)
+	var foes := g.team_chars(0)
+	ok(foes.any(func(c: Character) -> bool: return c.lamp) and foes.all(func(c: Character) -> bool: return c.lamp == (c.special not in ["hunter", "ying"] and c.cur != "n96")) and not mate(0).lamp, "敌人打着手电，猎手和队员不打")
+	var look := func() -> Array:
+		var e := map.environment
+		return [map.sun.light_energy, map.sun.light_color, e.tonemap_exposure, e.ambient_light_energy, e.sky.sky_material.get_shader_parameter("gain"), map._far_mat.get_shader_parameter("haze_col"), map._gi_mats[0].get_shader_parameter("gi_gain")]
+	for id: String in ["town", "port", "frost"]:
+		await load_map(id)
+		var day: Array = look.call()
+		Night.fall(map)
+		Night.fall(map)
+		var dark: Array = look.call()
+		Night.rise(map)
+		ok(str(look.call()) == str(day) and dark[0] < day[0] * 0.2, "%s 天黑再天亮，和原来一样" % id)
+	await load_map("town")
+
 ## 每日远征、加码、成绩码
 func daily() -> void:
 	var one := func(day: String, picks: Array) -> Array:       # 一路打赢，把看到的都记下来

@@ -207,7 +207,7 @@ func _encode_chars() -> PackedByteArray:
 		s.put_u8(Weapons.IDS.find(c.cur))
 		s.put_u8(Weapons.IDS.find(c.weapons[0].id) if c.weapons[0] else 255)
 		s.put_u8(c.team)
-		s.put_u8(0)
+		s.put_u8(int(c.lamp))
 	return s.data_array
 
 func _send_snapshot(peer: int, body: PackedByteArray) -> void:

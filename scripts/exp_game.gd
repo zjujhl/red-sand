@@ -224,6 +224,18 @@ func _spot(dt: float) -> void:
 			_eyed.erase(c.cid)
 			xs.scan([hit.cid], 6.0)
 
+## 夜里只看得清近处；枪口的火光、打着的手电老远就看得见
+func sight(e: Character) -> float:
+	if intel != "night" or clock - e.flash_t < 1.5:
+		return 95.0
+	return 45.0 if e.lamp else (24.0 if e.crouch < 0.5 else 17.0)
+
+## 敌人打着手电巡逻，猎手和拿狙击枪的不开；机器人队员不开
+func _lamps() -> void:
+	for c in chars:
+		if c.controller is Bot:
+			c.cmd.lamp = intel == "night" and c.team == 0 and c.special not in ["hunter", "ying"] and c.cur != "n96" and not c.bound
+
 ## 潜入凑两样：敌人反应慢
 func shy(e: Character) -> float:
 	return (1.6 if alarm < 0.0 else 1.2) if set_n(e, "sneak") >= 2 else 1.0
@@ -628,6 +640,7 @@ func _physics_process(dt: float) -> void:
 		_sight()
 		_items_tick()
 		_smoke_fire_tick()
+		_lamps()
 	time_left -= dt
 	match state:
 		State.FREEZE:

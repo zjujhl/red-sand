@@ -10,6 +10,7 @@ var fire := false
 var fire2 := false
 var reload := false
 var use := false
+var lamp := true           # 手电开着，只在夜间行动里有用
 var sel := 0               # 换武器：Weapons.IDS 序号 + 1，0 表示不换
 
 # 以下只在联机时使用
@@ -22,7 +23,7 @@ const SIZE := 23
 func write(b: StreamPeerBuffer) -> void:
 	b.put_u32(seq)
 	b.put_u8(epoch & 255)
-	b.put_u8(int(jump) | int(crouch) << 1 | int(walk) << 2 | int(fire) << 3 | int(fire2) << 4 | int(reload) << 5 | int(use) << 6)
+	b.put_u8(int(jump) | int(crouch) << 1 | int(walk) << 2 | int(fire) << 3 | int(fire2) << 4 | int(reload) << 5 | int(use) << 6 | int(lamp) << 7)
 	b.put_8(roundi(clampf(move.x, -1.0, 1.0) * 127.0))
 	b.put_8(roundi(clampf(move.y, -1.0, 1.0) * 127.0))
 	b.put_u8(sel)
@@ -43,6 +44,7 @@ static func read(b: StreamPeerBuffer) -> Cmd:
 	c.fire2 = f & 16
 	c.reload = f & 32
 	c.use = f & 64
+	c.lamp = f & 128
 	c.move.x = b.get_8() / 127.0
 	c.move.y = b.get_8() / 127.0
 	c.sel = b.get_u8()

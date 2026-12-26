@@ -27,6 +27,8 @@ var _fov := 74.0
 
 signal hurt(amount: int, from: Vector3)
 
+var lamp := true                 # 手电开着（夜间行动）
+
 func setup(ch: Character, g: Game) -> void:
 	c = ch
 	game = g
@@ -153,6 +155,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 			for t: String in Expedition.TOOLS:
 				if ev.is_action_pressed("tool_" + t):
 					_tool(t)
+			if ev.is_action_pressed("lamp") and game.xs.intel == "night":
+				lamp = not lamp
+				Sfx.ui("ui_click", -6.0)
 			if ev.is_action_pressed("buy"):
 				game.notice.emit("远征里不买枪，出发前就选好了")
 	if not c.alive:
@@ -227,6 +232,7 @@ func think(dt: float) -> void:
 	m.reload = _reload_q > 0.0
 	_reload_q -= dt
 	m.use = Input.is_action_pressed("use")
+	m.lamp = lamp
 	_fire_q = false
 	_fire2_q = false
 	_jump_q = false

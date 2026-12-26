@@ -30,6 +30,7 @@ res://tests/exped.tscn -- flow=day
 --fixed-fps 64 res://tests/exped.tscn -- part=foes
 --fixed-fps 64 res://tests/exped.tscn -- part=own
 --fixed-fps 64 res://tests/exped.tscn -- part=day
+--fixed-fps 64 res://tests/exped.tscn -- part=night
 res://tests/ui.tscn
 --fixed-fps 64 res://tests/hud.tscn
 res://tests/guard.tscn

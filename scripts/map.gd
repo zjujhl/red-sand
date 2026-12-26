@@ -167,6 +167,7 @@ var _noise_tex: ImageTexture
 var _open_tex: ImageTexture
 var _gi_tex: ImageTexture3D
 var _far_mat: ShaderMaterial
+var _gi_mats: Array[ShaderMaterial] = []
 var map_id := "town"
 var gi_gain := 1.12
 var gi_floor := 0.0
@@ -519,6 +520,7 @@ func _scan(key: String, kind: int, scans: Array, rough: float, metal := 0.0, par
 func _gi_params(m: ShaderMaterial) -> void:
 	if not _gi_tex:
 		return
+	_gi_mats.append(m)
 	m.set_shader_parameter("gi_tex", _gi_tex)
 	m.set_shader_parameter("gi_size", Vector3(size_m().x, GI_HEIGHT, size_m().y))
 	m.set_shader_parameter("gi_gain", gi_gain)

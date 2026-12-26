@@ -207,7 +207,7 @@ func _perceive(step: float) -> void:
 		var cosv: float = FOV[lvl]
 		if e == target:
 			cosv = -0.2
-		if c.blind_t <= 0.5 and d < 95.0 and (to / d).dot(ad) > cosv:
+		if c.blind_t <= 0.5 and d < game.sight(e) and (to / d).dot(ad) > cosv:
 			var hv := game.visible_between(eye, e.head_pos())
 			vis_part[e] = hv
 			seen = hv or game.visible_between(eye, e.chest_pos())
