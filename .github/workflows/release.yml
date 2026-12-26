@@ -163,9 +163,12 @@ jobs:
           function Run($role) {
             Start-Process $exe -PassThru -ArgumentList '--headless', '--audio-driver', 'Dummy', '--log-file', "$out\$role.txt", '--', "--smoke=$out", "--net=$role"
           }
+          $t = Start-Process $exe -PassThru -ArgumentList '--headless', '--audio-driver', 'Dummy', '--log-file', "$out\towns.txt", '--', "--smoke=$out", '--towns'
+          if (-not $t.WaitForExit(120000)) { $t.Kill() }
           $a = Run host; Start-Sleep 4; $b = Run find
           foreach ($p in $a, $b) { if (-not $p.WaitForExit(200000)) { $p.Kill(); Write-Host '超时' } }
           Get-Content "$out\*.txt" -Encoding utf8
+          if (-not (Select-String -Path "$out\towns.txt" -Pattern 'TOWNS OK' -Quiet)) { throw '新镇子的布局和名单对不上' }
           foreach ($r in 'host', 'find') {
             if (-not (Select-String -Path "$out\$r.txt" -Pattern "NET SMOKE OK $r" -Quiet)) { throw "$r 自检没有通过" }
           }

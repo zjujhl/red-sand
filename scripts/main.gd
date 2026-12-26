@@ -629,6 +629,15 @@ func _process(dt: float) -> void:
 ## 导出版自检：自动开一局，截图后退出。 -- --smoke=输出目录
 func _smoke() -> void:
 	var dir: String = _args.smoke
+	if _args.has("towns"):                   # 新镇子的布局必须和挑种子的机器排得一样，否则联机时各看各的
+		var h := 0
+		for s: int in Seeds.LIST:
+			var p := TownPlan.new()
+			p.build(s)
+			h = (h * 31 + p.stamp()) & 0x7fffffff
+		print("TOWNS %s %d 座 %d" % ["OK" if h == Seeds.STAMP else "FAIL", Seeds.LIST.size(), h])
+		get_tree().quit()
+		return
 	if _args.has("net"):
 		_net_smoke(_args.net)
 		return
