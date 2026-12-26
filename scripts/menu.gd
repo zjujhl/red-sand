@@ -1064,6 +1064,7 @@ func _foe_page(v: VBoxContainer) -> void:
 	for t: String in ["中了枪就找掩体，躲一下再探头。一个人躲，另一个人就朝你开枪。",
 		"喊“我从侧面绕”“包抄他们”：有人绕到你旁边来了，派队员盯住侧面，或者换个地方。",
 		"喊“压上去”：几个人凑齐了，先扔雷再一起冲。趁他们集合时先打，或者往后退。",
+		"喊“炸墙”：两秒后那面墙会开个口子，他们从那里进来。先把枪口对过去。",
 		"喊“我中弹了”“往后撤”：受了重伤的在逃，追上去就能解决。"]:
 		var t5 := UiKit.label("·  " + t, 18)
 		t5.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
@@ -1104,6 +1105,7 @@ func _exp_page(v: VBoxContainer, g: GridContainer) -> void:
 		"没被发现时队员不会先开枪，等你开第一枪。",
 		"队员倒下后，走到旁边按住 %s 救他，超过 %d 秒就救不回来了。" % [k.call("use"), int(ExpGame.DOWN_TIME)],
 		"拆弹：爆破手 5 秒，别人 10 秒。撤离时进圈等倒数，没赶上的队员会被俘。",
+		"小地图上的橙色短杠是能炸开的墙，手雷扔到墙根就能开出近路。敌人也会这么干。",
 		"走到医护兵身边会慢慢回血。用普通或困难打赢一轮，会解锁更难的“加码”。"]:
 		var t2 := UiKit.label("·  " + t, 17, UiKit.DIM)
 		v.add_child(t2)

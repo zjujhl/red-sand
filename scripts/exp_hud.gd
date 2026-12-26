@@ -350,6 +350,13 @@ func _use() -> void:
 		var far := g.team_chars(1).filter(func(o: Character) -> bool: return o.global_position.distance_to(x.exit_pos) >= ExpGame.EXIT_R + 2.0).size()
 		_text(Vector2(cx, y), "%.1f 秒后出发" % x.exit_t if x.leaving else ("等更多人到了再出发" if x.kind != "rescue" else "人到齐了再出发"), 25, UiKit.GOOD, 1)
 		_text(Vector2(cx, y + 28), "还有 %d 人没到。走出圈子可以等他们" % far if far > 0 else "人齐了，守住", 18, UiKit.BAD if far > 0 else UiKit.TEXT, 1)
+		return
+	for b: Dictionary in g.map.breaches:
+		var to: Vector3 = b.pos - c.global_position
+		if not b.open and to.length() < 6.0 and c.aim_dir().dot((to + Vector3.DOWN * 0.2).normalized()) > 0.7:
+			_text(Vector2(cx, y), "这面墙能炸开", 21, UiKit.ACC, 1)
+			_text(Vector2(cx, y + 27), "手雷扔到墙根就行，遥控炸药和迫击炮也可以", 18, UiKit.TEXT, 1)
+			return
 
 ## 听见敌人喊话：写出喊的是什么、在哪一边
 func _captions() -> void:
