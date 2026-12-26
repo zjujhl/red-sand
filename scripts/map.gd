@@ -94,6 +94,9 @@ const SAND := Color(0.66, 0.49, 0.32)
 
 ## 每座镇子可以换自己的墙色、漆色
 var plasters := PLASTERS
+var wall_scans := ["plaster", "brick_old", "mudbrick"]      # 墙面、剥落处露出的、石料
+var wall_look := {tint_k = 0.76}
+var far_peel := 0.8
 var paints := PAINTS
 
 const SIGN_RED := Color(0.60, 0.11, 0.07)
@@ -467,14 +470,14 @@ const SCANS := {
 
 func _setup_materials() -> void:
 	_shared_textures(11, func(_x: int, _z: int) -> bool: return false)
-	_scan("plaster", 0, ["plaster", "brick_old", "mudbrick"], 0.95, 0.0, {tint_k = 0.76})
+	_scan("plaster", 0, wall_scans, 0.95, 0.0, wall_look)
 	_scan("ground", 1, ["sand", "pavers", "gravel"], 0.95, 0.0, {tint_k = 0.64})
 	_scan("wood", 2, ["wood"], 0.82)
 	_scan("paint", 3, ["wood"], 0.7)
 	_scan("metal", 4, ["metal", "rust"], 0.55, 0.35)
 	_scan("cloth", 5, ["linen"], 0.95)
 	_scan("bark", 6, ["bark"], 0.9)
-	_far_mat = _scan("far", 20, ["plaster", "brick_old", "mudbrick"], 0.9, 0.0, {tint_k = 0.76, peel = 0.8, haze_col = Vector3(0.40, 0.45, 0.50), haze_k = Vector3(0.0042, 30.0, 0.80)})
+	_far_mat = _scan("far", 20, ["plaster", "brick_old", "mudbrick"], 0.9, 0.0, {tint_k = 0.76, peel = far_peel, haze_col = Vector3(0.40, 0.45, 0.50), haze_k = Vector3(0.0042, 30.0, 0.80)})
 	_emitter("glow", Color(1.0, 0.74, 0.42), 3.0)
 	_leaf_material(Color(0.25, 0.32, 0.08))
 
@@ -496,7 +499,9 @@ func _shared_textures(noise_seed: int, extra: Callable) -> void:
 	oi.resize(gw * 8, gh * 8, Image.INTERPOLATE_BILINEAR)
 	_open_tex = ImageTexture.create_from_image(oi)
 	var f := "res://assets/maps/gi/%s_%%s.res" % map_id
-	if ResourceLoader.exists(f % "r"):
+	if plan:                               # 没有烘好的光照，先用均匀的顶上，载入时再现算（GiLive）
+		_gi_tex = _flat_gi()
+	elif ResourceLoader.exists(f % "r"):
 		var src: Array[Image] = [load(f % "r"), load(f % "g"), load(f % "b")]   # 沿 z 竖排的切片
 		var slices: Array[Image] = []
 		for z in gh * 2:
@@ -506,6 +511,30 @@ func _shared_textures(noise_seed: int, extra: Callable) -> void:
 			slices.append(im)
 		_gi_tex = ImageTexture3D.new()
 		_gi_tex.create(Image.FORMAT_RGBAH, gw * 6, GI_LAYERS, gh * 2, false, slices)
+
+
+var gi_ready := true              # 间接光是不是现成的；为 false 时载入流程要等 GiLive.bake
+var gi_ground := Color(0.45, 0.33, 0.22)      # 现场算光时的沙地、石板、楼顶颜色（线性），楼顶 a 为 0 表示和墙一样
+var gi_paved := Color(0.40, 0.30, 0.21)
+var gi_top := Color(0, 0, 0, 0)
+var gi_flat := Color(0.42, 0.36, 0.30)        # 算不了时的均匀环境光
+
+
+func _flat_gi() -> ImageTexture3D:
+	var im := Image.create_empty(12, 2, false, Image.FORMAT_RGBAH)
+	for i in 3:
+		im.fill_rect(Rect2i(i * 4, 0, 4, 2), Color(gi_flat[i], 0, gi_flat[i] * 0.25, 0))
+	var l: Array[Image] = [im, im]
+	var t := ImageTexture3D.new()
+	t.create(Image.FORMAT_RGBAH, 12, 2, 2, false, l)
+	return t
+
+
+func set_gi(tex: ImageTexture3D) -> void:
+	_gi_tex = tex
+	gi_ready = true
+	for m in _gi_mats:
+		m.set_shader_parameter("gi_tex", tex)
 
 
 ## 登记一种扫描材质。scans 依次为主层、次层、第三层。
@@ -962,8 +991,10 @@ func _dress_run(b: Dictionary, side: int, s: int, n: int, roofed: bool) -> void:
 				_awning(q + Vector3(0, base + 3.45, 0), bs, 1.7, _rng.randi() % 3)
 			if b.y > 6.6:
 				_window(q + Vector3(0, 5.2, 0), bs, 0.9, 1.05, shut, _rng.randf() < 0.6)
-		elif b.y > 6.6:
-			_window(q + Vector3(0, 5.2, 0), bs, 0.9, 1.05, shut, true)
+		else:
+			if b.y > 6.6:
+				_window(q + Vector3(0, 5.2, 0), bs, 0.9, 1.05, shut, true)
+			_blank(q + Vector3(0, base, 0), bs, level)
 		if roll > 0.85:
 			_ac_unit(q + bs.x * 0.7 + Vector3(0, base + 3.1, 0), bs)
 	if n >= 3 and _rng.randf() < 0.5:
@@ -974,6 +1005,11 @@ func _dress_run(b: Dictionary, side: int, s: int, n: int, roofed: bool) -> void:
 		_batch.add("metal", MeshKit.cylinder(0.05, 0.05, b.y - base, 7), Transform3D(Basis.IDENTITY, px + Vector3(0, (b.y + base) * 0.5, 0)), Color(0.42, 0.36, 0.30))
 		for h: float in [1.0, 2.8, 4.6]:
 			_batch.box("metal", px + Vector3(0, base + h, 0) - out * 0.03, _abs_size(bs, Vector3(0.16, 0.05, 0.12)), Color(0.3, 0.27, 0.24))
+
+
+## 一段没有门窗的墙面（一楼）；q 是墙脚。新镇子在这里挂招牌、毯子之类
+func _blank(_q: Vector3, _bs: Basis, _level: bool) -> void:
+	pass
 
 
 ## 轴对齐旋转下的尺寸（避免为四个朝向各生成一份网格）。

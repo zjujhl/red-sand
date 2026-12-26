@@ -8,7 +8,6 @@ var a := {}
 
 
 func _ready() -> void:
-	seed(1)
 	for x in OS.get_cmdline_user_args():
 		var kv := x.split("=")
 		a[kv[0]] = kv[1] if kv.size() > 1 else "1"
@@ -104,6 +103,7 @@ static func fault(m: GameMap) -> String:
 			return "出发点挤在一起"
 	for q: Vector3 in posts + m.plant_spots(0) + m.plant_spots(1) + m.spawns(1).slice(0, 5):
 		if way.call(from[0], q) == INF:
+			print("  走不到 %s，高 %.1f" % [q, m.floor_height(q)])
 			return "有守位走不到"
 		if absf(NavigationServer3D.map_get_closest_point(nav, q).y - q.y) > 0.4:
 			return "守位悬空"
@@ -123,6 +123,8 @@ func check() -> void:
 		tally[why] = tally.get(why, 0) + 1
 		if why == "":
 			good.append(s)
+		else:
+			print(s, " ", why)
 		m.free()
 	print(tally)
 	FileAccess.open(a.out, FileAccess.WRITE).store_string("\n".join(good) + "\n")
