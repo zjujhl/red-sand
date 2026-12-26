@@ -16,7 +16,7 @@ var muted := false                        # 联机回滚重算时不重复出声
 var spatial := true                       # 耳机模式；音箱模式只做左右声像
 var js: JavaScriptObject                  # 网页版：滤波与混响交给浏览器的音频线程（web/src/audio.js）
 
-class Voice:
+class Src:
 	var p := AudioStreamPlayer.new()
 	var bus := ""
 	var low: AudioEffectLowPassFilter     # 隔墙与空气吸收
@@ -40,7 +40,7 @@ class Voice:
 	func busy(web: bool) -> bool:
 		return Time.get_ticks_msec() < until if web else p.playing
 
-var _voices: Array[Voice] = []
+var _voices: Array[Src] = []
 var _stamp := 0
 var _verb: AudioEffectReverb
 var _verb_far: AudioEffectReverb
@@ -77,7 +77,7 @@ func build() -> void:
 		js = JavaScriptBridge.get_interface("RS_AUDIO")
 	if js:
 		for i in VOICES:
-			var v := Voice.new()
+			var v := Src.new()
 			v.id = i
 			v.on = false
 			_voices.append(v)
@@ -99,7 +99,7 @@ func build() -> void:
 	_air.cutoff_hz = 20000.0
 	AudioServer.add_bus_effect(_bus("Air", "World"), _air)
 	for i in VOICES:
-		var v := Voice.new()
+		var v := Src.new()
 		v.bus = "V%d" % i
 		var b := _bus(v.bus, "Near")
 		v.low = AudioEffectLowPassFilter.new()
@@ -138,7 +138,7 @@ func _reverb(bus: int) -> AudioEffectReverb:
 
 func stream(n: String) -> AudioStream:
 	if not _cache.has(n):
-		var path := DIR + n + ".wav"
+		var path := DIR + n + (".ogg" if n.begins_with("vo_") else ".wav")      # 人声
 		_cache[n] = load(path) if ResourceLoader.exists(path) else null
 		if _cache[n] == null and not n.ends_with("_far"):
 			push_warning("缺少音效: " + n)
@@ -165,6 +165,10 @@ func at(n: String, pos: Vector3, radius := 30.0, db := 0.0, pitch_var := 0.04) -
 func play(n: String, pos: Vector3, radius := 30.0, db := 0.0, pitch_var := 0.04) -> void:
 	if not enabled or muted:
 		return
+	if n.begins_with("vo_"):               # 人声有自己的音量，各人在自己的电脑上调
+		if Settings.voice <= 0.0:
+			return
+		db += linear_to_db(Settings.voice)
 	if not has(n):
 		return
 	var ear := _ear()
@@ -185,7 +189,7 @@ func play(n: String, pos: Vector3, radius := 30.0, db := 0.0, pitch_var := 0.04)
 
 func _start(n: String, pos: Vector3, radius: float, db: float, pitch: float, far: int, ear: Transform3D) -> void:
 	# 先用空闲的，没有就顶掉最轻的；比正在响的都轻就不放了
-	var v: Voice = null
+	var v: Src = null
 	for x in _voices:
 		if not x.busy(js != null):
 			v = x
@@ -217,7 +221,7 @@ func _start(n: String, pos: Vector3, radius: float, db: float, pitch: float, far
 	v.p.play()
 
 ## 声音放完就跳过这条总线的效果：滤波器尾音衰减到极小的非规格化数时，处理器会慢几十倍
-func _switch(v: Voice, on: bool) -> void:
+func _switch(v: Src, on: bool) -> void:
 	v.on = on
 	AudioServer.set_bus_bypass_effects(AudioServer.get_bus_index(v.bus), not on)
 
@@ -280,7 +284,7 @@ static func cues(rel: Vector3, headphones := true) -> Dictionary:
 		eq = [0.0, 0.0, 0.0, 0.0, 1.0 * f - 1.0 * b, 2.5 * b - 1.0 * hi, 1.0 * f - 1.5 * b, 2.5 * f - 5.5 * b - 3.0 * hi + 1.0 * lo, 1.0 * f - 9.0 * b + 6.0 * hi - 6.0 * lo, -10.0 * b + 3.0 * hi - 8.0 * lo],
 	}
 
-func _place(v: Voice, ear: Transform3D) -> void:
+func _place(v: Src, ear: Transform3D) -> void:
 	var rel := ear.affine_inverse() * v.pos
 	var d := rel.length()
 	var c := cues(rel, spatial)
@@ -321,7 +325,7 @@ func _place(v: Voice, ear: Transform3D) -> void:
 	if AudioServer.get_bus_send(bi) != StringName(send):
 		AudioServer.set_bus_send(bi, send)
 
-func _pack(v: Voice) -> String:
+func _pack(v: Src) -> String:
 	return ",".join(v.web.map(func(x: float) -> String: return String.num(x, 3)))
 
 # ---------- 环境 ----------

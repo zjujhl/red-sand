@@ -912,6 +912,7 @@ func _show_settings() -> void:
 	_row(v, "音量", _slider(0, 1, 0.01, Settings.volume, "%.2f", func(x: float) -> void:
 		Settings.volume = x
 		Settings.apply()))
+	_row(v, "语音", _slider(0, 1, 0.05, Settings.voice, "%.2f", func(x: float) -> void: Settings.voice = x))
 	_row(v, "声音输出", _choice(["音箱", "耳机"], int(Settings.headphones), func(i: int) -> void:
 		Settings.headphones = i == 1
 		Settings.apply()))

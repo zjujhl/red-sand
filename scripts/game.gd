@@ -1052,9 +1052,7 @@ func _seen(c: Character, by: Character) -> Array:
 
 func _hit_feedback(_sh: Character, c: Character, r: Dictionary, dir: Vector3) -> void:
 	var sk := Net.unskip()
-	c.model.on_hurt()
-	if Net.host:
-		Net.host.ev(["flinch", c.cid])
+	_flinch(c, r.group, dir)
 	if r.group == 0:
 		if c.helmet:
 			_fx("helmet_spark", [r.pos, dir])
@@ -1066,6 +1064,12 @@ func _hit_feedback(_sh: Character, c: Character, r: Dictionary, dir: Vector3) ->
 		_fx("blood", [r.pos, dir, 0.4])
 		Sfx.at("hit_flesh", r.pos, 24.0, -4.0)
 	Net.skip = sk
+
+## 中弹的反应：部位与方向压成一个小整数
+func _flinch(c: Character, grp: int, dir: Vector3) -> void:
+	c.model.on_hurt(grp, dir)
+	if Net.host:
+		Net.host.ev(["flinch", c.cid, grp | posmod(roundi(atan2(dir.x, dir.z) / TAU * 64.0), 64) << 2])
 
 func knife_attack(c: Character, heavy: bool) -> void:
 	if mirror:                 # 是否砍中由房主决定，结果随后就到
@@ -1145,6 +1149,7 @@ func _damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Ve
 		v.controller.on_threat(src, a)
 	if v.hp <= 0:
 		v.hp = 0
+		v.hit_grp = grp
 		_kill(v, a, id, grp == 0, wallbang, dir)
 
 func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, dir: Vector3) -> void:
@@ -1171,10 +1176,10 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 			Net.host.ev(["died", rep], v.peer)
 	if v.has_bomb:
 		v.has_bomb = false
-		v.die(dir)
+		v.die(dir, v.hit_grp, id)
 		drop_bomb(v)
 	else:
-		v.die(dir)
+		v.die(dir, v.hit_grp, id)
 	var best: Weapons.Inst = v.weapons[0] if v.weapons[0] else v.weapons[1]
 	if best and not free_buy():
 		drop_weapon(v, best)
@@ -1185,7 +1190,7 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 	v.kit = false
 	Sfx.at("death", v.global_position, 26.0, -3.0, 0.1)
 	if Net.host:
-		Net.host.ev(["kill", v.cid, a.cid if a else -1, id, head, wallbang, assist.cid if assist else -1, dir])
+		Net.host.ev(["kill", v.cid, a.cid if a else -1, id, head, wallbang, assist.cid if assist else -1, dir, v.hit_grp])
 	killed.emit({victim = v, attacker = a, weapon = id, head = head, wall = wallbang, assist = assist})
 	if not free_buy():
 		brain[v.team].on_ally_down(v)

@@ -498,6 +498,31 @@ def fire():
     rng = keep
 
 
+def shield():
+    """盾牌：子弹敲在钢板上（三种）、盾牌倒地；通讯兵的呼叫器"""
+    global rng
+    keep, rng = rng, np.random.default_rng(1212)
+    for i in range(3):
+        d = .55
+        base = (612, 688, 560)[i]
+        ring = sum(tone(d, base * k, t, .0004) * g for k, t, g in
+                   ((1, .085, .8), (1.58, .075, .7), (2.34, .060, .75), (3.41, .045, .6), (4.87, .030, .45), (6.62, .018, .3)))
+        save(f"shield_hit{i + 1}", mix(d, (ring, .5, .0005), (nz(.06, 2200, 12000) * env(.06, .004, .0001), 1.1, 0),
+                                       (thud(.16, 230 - 20 * i, 95, .030, 1500, .012, .7), .8, 0)), .85)
+    d = 1.15
+    slab = lambda f, q: sum(tone(.6, f * k, t * q, .0006) * g for k, t, g in ((1, .10, 1), (1.47, .085, .7), (2.63, .06, .5), (4.2, .035, .3)))
+    save("shield_drop", mix(d, (slab(318, 1), .7, 0), (thud(.25, 150, 55, .05, 1100, .03, 1), 1, 0), (nz(.2, 900, 6000) * env(.2, .02, .0005), .6, 0),
+                            (slab(334, .8), .5, .24), (thud(.2, 160, 70, .03, 1200, .02, 1), .6, .24),
+                            (slab(329, .6), .32, .40), (slab(338, .5), .22, .50), (slab(342, .4), .16, .57), (nz(.4, 700, 4200) * env(.4, .12, .05), .16, .45)), .8, .1)
+    # 呼叫器：两声短促的提示音，夹着电流声，一次约 0.7 秒，呼叫期间反复放
+    d = .72
+    t = T(d)
+    pip = lambda f, l: np.sign(np.sin(2 * np.pi * f * T(l))) * .35 * np.minimum(np.minimum(T(l) / .004, (l - T(l)) / .008), 1)
+    hiss = nz(d, 900, 3600) * (.5 + .5 * (rng.random(len(t)) > .3)) * np.minimum(np.minimum(t / .02, (d - t) / .05), 1)
+    save("radio_call", filt(mix(d, (pip(1480, .09), 1, .02), (pip(1480, .09), 1, .16), (pip(1110, .20), 1, .32), (hiss, .22, 0)), 420, 3400), .7)
+    rng = keep
+
+
 def noise_like(r, d):
     x = r.standard_normal(int(SR * d))
     return x * np.sin(np.pi * np.arange(len(x)) / len(x))
@@ -505,8 +530,8 @@ def noise_like(r, d):
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    only = [f for f in (guns, marks, ambience, distant, surfaces, snow, fire, carbine) if f.__name__ in sys.argv[1:]]
-    for fn in only or (guns, carbine, handling, movement, impacts, nades, events, ambience, marks, distant, surfaces, snow, fire):
+    only = [f for f in (guns, marks, ambience, distant, surfaces, snow, fire, carbine, shield) if f.__name__ in sys.argv[1:]]
+    for fn in only or (guns, carbine, handling, movement, impacts, nades, events, ambience, marks, distant, surfaces, snow, fire, shield):
         fn()
     files = sorted(f for f in os.listdir(OUT) if f.endswith(".wav"))
     print(len(files), "files", sum(os.path.getsize(os.path.join(OUT, f)) for f in files) // 1024, "KB")

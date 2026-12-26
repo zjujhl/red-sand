@@ -95,6 +95,7 @@ var rec := Stats.new()            # 整场数据
 var _shot_hit := false            # 本次击发是否已计入命中（霰弹、穿透只算一次）
 var _shot_head := false
 var death_t := 0.0
+var hit_grp := 1                  # 致命一击打在哪：0 头 1 胸 2 腹 3 腿
 
 var shape := CapsuleShape3D.new()
 var col := CollisionShape3D.new()
@@ -686,7 +687,9 @@ func blind(t: float) -> void:
 		blind_t = t
 		blind_total = t
 
-func die(dir: Vector3) -> void:
+## grp 中弹部位，id 武器：决定怎么倒下
+func die(dir: Vector3, grp := 1, id := "") -> void:
+	var v := velocity
 	alive = false
 	plant_t = 0.0
 	defuse_t = 0.0
@@ -694,7 +697,7 @@ func die(dir: Vector3) -> void:
 	death_t = 0.0
 	velocity = Vector3.ZERO
 	set_alive_collision.call_deferred(false)
-	model.die(dir, yaw)
+	model.die(dir, yaw, grp, id, v)
 
 # ---------- 命中判定（解析几何，不依赖物理帧） ----------
 
