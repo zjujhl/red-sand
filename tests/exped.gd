@@ -474,6 +474,7 @@ func rules() -> void:
 	if not a.has("quick"):
 		await party()
 	await more()
+	await led()
 	print("exped: 失败 ", fails)
 
 # ---------- 联机的规则（真人由测试直接操作，不经过网络） ----------
@@ -618,6 +619,114 @@ func hold_use(c: Character, p: Vector3, secs := 2.8) -> void:
 	c.cmd.use = true
 	await ticks(int(secs * 64))
 	c.cmd.use = false
+
+## 一块 14 米长的开阔地：[起点, 方向]
+func lane(l := 14.0) -> Array:
+	for p in g.dm_points:
+		for d: Vector3 in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)]:
+			if [-1.6, 0.0, 1.6].all(func(k: float) -> bool: return g._clear(p + d.cross(Vector3.UP) * k + Vector3.UP * 1.3, p + d.cross(Vector3.UP) * k + d * l + Vector3.UP * 1.3) and not g._clear(p + d * (l - 2.0 + absf(k)) + Vector3.UP, p + d * (l - 2.0 + absf(k)) + Vector3.DOWN)):
+				return [p, d]
+	return [Vector3.INF, Vector3.ZERO]
+
+## 一名真人带着机器人队员时：忍着、跟上、上车、扔雷
+func led() -> void:
+	var run := perks([], "raid")
+	await fresh(run, true)
+	g.time_left = 0.0
+	await ticks(3)
+	var ln := lane(20.0)
+	var open: Vector3 = ln[0]
+	var side: Vector3 = ln[1]
+	ok(open != Vector3.INF, "找到长一点的开阔地")
+	var foe: Character = g.team_chars(0).filter(func(c: Character) -> bool: return c != g.chief)[0]
+	for c in g.team_chars(0):
+		c.controller.queue_free()
+		c.controller = null
+		if c != foe:
+			c.global_position.y = -30.0
+			c.process_mode = Node.PROCESS_MODE_DISABLED
+	var b := mate(0)
+	for i in [1, 2]:
+		g.mems.erase(mate(i))
+		g._bench(mate(i))
+	var at := func(c: Character, p: Vector3, d: Vector3) -> void:
+		c.global_position = p
+		c.velocity = Vector3.ZERO
+		c.yaw = atan2(-d.x, -d.z)
+		c.cmd.yaw = c.yaw
+	at.call(foe, open + side * 16.0, side)
+	at.call(b, open, side)
+	at.call(g.player, open + side * 1.5, side)
+	b.controller.lvl = 2
+	b.hp = 60
+	b.nades.assign(["he", "he"])
+	await ticks(64 * 3)
+	ok(b.controller.target == foe and foe.hp == 100, "没被发现时只瞄着不开枪，自己带着伤也一样")
+	foe.global_position.y = -30.0
+	b.controller._nade_cd = 0.0
+	b.controller._chase = true
+	for i in 64 * 5:
+		await get_tree().physics_frame
+		b.controller._nade_cd = 0.0
+		b.controller.last_seen_t = maxf(b.controller.last_seen_t, g.clock - 4.0)
+	ok(b.nades.size() == 2 and b.global_position.distance_to(g.player.global_position) < 7.0, "看不见了也不扔雷、不追出去")
+	at.call(foe, open + side * 17.0, side)
+	at.call(b, open + side * 13.0, side)
+	at.call(g.player, open, side)
+	await ticks(64 * 4)
+	ok(b.global_position.distance_to(g.player.global_position) < 6.5 and foe.hp == 100, "队长走开就跟上，不盯着敌人发呆 %.1f 米" % b.global_position.distance_to(g.player.global_position))
+	# 队长扔的雷也算动手
+	g.player.global_position = open
+	g.noise(open, 45.0, g.player)
+	ok(not g.brain[1].hushed_up(b), "队长扔了手雷，队员可以开火")
+	foe.global_position = open + side * 16.0
+	g.brain[0].alert.clear()
+	g.alarm = -1.0
+	g.noise(open, 45.0, g.player)
+	ok(g.brain[0].alert.has(foe), "手雷响了，附近的敌人会喊人")
+	# 倒数时还在打的人也得上车
+	g.exit_pos = g.map.spawns(1)[0]
+	g.phase = 1
+	g.job.uses.clear()
+	g.kind = "hq"
+	g.time_left = 3.0
+	g._more = 99.0
+	g._queue = 0
+	g.player.global_position = g.exit_pos
+	var out := NavigationServer3D.map_get_path(g.get_world_3d().navigation_map, g.exit_pos, map.site_center(0), true)
+	var k := 1
+	while k < out.size() - 1 and out[k].distance_to(g.exit_pos) < 9.0:
+		k += 1
+	var away := (out[k] - g.exit_pos).normalized() * Vector3(1, 0, 1)
+	var from := NavigationServer3D.map_get_closest_point(g.get_world_3d().navigation_map, g.exit_pos + away * 12.0)
+	at.call(b, from, away)
+	at.call(foe, from + away * 5.0, -away)
+	foe.hp = 9000
+	b.nades.clear()
+	await ticks(64 * 8 + 10)
+	ok(g.win and run.members[0].alive and b.global_position.distance_to(g.exit_pos) < 6.0, "倒数时边打边上车，时间到了也算 %s %.1f 米" % [g.why, b.global_position.distance_to(g.exit_pos)])
+	# 救起来之后，掉在旁边的枪不再多一把
+	run = perks([], "raid")
+	await fresh(run, true)
+	await still()
+	b = mate(0)
+	g._kill(b, g.chief, "k47", false, false, Vector3.FORWARD)
+	ok(g.items.size() == 1, "倒下时枪掉在旁边")
+	g.player.global_position = g.downed[0].pos + Vector3(0.8, 0, 0)
+	g.player.cmd.use = true
+	await ticks(64 * 3 + 6)
+	g.player.cmd.use = false
+	ok(b.alive and g.items.is_empty() and b.weapons[0] != null, "救起来就拿回自己的枪")
+	# 伏击也有神枪手；搜刮每多一箱都有东西
+	run = perks([], "ambush")
+	run.now.intel = "snipe"
+	await fresh(run, true)
+	ok(g.team_chars(0).any(func(c: Character) -> bool: return c.weapons[0] and c.weapons[0].id == "n96"), "伏击：情报说有神枪手就真有")
+	run = perks([], "loot")
+	run._hire("medic")
+	run.now.gifts = ["perk", "supply"]
+	run.finish(true, "", 1.0, 1, [], 3)
+	ok(run.log[0].gifts.size() == 4 and run.perks.size() == 2 and run.due and "“" in Expedition.gift_text(run.log[0].gifts), "三箱都有奖励 %s" % Expedition.gift_text(run.log[0].gifts))
 
 func more() -> void:
 	# --- 路线与奖励 ---
@@ -796,13 +905,9 @@ func more() -> void:
 	for c in g.team_chars(0):
 		c.controller.queue_free()
 		c.controller = null
-	var open := Vector3.INF
-	var side := Vector3.ZERO
-	for p in g.dm_points:
-		for d: Vector3 in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)]:
-			if open == Vector3.INF and [-1.6, 0.0, 1.6].all(func(k: float) -> bool: return g._clear(p + d.cross(Vector3.UP) * k + Vector3.UP * 1.3, p + d.cross(Vector3.UP) * k + d * 14.0 + Vector3.UP * 1.3) and not g._clear(p + d * (12.0 + absf(k)) + Vector3.UP, p + d * (12.0 + absf(k)) + Vector3.DOWN)):
-				open = p
-				side = d
+	var ln := lane()
+	var open: Vector3 = ln[0]
+	var side: Vector3 = ln[1]
 	ok(open != Vector3.INF, "找到开阔地")
 	var foes := g.team_chars(0).filter(func(c: Character) -> bool: return c != g.chief).slice(0, 3)
 	for c in g.team_chars(0):

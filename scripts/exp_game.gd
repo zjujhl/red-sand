@@ -145,7 +145,7 @@ func _begin_run(r: Expedition, party: Array) -> void:
 		_:
 			job.setup()
 	if intel == "snipe":                     # 几名敌人换成狙击枪，守得远远的
-		var l := team_chars(0).filter(func(c: Character) -> bool: return c != chief and brain[0].jobs[c].k == "guard")
+		var l := team_chars(0).filter(func(c: Character) -> bool: return c != chief and brain[0].jobs[c].k == ("patrol" if kind == "ambush" else "guard"))
 		for c in l.slice(0, _n(2)):
 			_snipe(c)
 	for c in team_chars(1):
@@ -590,7 +590,7 @@ func pull_out(dt: float, gap: float, n: float) -> void:
 		if exit_t <= 0.0:
 			_go_home()
 			return
-	if time_left <= 0.0:
+	if time_left <= 0.0 and not leaving:         # 已经在圈里倒数的，让他们走完
 		_finish(false, "没赶上撤离")
 
 ## 能不能开始倒数：活着的真人到了一半以上；没有真人就看领头的机器人
@@ -663,7 +663,7 @@ func open_exit(title: String, sub: String, secs_: float) -> void:
 	if kind != "loot":
 		brain[1].order = {kind = "follow"} if chars.any(func(o: Character) -> bool: return o.team == 1 and o.is_player) else {}
 	brain[1].defuser = null
-	brain[1]._later(brain[1]._talker(), "leave", "%s，撤！去%s" % [{"bomb": "拆掉了", "hq": "他死了", "loot": "东西拿到了"}.get(kind, "人救到了"), brain[1]._place(exit_pos)], 0.4, 5.0)
+	brain[1]._later(brain[1]._talker(), "leave", ("拿到一箱，想走就去%s" if kind == "loot" else {"bomb": "拆掉了", "hq": "他死了"}.get(kind, "人救到了") + "，撤！去%s") % brain[1]._place(exit_pos), 0.4, 5.0)
 	banner.emit(title, sub, 1)
 	if Net.host:
 		Net.host.ev(["title", title, sub, 1])
@@ -770,6 +770,15 @@ func _revive(d: Dictionary) -> void:
 	c.haste = 1.0
 	c.weapons = d.gear.weapons
 	c.nades = d.gear.nades
+	for it: Dictionary in items.duplicate():        # 倒下时掉在旁边的就是这把枪
+		if it.inst in c.weapons:
+			_remove_item(it)
+	for i in 2:                                     # 已经被别人捡走：给他一把一样的，免得两个人共用弹药
+		if c.weapons[i] and team_chars(1).any(func(o: Character) -> bool: return c.weapons[i] in o.weapons):
+			var w := Weapons.Inst.new(c.weapons[i].id)
+			w.ammo = c.weapons[i].ammo
+			w.reserve = c.weapons[i].reserve
+			c.weapons[i] = w
 	var ammo: Array = c.weapons.map(func(w: Weapons.Inst) -> int: return w.ammo + w.reserve if w and w.id != "knife" else 0)
 	c.spawn(d.pos, d.yaw)
 	for i in 3:                            # 救回来不等于补满子弹
@@ -828,14 +837,15 @@ func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vec
 
 func noise(pos: Vector3, radius: float, src: Character) -> void:
 	var shot := radius >= 50.0
+	var bang := radius >= 45.0              # 手雷响，消音器也压不住
 	if shot and hushed(src):
 		radius = 18.0
-	if src.team == 1 and shot and src.is_player:
+	if src.team == 1 and src.is_player and (shot or radius >= 28.0):       # 队长开枪、扔雷、放火都算动手
 		loud_t = clock
 	super(pos, radius, src)
 	if shot and src == gear.mark_by:
 		gear.shot(src)
-	if shot and src.team == 1 and alarm < 0.0 and state == State.LIVE:
+	if bang and src.team == 1 and alarm < 0.0 and state == State.LIVE:
 		for c in team_chars(0):
 			if c.global_position.distance_to(pos) < radius * 0.9 and not brain[0].alert.has(c):
 				brain[0].seen_pos = pos
