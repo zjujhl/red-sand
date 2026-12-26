@@ -208,6 +208,25 @@ func exped_pages() -> void:
 	await fits("出发页")
 	ok(main.menu.find_children("*", "Button", true, false).any(func(b: Button) -> bool: return b.is_visible_in_tree() and b.text.begins_with("接着上次")), "能接着上次的打")
 	Expedition.forget("solo")
+	var keep := Career.data.duplicate(true)
+	Career.data.best.exp_ladder = 5
+	m.exp.run.diff = 1
+	m.exp.run.ladder = 5
+	m.exp.show_start(true)
+	await fits("出发页，加码全开")
+	var today := Expedition.today()
+	for sc: int in [-2, -1, 5000]:
+		Career.data.daily = {} if sc == -2 else {today: {day = today, score = sc, stages = 5, left = 3, kills = 40, secs = 700}}
+		m.exp.show_daily(Expedition.code({day = today, score = 5873, stages = 5, left = 3, kills = 47, secs = 512}))
+		await fits("每日远征 %d" % sc)
+	var dr := Expedition.new("", today)
+	dr.over = true
+	dr.won = true
+	for i in 5:
+		dr.log.append({kind = "raid", map = "town", win = true, why = "头目倒下", secs = 100.0, kills = 9, lost = [], gifts = ["perk"], new = ""})
+	m.exp.show_result(dr, false, [["新纪录：每日远征 5873 分", true], ["完成挑战：每天一局 · 铜", true]])
+	await fits("每日远征总结")
+	Career.data = keep
 	var r := Expedition.new("town")
 	var ps: Array = Expedition.PERKS.keys()
 	ps.sort_custom(func(x: String, y: String) -> bool: return Expedition.perk_text(x).length() > Expedition.perk_text(y).length())

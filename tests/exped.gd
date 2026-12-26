@@ -62,9 +62,9 @@ func _ready() -> void:
 		await gates()
 	elif a.has("flow"):
 		await flow()
-	else:                                # 几段互不依赖，part=rules|party|more|led|foes 可以分开同时跑
+	else:                                # 几段互不依赖，part=rules|party|more|led|foes|own|day 可以分开同时跑
 		await load_map("town")
-		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own]]:
+		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily]]:
 			if a.get("part", p[0]) == p[0] and not (a.has("quick") and p[0] == "party"):
 				await p[1].call()
 		print("exped: 失败 ", fails)
@@ -1264,6 +1264,96 @@ func _gate(p: Vector3, cl: Array) -> Vector3:
 
 
 ## 0.13.0：每个人自己的专长、枪、强化、套装，和存盘
+## 每日远征、加码、成绩码
+func daily() -> void:
+	var one := func(day: String, picks: Array) -> Array:       # 一路打赢，把看到的都记下来
+		var r := Expedition.new("", day)
+		var out := [r.boss, r.members.map(func(m: Dictionary) -> String: return m.name)]
+		for i in Expedition.LENGTH:
+			out.append(r.cards.map(func(c: Dictionary) -> Array: return [c.kind, c.map, c.intel, c.foes, c.cut, c.gifts]) if i > 0 else [r.now.kind, r.now.map, r.now.foes])
+			if i > 0:
+				r.choose(mini(picks[i], r.cards.size() - 1))
+			r.finish(true, "", 60.0, 5, [])
+			if r.captain.due:
+				out.append(r.captain.offer.duplicate())
+				r.take(r.captain.offer[0])
+		out.append(r.won)
+		return out
+	var x: Array = one.call("2026-12-26", [0, 0, 0, 0, 0])
+	ok(str(x) == str(one.call("2026-12-26", [0, 0, 0, 0, 0])), "同一天两个人看到的一样")
+	ok(x[-1] == true and str(x) != str(one.call("2026-12-27", [0, 0, 0, 0, 0])), "打得完，换一天就不一样")
+	var roads := func(l: Array) -> Array: return l.filter(func(q: Variant) -> bool: return q is Array and q[0] is Array).map(func(q: Array) -> Array: return q.map(func(c: Array) -> Array: return c.slice(0, 4)))
+	ok(str(roads.call(x)) == str(roads.call(one.call("2026-12-26", [1, 1, 1, 1, 1]))), "前面选了不同的路，后面的任务和敌情也一样")
+	var bad := 0
+	for i in 60:                                               # 两个月里每天都有两条不同的路
+		var r := Expedition.new("", Time.get_date_string_from_unix_time(Expedition.EPOCH + i * 86400))
+		for k in 4:
+			r.stage = k
+			r.deal()
+			bad += int(r.cards.size() != 2 or r.cards[0].kind == r.cards[1].kind or r.cards[0].foes.is_empty())
+	ok(bad == 0, "每天每关都有两条不同的路 %d" % bad)
+	var run := Expedition.new("", "2026-12-26")
+	var at := []
+	for i in 2:
+		await load_map(run.map_id())
+		await fresh(run, true)
+		at.append([g.player.global_position.snappedf(0.01), g.point.snappedf(0.01)])
+	ok(at[0] == at[1], "出发点和目标也一样 %s" % str(at))
+	# --- 成绩码 ---
+	var r1 := {day = "2026-12-26", score = 5873, stages = 5, left = 3, kills = 47, secs = 512}
+	var c := Expedition.code(r1)
+	ok(c.length() == 19 and Expedition.read_code("朋友发来的：" + c.to_lower() + "（快来）") == r1, "成绩码能写能读 " + c)
+	ok(Expedition.read_code(Expedition.code({day = "2060-01-01", score = 16383, stages = 5, left = 4, kills = 255, secs = 8191})).score == 16383, "最大的数也不出错")
+	var wrong := 0
+	for i in range(4, c.length()):
+		if c[i] != "-":
+			wrong += int(not Expedition.read_code(c.substr(0, i) + ("A" if c[i] != "A" else "B") + c.substr(i + 1)).is_empty())
+	ok(wrong == 0 and Expedition.read_code("RSD-") == {} and Expedition.read_code("") == {}, "抄错一位认得出来 %d" % wrong)
+	# --- 加码 ---
+	run = perks([], "raid")
+	run.ladder = 5
+	await load_map(run.map_id())
+	await fresh(run, true)
+	ok(g.team_chars(0).all(func(q: Character) -> bool: return q.armor > 0 and q.helmet or q.special != ""), "加码一：都有护甲和头盔")
+	ok(run.down_time() == 15.0 and g.xs != null, "加码三：只等 15 秒")
+	await still()
+	g.damage(mate(0), g.chief, 999, "k47", 1, Vector3.FORWARD)
+	ok(g.downed.size() == 1 and g.downed[0].t <= 15.0, "倒下的人 %.0f 秒" % g.downed[0].t if g.downed.size() else "没倒下")
+	run.stage = 2
+	run.deal()
+	ok(run.cards.all(func(q: Dictionary) -> bool: return q.foes.size() == 3), "加码二：多一名特殊敌人")
+	# --- 生涯 ---
+	Career.data = Career.blank()
+	Career.locked = false
+	run = Expedition.new("town")
+	run.over = true
+	run.won = true
+	run.log.append({win = true, kills = 9, secs = 60.0})
+	var news := Career.record_exp(run, 5)
+	ok(Career.data.best.exp_ladder == 1 and Career.data.total.exp_wins == 1 and Career.data.total.exp_kills == 5 and str(news).contains("解锁加码第 1 级"), "打赢普通解锁加码 %s" % str(news))
+	Career.record_exp(run, 0)
+	ok(Career.data.best.exp_ladder == 1, "不加码再赢不会再解锁")
+	run.ladder = 1
+	Career.record_exp(run, 0)
+	run.diff = 0
+	Career.record_exp(run, 0)
+	ok(Career.data.best.exp_ladder == 2, "逐级解锁，简单不算")
+	for i in 3:
+		Career.data.daily["2026-12-%d" % (23 + i)] = r1.merged({day = "2026-12-%d" % (23 + i)}, true)
+	ok(Career.daily_streak("2026-12-26") == 3, "昨天为止连着三天")
+	run = Expedition.new("", "2026-12-26")
+	Career.daily_begun(run.daily)
+	ok(Career.daily(run.daily).score == -1 and Career.clean(JSON.parse_string(JSON.stringify(Career.data))).daily["2026-12-26"].score == -1, "开打就记下，存取后还在")
+	run.over = true
+	run.log.append({win = true, kills = 4, secs = 100.0})
+	Career.record_exp(run, 1)
+	ok(Career.daily(run.daily).score == 1000 + 140 + 40 + 450 and Career.daily_streak(run.daily) == 4, "成绩 %d 分，连着四天" % Career.daily(run.daily).score)
+	run.practice = true
+	run.log[-1].kills = 50
+	Career.record_exp(run, 1)
+	ok(Career.daily(run.daily).kills == 4 and Career.data.total.exp_days == 1, "练习不改成绩")
+	ok(Career.clean({v = 1, total = {}}).daily == {}, "旧存档照样能读")
+
 func own() -> void:
 	# --- 专长 ---
 	var run := perks(["rush", "armor"], "raid")
