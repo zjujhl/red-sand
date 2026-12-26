@@ -360,12 +360,14 @@ func _edit(text: String, hint: String, n: int, cb: Callable) -> LineEdit:
 	return e
 
 ## 出错时在主菜单上说明原因
-func show_error(why: String) -> void:
+func show_error(why: String, again := Callable()) -> void:
 	var v := _panel("没能载入")
 	var l := UiKit.label(why, 19, UiKit.BAD)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size.x = 600
 	v.add_child(l)
+	if again.is_valid():
+		v.add_child(UiKit.button("再试一次，接着打这一轮远征", again, 21))
 
 # ---------- 网页版联机：邀请码 ----------
 
@@ -845,6 +847,10 @@ func _show_keys(msg := "点击要改的按键，再按下新的键或鼠标键�
 				for slot in 2:
 					r.add_child(_key_button(a[0], slot))
 				col.add_child(r)
+		if half == 2:
+			col.add_child(_spacer(4))
+			for t: String in ["小队远征里", "“去 A 点”是去准星指的地方", "“去 B 点”用不到"]:
+				col.add_child(UiKit.label(t, 16, UiKit.DIM))
 	var foot := HBoxContainer.new()
 	v.add_child(foot)
 	var m := UiKit.label(msg, 16, UiKit.ACC if bad else UiKit.DIM)
@@ -869,8 +875,9 @@ func _key_button(action: String, slot: int) -> Button:
 	b.pressed.connect(func() -> void:
 		Sfx.ui("ui_click", -10.0)
 		_wait = {action = action, slot = slot}
-		b.text = "请按键…"
-		b.add_theme_stylebox_override("normal", UiKit.box(Color(UiKit.ACC, 0.45), UiKit.ACC, 1, 3, 4)))
+		b.text = "请按键"
+		for k: String in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(k, UiKit.box(Color(UiKit.ACC, 0.45), UiKit.ACC, 1, 3, 4)))
 	return b
 
 func _input(ev: InputEvent) -> void:

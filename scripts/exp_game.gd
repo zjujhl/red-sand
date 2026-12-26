@@ -827,7 +827,7 @@ func _care(dt: float) -> void:
 		d.t -= dt
 		d.by = null
 		for c in team_chars(1):
-			if c.cmd.use and c.global_position.distance_to(d.pos) < SAVE_R and is_same(down_near(c), d):
+			if c.cmd.use and c.global_position.distance_to(d.pos) < SAVE_R and is_same(down_near(c), d) and not (c.is_player and can_defuse(c)):      # 对着炸药包就是拆弹，一次只做一件事
 				d.by = c
 		d.k = maxf(0.0, d.k + (dt if d.by else -dt))
 		if d.by:

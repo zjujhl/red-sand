@@ -284,8 +284,8 @@ func _use() -> void:
 				_bar(Vector2(cx - 150, yy + 40), 300, 9, d[3] / ExpGame.SAVE_TIME, UiKit.GOOD)
 		return
 	var n := x.near_down(c.global_position)
-	if c.defuse_t > 0.0 or g.can_defuse(c):         # 拆弹的提示占着这一行
-		y -= 58.0
+	if c.defuse_t > 0.0 or g.can_defuse(c):         # 对着炸药包：按下去是拆弹，看向别处才是救人
+		return
 	if not n.is_empty():
 		_text(Vector2(cx, y), "按住 [%s] 救 %s" % [Settings.key("use"), _who(n[0])], 21, UiKit.TEXT, 1)
 		_bar(Vector2(cx - 150, y + 12), 300, 9, n[3] / ExpGame.SAVE_TIME, UiKit.GOOD)

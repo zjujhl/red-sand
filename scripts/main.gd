@@ -215,7 +215,7 @@ func _load_with_cover(id: String) -> bool:
 			return false
 		if why != "":
 			to_menu()
-			menu.show_error(why)
+			menu.show_error(why, _again)
 			return false
 		_loading.get_node("L").text = title
 	get_tree().paused = false
@@ -295,6 +295,12 @@ func start_match(kind := "") -> void:
 
 ## 远征：打 run 当前这一关。地图不同就先载入
 func start_exp(run: Expedition) -> void:
+	_again = start_exp.bind(run)
+	await _start_exp(run)
+	_again = Callable()
+
+var _again := Callable()         # 地图没下载成时，再试一次要做的事
+func _start_exp(run: Expedition) -> void:
 	if Web.on:
 		Web.js.lock()
 	_end_game()

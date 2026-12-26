@@ -156,7 +156,7 @@ func exped() -> void:
 			main.pc.look.y = -0.9
 			await ticks(4)
 		await look(k + "_5save")
-		ok(shown("] 救 " + m.display_name) and shown("待救") and (k != "bomb" or shown("拆除炸药包")), "救人提示")
+		ok(shown("待救") and (shown("] 救 " + m.display_name) if k != "bomb" else shown("拆除炸药包") and not shown("] 救 ")), "救人提示；对着炸药包只提示拆弹")
 		main.pc.look.y = 0.0
 		for i in 4:
 			g.say_radio(g.roster[2][0], "第 %d 句话" % i)
