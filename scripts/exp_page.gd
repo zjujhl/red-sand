@@ -48,7 +48,7 @@ func show_start(keep := false) -> void:
 	net = false
 	var v := m._panel("小队远征（测试中）")
 	v.add_theme_constant_override("separation", 9)
-	_line(v, "你带三名队员，连打五关，以少打多，最后端掉指挥部。每关之前挑一条路：险的那条奖励多一样。倒下的人 25 秒内能救，没救回来就不会再回来。中途退出不保存。")
+	_line(v, "你带三名队员，连打五关，以少打多，最后端掉指挥部。每关之前挑一条路：险的那条奖励多一样。倒下的人 25 秒内能救，每人每关只能救一次，没救回来就不会再回来。中途退出不保存。")
 	v.add_child(m._spacer(2))
 	for x: Dictionary in run.members:
 		_member(v, x, Expedition.ROLES[x.role].text)
@@ -101,7 +101,7 @@ func _road_row(cards: Array, picked: Callable, cur := 0) -> Control:
 		who.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		box.add_child(who)
 		b.set_meta("who", who)
-		b.tooltip_text = k.text + ("\n" + tip.text if tip.text != "" else "")
+		b.tooltip_text = k.text + ("\n情报：" + tip.text if tip.text != "" else "") + "".join(c.gifts.filter(func(q: String) -> bool: return q != "").map(func(q: String) -> String: return "\n%s：%s" % [Expedition.GIFTS[q].name, Expedition.GIFTS[q].text]))
 		b.pressed.connect(func() -> void:
 			Sfx.ui("ui_click", -8.0)
 			for q: Button in _roads:
@@ -130,7 +130,7 @@ func room_rows(v: VBoxContainer) -> void:
 func room_slots(v: VBoxContainer) -> void:
 	var lb := Net.lobby
 	var r := Expedition.from(lb.exp)
-	_line(v, "第一关 %s：%s。%s一共五关，没人的位置由机器人补上；倒下的人 25 秒内能救，救不回来下一关只能当补充兵。" % [Expedition.KINDS[r.kind()].name, Expedition.KINDS[r.kind()].goal, "情报：%s，%s" % [Expedition.INTEL[r.now.intel].name, Expedition.INTEL[r.now.intel].text] if r.now.intel != "" else ""], 17)
+	_line(v, "第一关 %s：%s。%s一共五关，没人的位置由机器人补上；倒下的人 25 秒内能救，每人每关一次，救不回来下一关只能当补充兵。" % [Expedition.KINDS[r.kind()].name, Expedition.KINDS[r.kind()].goal, "情报：%s，%s" % [Expedition.INTEL[r.now.intel].name, Expedition.INTEL[r.now.intel].text] if r.now.intel != "" else ""], 17)
 	for i in 4:
 		var x: Dictionary = r.captain if i == 0 else r.members[i - 1]
 		var l: Array = lb.players.filter(func(p: Dictionary) -> bool: return p.get("slot", 0) == i)
@@ -194,7 +194,7 @@ func show_result(r: Expedition, online := false) -> void:
 	sl.custom_minimum_size.x = 330
 	m._left.add_child(sl)
 	if not run.over and not last.gifts.is_empty():
-		var gl := m._para("得到：%s%s" % [Expedition.gift_text(last.gifts), "（%s 加入）" % last.new if last.has("new") else ""], 17, UiKit.GOOD)
+		var gl := m._para("得到：%s%s" % [Expedition.gift_text(last.gifts), "（%s 加入）" % last.new if last.has("new") else ("（%s）" % Expedition.GIFTS.supply.text if "supply" in last.gifts else "")], 17, UiKit.GOOD)
 		gl.custom_minimum_size.x = 330
 		m._left.add_child(gl)
 	if not run.over:
@@ -205,6 +205,8 @@ func show_result(r: Expedition, online := false) -> void:
 				m._left.add_child(fl)
 			elif x.alive and x.hurt:
 				m._left.add_child(UiKit.label("%s 带伤，下一关最多 %d 点生命" % [x.name, ExpGame.HURT_HP], 16, UiKit.ACC))
+		if run.captain.alive and run.captain.hurt:
+			m._left.add_child(UiKit.label("%s带伤，下一关最多 %d 点生命" % ["你" if not net else run.captain.by + " ", ExpGame.HURT_HP], 16, UiKit.ACC))
 		if net and not run.captain.alive:
 			var cl := m._para("队长 %s 没被救回来，下一关只有基本的枪。" % run.captain.by, 16, UiKit.BAD)
 			cl.custom_minimum_size.x = 330
