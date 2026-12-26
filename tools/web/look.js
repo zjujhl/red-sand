@@ -1,4 +1,4 @@
-// 网页版画质对比：在浏览器里跑 tests/look.tscn，把截图存下来。node look.js 网址 输出目录 [set=chars,guns,map] [map=town] [late=1 等高清贴图换好再拍]
+// 网页版画质对比：在浏览器里跑 tests/look.tscn，把截图存下来。node look.js 网址 输出目录 [set=chars,guns,map,towns] [map=town] [ids=新镇子编号,…] [late=1 等高清贴图换好再拍]
 // 要用从 tests/look.tscn 启动的包（LOOK=1 sh tools/web/make.sh）
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright-core'), fs = require('fs');
 (async () => {

@@ -3,12 +3,14 @@ extends RefCounted
 ## 新镇子没有事先烘好的间接光：载入时让显卡现算。
 ## 把地图压成半米一格的高度图，着色器从每个采样点向四周放光线，算出和离线烘焙一样格式的体积贴图。
 ## 每帧只画几行，按上一帧用了多久调整，所以载入画面不会卡死；算不完就用算到的那一遍，
-## 一遍都算不完就留着均匀的环境光（GameMap.flat_gi）。
+## 一遍都算不完就留着均匀的环境光（GameMap.gi_flat）。
 
 const RAYS := [24, 40, 64]           # 按画质
 const PASSES := [2, 3, 3]            # 光弹几次
 const ENOUGH := 7000                 # 毫秒：超过就不再多弹一次
 const GIVE_UP := 25000
+const BLIND := 2000                 # 这么久没画过一帧（窗口最小化了），不等了
+static var took := 0.0              # 上一次算了几秒
 
 
 ## say 收到 0 到 1 的进度
@@ -50,6 +52,10 @@ static func bake(m: GameMap, host: Node, quality: int, say := Callable()) -> voi
 	root.disable_3d = true
 	var im: Image
 	var step := maxi(vp.size.y / 30, 1)
+	var drawn := [false]
+	var mark := func() -> void: drawn[0] = true
+	RenderingServer.frame_post_draw.connect(mark)
+	var blind := false
 	for b: int in PASSES[quality]:
 		sm.set_shader_parameter("bounce", float(b))
 		if im:
@@ -57,22 +63,27 @@ static func bake(m: GameMap, host: Node, quality: int, say := Callable()) -> voi
 		var y := 0
 		while y < vp.size.y:
 			var t := Time.get_ticks_msec()
-			if t - t0 > GIVE_UP:
+			if blind or t - t0 > GIVE_UP:
 				break
 			r.position.y = y
 			r.size.y = step
 			y += step
 			vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-			await RenderingServer.frame_post_draw
+			drawn[0] = false
+			while not drawn[0] and not blind:
+				await host.get_tree().process_frame
+				blind = not drawn[0] and Time.get_ticks_msec() - t > BLIND
 			t = Time.get_ticks_msec() - t
 			step = clampi(step * 3 / 2 if t < 30 else (step * 2 / 3 if t > 70 else step), 8, vp.size.y / 6)
 			if say.is_valid():
 				say.call((b + minf(y / float(vp.size.y), 1.0)) / PASSES[quality])
-		if y < vp.size.y:
+		if blind or y < vp.size.y:
 			break
 		im = vp.get_texture().get_image()
 		if Time.get_ticks_msec() - t0 > ENOUGH:
 			break
+	RenderingServer.frame_post_draw.disconnect(mark)
+	took = (Time.get_ticks_msec() - t0) / 1000.0
 	root.disable_3d = was
 	vp.queue_free()
 	if im == null or im.is_empty() or not is_instance_valid(m):
