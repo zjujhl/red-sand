@@ -75,8 +75,15 @@ func setup(g: Game, p: PlayerControl) -> void:
 	_vignette.fill_to = Vector2(1.05, 1.05)
 
 func _on_chat(who: String, team: int, text: String) -> void:
-	chat.append({who = who, team = team, text = text, t = 9.0, said = true})
-	if chat.size() > 6:
+	var first := true
+	while text != "":                # 话太长就折成几行，别横穿整个屏幕
+		var n := text.length()
+		while n > 1 and _w(text.left(n), 19) > 560.0 - (_w(who, 19) if first else 0.0):
+			n -= 1
+		chat.append({who = who if first else "", team = team, text = text.left(n), t = 9.0, said = true, more = not first})
+		text = text.substr(n)
+		first = false
+	while chat.size() > 6:
 		chat.pop_front()
 
 func _on_kill(i: Dictionary) -> void:
@@ -149,6 +156,14 @@ func _text(p: Vector2, s: String, size_: int, col: Color, align := 0, shadow := 
 	draw_string(font, p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_, col)
 	return w
 
+## 名字太长就截短
+func _fit(s: String, size_: int, w: float) -> String:
+	if _w(s, size_) <= w:
+		return s
+	while s.length() > 1 and _w(s + "…", size_) > w:
+		s = s.left(-1)
+	return s + "…"
+
 func _w(s: String, size_: int) -> float:
 	return font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_).x
 
@@ -198,7 +213,7 @@ func _draw() -> void:
 	_feed(s)
 	_messages(c, s)
 	if Settings.show_fps:
-		_text(Vector2(s.x * 0.5 + 330, 34), "%d FPS" % Engine.get_frames_per_second(), 14, UiKit.DIM)
+		_text(Vector2(246, 32), "%d FPS" % Engine.get_frames_per_second(), 14, UiKit.DIM)
 	if game.net:
 		_net_state(s)
 	if show_score and not game.exped:
@@ -212,16 +227,15 @@ func _net_state(s: Vector2) -> void:
 	if not game is NetGame:
 		return
 	var ms := pc.c.ping
-	_text(Vector2(s.x * 0.5 + 420, 34), "延迟 %d 毫秒" % ms, 14, UiKit.DIM if ms < 80 else UiKit.BAD)
+	_text(Vector2(246, 52), "延迟 %d 毫秒" % ms, 14, UiKit.DIM if ms < 80 else UiKit.BAD)
 	var gone: int = Time.get_ticks_msec() - game.last_rx
 	if gone > 1000:
 		_panel(Rect2(s.x * 0.5 - 210, s.y * 0.40, 420, 58), Color(0.05, 0.05, 0.05, 0.86))
 		_text(Vector2(s.x * 0.5, s.y * 0.40 + 37), "与房主的连接中断  %d 秒" % (gone / 1000), 23, UiKit.BAD, 1)
 
 ## 计分板：真人名字后面标出延迟
-func _tag(c: Character, x: float, y: float) -> void:
+func _tag(c: Character, x: float, y: float, w: float) -> void:
 	if game.net and c.is_player:
-		var w := _w(c.display_name, 20)
 		_text(Vector2(x + w + 10, y), "房主" if c.peer == 1 else "%d ms" % c.ping, 13, UiKit.ACC if c.peer == 1 else UiKit.DIM)
 
 func _overlays(c: Character, s: Vector2) -> void:
@@ -334,7 +348,7 @@ func _death(c: Character, s: Vector2) -> void:
 	if c.alive:
 		al = clampf(3.5 - _rep_t, 0.0, 1.0)
 	var rows: Array = rep.rows.filter(func(r: Array) -> bool: return r[0] < game.chars.size()).slice(0, 5)
-	var w := 520.0
+	var w := 600.0
 	var h := 74.0 + (42.0 + rows.size() * 27.0 if not rows.is_empty() else 0.0)
 	var o := Vector2(s.x * 0.5 - w * 0.5, s.y - 126 - h)
 	var by: Character = game.chars[rep.by] if rep.by >= 0 and rep.by < game.chars.size() else null
@@ -517,7 +531,7 @@ func _chat(s: Vector2) -> void:
 		var w := _text(Vector2(30, y), q.who, 19, Color(_team_col(q.team), a))
 		var pre := "（无线电）："
 		if q.has("said"):
-			pre = "：" if q.who != "" else ""
+			pre = "：" if q.who != "" else ("　" if q.more else "")
 		_text(Vector2(30 + w, y), pre + q.text, 19, Color(UiKit.TEXT if pre != "" else UiKit.DIM, a))
 		y += 28
 
@@ -671,10 +685,11 @@ func _feed(s: Vector2) -> void:
 	for f: Dictionary in feed:
 		var a := clampf(f.t, 0.0, 1.0)
 		var sz := 19
-		var an: String = f.an + (" + " + f.asn if f.asn != "" else "")
+		var an: String = _fit(f.an, sz, 142.0) if f.asn == "" else _fit(f.an, sz, 104.0) + " + " + _fit(f.asn, sz, 104.0)
+		var vn := _fit(f.vn, sz, 142.0)
 		var icon: bool = WeaponModel.GUNS.has(f.w)
 		var iw := 58.0 if icon else _w("坠落", sz)
-		var w := 24.0 + iw + 14.0 + _w(f.vn, sz)
+		var w := 24.0 + iw + 14.0 + _w(vn, sz)
 		if an != "":
 			w += _w(an, sz) + 12.0
 		if f.head:
@@ -704,7 +719,7 @@ func _feed(s: Vector2) -> void:
 			for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 				draw_line(hp + d * 4, hp + d * 11, Color(1, 0.35, 0.25, a), 2.0)
 			x += 26
-		_text(Vector2(x + 6, y + 23), f.vn, sz, Color(_team_col(f.vt), a), 0, false)
+		_text(Vector2(x + 6, y + 23), vn, sz, Color(_team_col(f.vt), a), 0, false)
 		y += 37
 
 func _messages(c: Character, s: Vector2) -> void:
@@ -747,7 +762,7 @@ func _dm_bar(s: Vector2) -> void:
 	var top := rank[1] if rank[0] == me and rank.size() > 1 else rank[0]
 	_panel(Rect2(x + 70, 14, 192, 50), Color(_team_col(top.team), 0.28).blend(Color(0, 0, 0, 0.45)), 6)
 	_text(Vector2(x + 86, 51), str(top.kills), 33, _team_col(top.team))
-	_text(Vector2(x + 248, 47), top.display_name, 20, UiKit.TEXT, 2)
+	_text(Vector2(x + 248, 47), _fit(top.display_name, 20, 100.0), 20, UiKit.TEXT, 2)
 	_text(Vector2(x - 166, 84), "你的击杀", 15, UiKit.DIM, 1)
 	_text(Vector2(x + 166, 84), "第二名" if top != rank[0] else "领先者", 15, UiKit.DIM, 1)
 
@@ -773,8 +788,8 @@ func _dm_board(s: Vector2) -> void:
 		draw_rect(Rect2(o.x, y, w, rh - 3), Color(1, 1, 1, 0.13 if c == pc.c else (0.035 if i % 2 == 0 else 0.0)))
 		draw_rect(Rect2(o.x, y, 4, rh - 3), _team_col(c.team))
 		_text(Vector2(o.x + 36, y + 29), str(i + 1), 21, UiKit.ACC if i < 3 else UiKit.DIM, 1)
-		_text(Vector2(o.x + 72, y + 29), c.display_name, 21, UiKit.TEXT if c == pc.c else _team_col(c.team))
-		_tag(c, o.x + 76, y + 28)
+		var nw := _text(Vector2(o.x + 72, y + 29), _fit(c.display_name, 21, 138.0 if game.net and c.is_player else 190.0), 21, UiKit.TEXT if c == pc.c else _team_col(c.team))
+		_tag(c, o.x + 72, y + 28, nw)
 		if c.alive and c.weapons[0]:
 			WeaponModel.draw_icon(self, c.weapons[0].id, Rect2(o.x + 270, y + 9, 90, 24), Color(UiKit.TEXT, 0.6))
 		var vals := [str(c.kills), str(c.deaths), str(c.assists), str(c.rec.dmg), "%.0f%%" % c.rec.accuracy()]
@@ -812,12 +827,13 @@ func _scoreboard(s: Vector2) -> void:
 			elif i % 2 == 0:
 				draw_rect(Rect2(o.x, ry, w, rh - 2), Color(1, 1, 1, 0.03))
 			var tc := UiKit.TEXT if c.alive else Color(UiKit.TEXT, 0.38)
-			_text(Vector2(o.x + 20, ry + 25), c.display_name, 20, tc)
-			_tag(c, o.x + 20, ry + 24)
+			var carry: bool = c.alive and t == my and c.has_bomb
+			var nw := _text(Vector2(o.x + 20, ry + 25), _fit(c.display_name, 20, (200.0 if carry else 252.0) - (52.0 if game.net and c.is_player else 0.0)), 20, tc)
+			_tag(c, o.x + 20, ry + 24, nw)
 			if not c.alive:
-				_text(Vector2(o.x + 212, ry + 24), "阵亡", 15, Color(UiKit.BAD, 0.75))
-			elif t == my and c.has_bomb:
-				_text(Vector2(o.x + 212, ry + 24), "炸药包", 15, UiKit.ACC)
+				_text(Vector2(o.x + 306, ry + 24), "阵亡", 15, Color(UiKit.BAD, 0.75))
+			elif carry:
+				_text(Vector2(o.x + 226, ry + 24), "炸药包", 15, UiKit.ACC)
 			if c.alive and t == my and c.weapons[0]:
 				WeaponModel.draw_icon(self, c.weapons[0].id, Rect2(o.x + 280, ry + 6, 84, 22), Color(tc, 0.7))
 			_text(Vector2(o.x + 440, ry + 25), "$%d" % c.money if t == my else "—", 19, Color(UiKit.GOOD, tc.a), 1)

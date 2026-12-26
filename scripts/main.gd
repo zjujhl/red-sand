@@ -358,9 +358,11 @@ func _enter() -> void:
 		_hints.setup(game, pc)
 		ui.move_child(menu, -1)
 	if game.dm:
-		game.notice.emit("死亡竞赛：击杀最多的人获胜，按 [%s] 随时换枪" % Settings.key("buy"))
+		game.notice.emit("死亡竞赛：击杀最多的人获胜，按 [%s] 随时换枪" % Settings.key("buy") + ("，按 [%s] 聊天" % Settings.key("chat") if game.net else ""))
 	elif game.player.has_bomb:
 		game.notice.emit("你携带着炸药包，前往 A 或 B 包点安放")
+	elif game.net:
+		game.notice.emit("按 [%s] 和大家聊天" % Settings.key("chat"))
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 # ---------- 联机 ----------
@@ -584,6 +586,8 @@ func _input(ev: InputEvent) -> void:
 		if buy.visible:
 			buy.close()
 		else:
+			if not game.can_buy(pc.c) and pc.c.alive:
+				game.notice.emit("购买时间已经过了" if game.buy_left <= 0.0 else "回到出生点才能购买")
 			buy.open()
 
 func _process(dt: float) -> void:

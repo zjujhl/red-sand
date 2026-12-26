@@ -140,6 +140,7 @@ func _ready() -> void:
 	main.to_menu()
 	await frames()
 	ok(absf(main._chat.size.y - 42.0) < 4.0 and main._chat.size.x == 520.0 and main._chat.position.y > 600.0, "聊天框位置 %s" % main._chat.get_rect())
+	await exped_pages()
 	main.menu.show_lan()
 	ok(Net.open_room() == "", "创建房间")
 	main.menu.show_room()
@@ -149,6 +150,7 @@ func _ready() -> void:
 		await get_tree().process_frame
 		await get_tree().process_frame
 		ok(main.menu._right.size.y < 806.0, "房间页放得下 高 %.0f" % main.menu._right.size.y)   # 900 减去上边距 84
+	await exped_room()
 	Net._links[9] = 0.0
 	Net._budget[9] = 60.0
 	Net.lobby.players.append({peer = 9, name = "捣乱的人", team = 1, ready = false, ping = 12, loaded = false})
@@ -178,3 +180,79 @@ func _ready() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.PATH))
 	print("ui: 失败 ", fails)
 	get_tree().quit(fails)
+
+## 左右两栏都放得下，卡片里的字不出框
+func fits(n: String) -> void:
+	await frames(3)
+	var m: Menu = main.menu
+	var l := m._left.get_combined_minimum_size()
+	ok(m._right.size.y < 806.0 and m._right.size.x < 1000.0 and l.y < 752.0 and l.x < 400.0, "%s放得下 右 %.0f×%.0f 左 %.0f×%.0f" % [n, m._right.size.x, m._right.size.y, l.x, l.y])
+	var out := []
+	for b: Button in m._right.find_children("*", "Button", true, false):
+		if b.get_child_count() > 0 and b.get_child(0) is VBoxContainer:
+			var box: VBoxContainer = b.get_child(0)
+			var h := box.get_combined_minimum_size().y - (24.0 if box.get_child(-1).text == "" else 0.0)   # 最后一行平时空着
+			if h > b.size.y - 16.0:
+				out.append("%s 缺 %.0f" % [box.get_child(0).get_child(0).text, h + 16.0 - b.size.y])
+	ok(out.is_empty(), "%s卡片里的字不出框 %s" % [n, "，".join(out)])
+
+## 远征的每一页，都用最长的内容
+func exped_pages() -> void:
+	var m: Menu = main.menu
+	m.exp.show_start()
+	await fits("出发页")
+	var r := Expedition.new("town")
+	var ps: Array = Expedition.PERKS.keys()
+	ps.sort_custom(func(x: String, y: String) -> bool: return Expedition.perk_text(x).length() > Expedition.perk_text(y).length())
+	for x: Dictionary in r.members:
+		x.died = {stage = 3, place = "B 区平台后面", by = "独眼龙", w = "k47", head = true, dist = 38.0}
+		x.alive = false
+	for i in 4:
+		r.log.append({kind = "ambush", map = "town", win = true, why = "头目倒下，全员撤出", secs = 188.0, kills = 12, lost = r.members.map(func(x: Dictionary) -> String: return Expedition.label(x)), gifts = ["perk", "supply", "recruit"], new = "山雀"})
+	r.stage = 2
+	r.captain.hurt = true
+	r.deal()
+	for c: Dictionary in r.cards:
+		c.kind = "rescue"
+		c.who = "山雀"
+		c.intel = "night" if Expedition.INTEL.has("night") else Expedition.INTEL.keys()[-1]
+		c.gifts = ["person", "perk", "supply"]
+	m.exp.show_result(r)
+	await fits("结算页")
+	m.exp._cards.clear()
+	for i in range(0, ps.size(), 3):
+		var v := m._panel("强化")
+		for p: String in ps.slice(i, i + 3):
+			v.add_child(m.exp._card(p))
+		await fits("强化卡 %d" % i)
+	r.over = true
+	r.perks.assign(ps.slice(0, 5))
+	r.log.append(r.log[0].merged({win = false, why = "全队倒下"}, true))
+	m.exp.show_result(r)
+	await fits("总结页")
+	m.show_main()
+	await frames()
+
+func exped_room() -> void:
+	var m: Menu = main.menu
+	var ids: Array = GameMap.LIST.map(func(q: Dictionary) -> String: return q.id)
+	var was := Settings.map_id
+	ok(Net.set_exped(true) == "" and Net.run.map_id() == Settings.map_id, "房间改成远征")
+	Net.set_exped(false)
+	Settings.map_id = ids[(ids.find(was) + 1) % ids.size()]
+	Net.lobby.map = Settings.map_id
+	Net.set_exped(true)
+	ok(Net.run.map_id() == Settings.map_id and Net.lobby.map == Settings.map_id, "换过地图再切到远征，第一关在新的图")
+	for i in 3:
+		Net.lobby.players.append({peer = 20 + i, name = "名字有十二个字的朋友啊" + "甲乙丙"[i], team = 1, ready = i > 0, ping = 120, loaded = false, slot = i + 1})
+	Net.push_lobby()
+	await fits("远征房间")
+	Net.lobby.players.resize(1)
+	Net.lobby.map = was                    # 打到别的图去了
+	Net.end_match()
+	ok(Net.lobby.map == Settings.map_id and Net.run.map_id() == Settings.map_id, "回到房间后，起始地图对得上")
+	Settings.map_id = was
+	Net.lobby.map = was
+	Net.set_exped(false)
+	m.show_room()
+	await frames()

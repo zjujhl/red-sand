@@ -117,6 +117,14 @@ func scan(ids: Array, secs: float) -> void:
 	if Net.host:
 		Net.host.ev(["scan", ids, secs])
 
+## 还标着的敌人：角色编号 -> 还剩几秒，发给刚进来的人
+func scan_left() -> Dictionary:
+	var out := {}
+	for i: int in scans:
+		if scans[i] > g.clock:
+			out[i] = scans[i] - g.clock
+	return out
+
 # ---------- 加入者 ----------
 
 func unpack(a: Array) -> void:

@@ -59,6 +59,8 @@ func start(d: Dictionary) -> void:
 		_event(["burn"] + f)
 	if xs:
 		_event(["exp", d.exp])
+		for i: int in d.scans:           # 断线前标出来的敌人还标着
+			xs.scans[i] = clock + d.scans[i]
 
 # ---------- 接收 ----------
 
