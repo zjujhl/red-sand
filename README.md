@@ -8,6 +8,10 @@
 |---|---|
 | ![北辰港](docs/port.jpg) | ![霜岭镇](docs/frost.jpg) |
 
+小队远征每一关都是一座没去过的镇子，墙还能炸开：
+
+![由种子生成的镇子](docs/towns.jpg)
+
 ## 网页版
 
 **直接玩：<https://zjujhl.github.io/red-sand/>**（电脑上的 Chrome 或 Edge）。
