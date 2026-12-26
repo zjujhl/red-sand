@@ -3,7 +3,7 @@ extends RefCounted
 ## 新镇子的布局：一个种子排出一座镇子，在任何机器上都一模一样（联机、每日远征靠它）。
 ## 所以只用整数随机数、整数距离，按格子顺序走，不累加小数，也不靠字典的先后。
 ## 只管哪里是路、哪里是楼、掩体放哪；长什么样由 maps/gen.gd、maps/gen_frost.gd 决定。
-## 合格的种子由 tools/towns.gd 离线挑好，名单在 maps/towns.gd。
+## 合格的种子由 tools/towns/pick.gd 离线挑好，名单在 maps/seeds.gd。
 
 const VER := 1                      # 布局算法改了就加一：旧编号的镇子不再认
 const STYLES := ["巷", "街", "场", "坡"]    # 窄巷老城 / 一条大街 / 大集市 / 高低错落
@@ -1095,9 +1095,14 @@ func _find_holds() -> String:
 	return ""
 
 
-## 地标立在离正中最近的一块实心地上
+## 地标占一块实心地，挑街上最多地方抬头能看见的：视线前三分之一没有楼挡着，就越得过屋顶
 func _find_tower() -> void:
-	var best := 9999
+	var eyes: Array[Vector2i] = []
+	for z in range(1, gh, 2):
+		for x in range(1, gw, 2):
+			if _cell[z * gw + x] == 1:
+				eyes.append(Vector2i(x, z))
+	var best := 0
 	for w in [3, 2]:
 		for z in range(3, gh - 3 - w):
 			for x in range(3, gw - 3 - w):
@@ -1105,11 +1110,23 @@ func _find_tower() -> void:
 				for j in range(z, z + w):
 					for i in range(x, x + w):
 						ok = ok and _cell[j * gw + i] == 0
-				var d := absi(2 * x + w - gw) + absi(2 * z + w - gh)
-				if ok and d < best and not breaches.any(func(b: Array) -> bool: return b[0] >= x - 1 and b[1] >= z - 1 and b[0] <= x + w and b[1] <= z + w):
-					best = d
+				if not ok or breaches.any(func(b: Array) -> bool: return b[0] >= x - 1 and b[1] >= z - 1 and b[0] <= x + w and b[1] <= z + w):
+					continue
+				var c := Vector2i(x + 1, z + 1)
+				var n := 0
+				for e in eyes:
+					var d := c - e
+					var far := maxi(absi(d.x), absi(d.y))
+					if far < 7 or far > 30:
+						continue
+					var hid := false
+					for k in range(1, far * 3 / 8 + 1):
+						hid = hid or _cell[(e.y + d.y * k / far) * gw + e.x + d.x * k / far] == 0
+					n += int(not hid)
+				if n > best:
+					best = n
 					tower = [x, z, w, w]
-		if best < 9999:
+		if best > 0:
 			return
 
 

@@ -1,30 +1,240 @@
 extends GameMap
 ## 由种子生成的沙漠镇子。布局来自 TownPlan；材质、门窗、线脚、远景沿用赤砂小镇，墙色按种子搭配。
 
-## 墙色搭配：[墙面, 门窗漆色]
-const TONES := [
-	[[Color(0.77, 0.65, 0.49), Color(0.82, 0.74, 0.60), Color(0.72, 0.56, 0.41), Color(0.85, 0.80, 0.71), Color(0.69, 0.49, 0.36)], [Color(0.16, 0.38, 0.44), Color(0.20, 0.42, 0.34), Color(0.45, 0.20, 0.14)]],
-	[[Color(0.90, 0.88, 0.83), Color(0.86, 0.84, 0.80), Color(0.92, 0.90, 0.86), Color(0.80, 0.77, 0.71)], [Color(0.10, 0.26, 0.52), Color(0.14, 0.36, 0.60), Color(0.12, 0.30, 0.44)]],
-	[[Color(0.70, 0.40, 0.27), Color(0.76, 0.48, 0.33), Color(0.64, 0.36, 0.26), Color(0.80, 0.56, 0.40)], [Color(0.13, 0.30, 0.26), Color(0.20, 0.42, 0.34), Color(0.36, 0.22, 0.12)]],
-	[[Color(0.80, 0.68, 0.42), Color(0.86, 0.75, 0.50), Color(0.74, 0.60, 0.38), Color(0.88, 0.82, 0.66)], [Color(0.42, 0.14, 0.12), Color(0.50, 0.28, 0.12), Color(0.22, 0.32, 0.50)]],
+## 每座镇子一身打扮，和 Towns.LOOKS.sand.suits 的名字一一对应。
+## walls 墙色，paint 门窗漆色，scans 墙面材质，look 剥落程度等，crown 屋顶花样，top 地标尖顶的颜色
+const SUITS := [
+	{walls = [Color(0.77, 0.65, 0.49), Color(0.82, 0.74, 0.60), Color(0.72, 0.56, 0.41), Color(0.85, 0.80, 0.71), Color(0.69, 0.49, 0.36)], paint = [Color(0.16, 0.38, 0.44), Color(0.20, 0.42, 0.34), Color(0.45, 0.20, 0.14)],
+		look = {tint_k = 0.76, age_k = 0.95}, crown = "", top = Color(0.10, 0.34, 0.33, 0.2), ground = Color(0.66, 0.49, 0.32)},
+	{walls = [Color(0.93, 0.92, 0.89), Color(0.90, 0.89, 0.86), Color(0.95, 0.94, 0.92)], paint = [Color(0.07, 0.22, 0.52), Color(0.10, 0.32, 0.60), Color(0.08, 0.26, 0.46)],
+		look = {tint_k = 0.84, age_k = 0.22}, crown = "domes", top = Color(0.06, 0.20, 0.48, 0.1), ground = Color(0.72, 0.60, 0.45)},
+	{walls = [Color(0.62, 0.38, 0.23), Color(0.68, 0.43, 0.27), Color(0.57, 0.34, 0.21)], paint = [Color(0.36, 0.20, 0.10), Color(0.30, 0.17, 0.09), Color(0.13, 0.30, 0.26)],
+		scans = ["mudbrick", "mudbrick", "mudbrick"], look = {tint_k = 0.80, age_k = 0.35}, crown = "merlons", top = Color(0.30, 0.17, 0.09, 0.4), ground = Color(0.60, 0.39, 0.24)},
+	{walls = [Color(0.80, 0.50, 0.40), Color(0.84, 0.58, 0.47), Color(0.76, 0.45, 0.36), Color(0.88, 0.70, 0.58)], paint = [Color(0.12, 0.34, 0.28), Color(0.18, 0.42, 0.34), Color(0.38, 0.20, 0.12)],
+		look = {tint_k = 0.78, age_k = 0.40}, crown = "scallops", top = Color(0.12, 0.36, 0.28, 0.2), ground = Color(0.68, 0.48, 0.34)},
+	{walls = [Color(0.60, 0.36, 0.25), Color(0.66, 0.42, 0.29), Color(0.52, 0.31, 0.22)], paint = [Color(0.10, 0.28, 0.18), Color(0.14, 0.22, 0.30), Color(0.66, 0.58, 0.42)],
+		scans = ["brick_old", "brick_old", "mudbrick"], look = {tint_k = 0.92, age_k = 0.45}, crown = "", top = Color(0.34, 0.10, 0.07, 0.3), ground = Color(0.58, 0.45, 0.32)},
+	{walls = [Color(0.30, 0.56, 0.58), Color(0.86, 0.62, 0.26), Color(0.80, 0.42, 0.34), Color(0.90, 0.84, 0.70), Color(0.50, 0.62, 0.42), Color(0.58, 0.46, 0.62)], paint = [Color(0.55, 0.16, 0.10), Color(0.92, 0.86, 0.72), Color(0.10, 0.28, 0.42)],
+		look = {tint_k = 0.78, age_k = 0.55}, crown = "bays", top = Color(0.60, 0.40, 0.08, 0.1), ground = Color(0.66, 0.50, 0.34)},
 ]
+const CLOTH := [Color(0.62, 0.20, 0.12), Color(0.16, 0.34, 0.42), Color(0.74, 0.54, 0.22), Color(0.82, 0.74, 0.60), Color(0.30, 0.40, 0.24)]
 
-var _tone := 0
+var _suit: Dictionary
+var _time := ""
 
 
 func _init(id: String) -> void:
 	plan = TownPlan.new()
 	plan.build(Towns.seed_of(id))
-	Towns.fit(self, plan)
 	map_id = id
+	Towns.fit(self, plan)
 	var s := Towns.seed_of(id)
 	build_seed = s * 31 + 5
 	outside_seed = s * 17 + 211
-	_tone = s / 12 % TONES.size()
-	plasters = TONES[_tone][0]
-	paints = TONES[_tone][1]
+	_suit = SUITS[Towns.suit_of(id)]
+	_time = Towns.time_of(id)
+	plasters = _suit.walls
+	paints = _suit.paint
+	wall_scans = _suit.get("scans", wall_scans)
+	wall_look = _suit.look
+	far_peel = 0.8 * _suit.look.age_k
+	ground_col = _suit.ground
+	gi_ground = ground_col * 0.68
 	bare = []
+	gi_ready = false
+	gi_floor = 0.05
 	edge_palms = []
+
+
+func _build_light() -> void:
+	super._build_light()
+	Daylight.apply(self, "sand", _time, build_seed % 24 * TAU / 24)
+
+
+# ───────────────────────── 房屋 ─────────────────────────
+
+func _build_walls() -> void:
+	super._build_walls()
+	for b: Dictionary in _blocks:
+		if not b.roofed:
+			_crown(b)
+	if plan.tower:
+		var t: Array = plan.tower
+		var col: Color = plasters[build_seed % plasters.size()]
+		Landmarks.build(self, Towns.mark_of(map_id), Vector3(t[0] + t[2] * 0.5, 0, t[1] + t[3] * 0.5) * CELL, t[2] * CELL, "plaster", Color(col, 0.6), Color(STONE, 0.0), _suit.top)
+
+
+## 屋檐的花样：寨墙垛口、花瓣边、白圆顶、挑出来的木窗
+func _crown(b: Dictionary) -> void:
+	var c := Vector3((b.x + b.w * 0.5) * CELL, b.y, (b.z + b.h * 0.5) * CELL)
+	var tint := Color(b.tint, 0.0 if _suit.crown == "scallops" else 0.4)
+	if _suit.crown == "domes":
+		if mini(b.w, b.h) >= 2 and _rng.randf() < 0.55:
+			var r := minf(mini(b.w, b.h) * CELL * 0.40, 2.6)
+			_batch.add("plaster", MeshKit.cylinder(r * 1.04, r * 1.04, 0.7, 20), Transform3D(Basis.IDENTITY, c + Vector3(0, 0.35, 0)), tint)
+			var l := PackedVector2Array()
+			for i in 9:
+				l.append(Vector2(cos(i / 8.0 * PI / 2), sin(i / 8.0 * PI / 2)) * r)
+			_batch.add("plaster", MeshKit.lathe(l, 24), Transform3D(Basis.IDENTITY, c + Vector3(0, 0.7, 0)), _suit.top if _rng.randf() < 0.3 else tint)
+		return
+	for side in 4:
+		var d: Vector2i = SIDE_DIR[side]
+		var bs := Basis(Vector3.UP, SIDE_YAW[side])
+		var n: int = b.w if d.x == 0 else b.h
+		var half: float = (b.h if d.x == 0 else b.w) * CELL * 0.5
+		for i in n:
+			var q := c + bs.x * (i + 0.5 - n * 0.5) * CELL + bs.z * half
+			var o := q + bs.z * 0.5
+			if not is_floor(int(o.x / CELL), int(o.z / CELL)) or is_roofed(int(o.x / CELL), int(o.z / CELL)):
+				continue
+			match _suit.crown:
+				"merlons":
+					for k in 2:
+						var at := Vector3((k - 0.5) * 1.0, 0.42, -0.16)
+						_part("plaster", q, bs, at, Vector3(0.62, 0.62, 0.34), tint)
+						_part("plaster", q, bs, at + Vector3(0, 0.44, 0), Vector3(0.36, 0.30, 0.34), tint)
+				"scallops":
+					for k in 3:
+						_batch.add("plaster", MeshKit.half_disc(0.31, 0.22, 10), Transform3D(bs, q + bs * Vector3((k - 1) * 0.667, 0.14, -0.08)), tint * Color(1.12, 1.12, 1.12))
+				"bays":
+					if i % 2 == 0 and b.y > 6.0 and _rng.randf() < 0.42:
+						_bay(q - Vector3(0, b.y, 0), bs)
+
+
+## 挑出墙外的木格窗
+func _bay(q: Vector3, bs: Basis) -> void:
+	var col: Color = paints[_rng.randi() % paints.size()] if _rng.randf() < 0.5 else WOOD * 0.9
+	_part("paint", q, bs, Vector3(0, 5.15, 0.36), Vector3(1.9, 1.75, 0.72), col, 0.01)
+	_part("wood", q, bs, Vector3(0, 4.22, 0.38), Vector3(2.05, 0.14, 0.84), WOOD_DARK, 0.02)
+	_part("wood", q, bs, Vector3(0, 6.08, 0.42), Vector3(2.15, 0.10, 0.98), WOOD_DARK, 0.02, Basis(Vector3.RIGHT, 0.12))
+	for sx: float in [-0.8, 0.8]:
+		_part("wood", q, bs, Vector3(sx, 3.95, 0.3), Vector3(0.12, 0.62, 0.12), WOOD_DARK, 0.01, Basis(Vector3.RIGHT, 0.75))
+	_batch.lod = MeshKit.Batch.DETAIL
+	for k in 3:
+		var x := (k - 1) * 0.6
+		_part("glow" if _lit(q + Vector3(x, 0, 0)) else "paint", q, bs, Vector3(x, 5.2, 0.725), Vector3(0.5, 1.2, 0.02), Color(1.0, 0.62, 0.30) * 0.5 if _lit(q + Vector3(x, 0, 0)) else Color(0.05, 0.05, 0.06))
+		for j in 4:
+			_part("wood", q, bs, Vector3(x + (j - 1.5) * 0.125, 5.2, 0.745), Vector3(0.025, 1.2, 0.02), WOOD_DARK * 1.4)
+			_part("wood", q, bs, Vector3(x, 4.78 + j * 0.28, 0.75), Vector3(0.5, 0.025, 0.02), WOOD_DARK * 1.4)
+	_batch.lod = MeshKit.Batch.SOLID
+
+
+## 天色暗的时辰，一部分窗里点着灯
+func _lit(p: Vector3) -> bool:
+	return _time != "noon" and posmod(int(p.x * 7.0) * 31 + int(p.z * 7.0) * 17 + int(p.y), 10) < (4 if _time == "dusk" else 2)
+
+
+func _window(o: Vector3, bs: Basis, w: float, h: float, shut: Color, shutters: bool) -> void:
+	super._window(o, bs, w, h, shut, shutters)
+	if _lit(o):
+		_batch.lod = MeshKit.Batch.DETAIL
+		_part("glow", o, bs, Vector3(0, 0, 0.032), Vector3(w - 0.04, h - 0.04, 0.004), Color(1.0, 0.60, 0.28) * 0.45)
+		_batch.lod = MeshKit.Batch.SOLID
+
+
+func _wall_lamp(o: Vector3, bs: Basis) -> void:
+	super._wall_lamp(o, bs)
+	if _time == "noon":
+		return
+	var l := OmniLight3D.new()
+	l.position = o + bs.z * 0.5
+	l.light_color = Color(1.0, 0.70, 0.40)
+	l.light_energy = 1.6 if _time == "dusk" else 0.8
+	l.omni_range = 7.5
+	l.omni_attenuation = 1.3
+	l.distance_fade_enabled = true
+	l.distance_fade_begin = 40.0
+	add_child(l)
+
+
+## 没有门窗的墙面：毯子、铺面、招牌板、砌死的窗、壁龛、梯子、晾着的布，轮着来
+func _blank(q: Vector3, bs: Basis, level: bool) -> void:
+	var col: Color = CLOTH[_rng.randi() % CLOTH.size()]
+	_batch.lod = MeshKit.Batch.DETAIL
+	match _rng.randi() % 7:
+		0:                                          # 挂毯
+			_strut("wood", q + bs * Vector3(-0.95, 3.15, 0.09), q + bs * Vector3(0.95, 3.15, 0.09), 0.025, WOOD_DARK)
+			_part("cloth", q, bs, Vector3(0, 2.15, 0.07), Vector3(1.6, 1.95, 0.03), col)
+			for k in 3:
+				_part("cloth", q, bs, Vector3(0, 1.5 + k * 0.65, 0.09), Vector3(1.6, 0.16, 0.015), CLOTH[(k + 3) % 5])
+				_part("cloth", q, bs, Vector3(0, 1.5 + k * 0.65, 0.092), Vector3(0.26, 0.26, 0.015), CLOTH[(k + 1) % 5], 0.0, Basis(Vector3.BACK, PI / 4))
+		1:                                          # 关着的铺面
+			if level:
+				for k in 7:
+					_part("wood", q, bs, Vector3((k - 3) * 0.35, 1.2, 0.05), Vector3(0.335, 2.4, 0.07), WOOD * (0.78 + 0.09 * (k * 3 % 4)), 0.006)
+				_part("wood", q, bs, Vector3(0, 2.5, 0.07), Vector3(2.7, 0.16, 0.16), WOOD_DARK, 0.01)
+				_part("wood", q, bs, Vector3(0, 1.25, 0.10), Vector3(2.5, 0.10, 0.05), WOOD_DARK)
+				_part("paint", q, bs, Vector3(0, 2.95, 0.07), Vector3(2.3, 0.62, 0.05), col, 0.01)
+				_awning(q + Vector3(0, 3.35, 0), bs, 2.6, _rng.randi() % 3)
+		2:                                          # 褪色的漆画招牌
+			_part("paint", q, bs, Vector3(0, 2.7, 0.05), Vector3(2.0, 1.1, 0.05), Color(0.82, 0.76, 0.62), 0.01)
+			_part("paint", q, bs, Vector3(0, 2.7, 0.08), Vector3(1.8, 0.9, 0.02), col)
+			_batch.add("paint", MeshKit.cylinder(0.3, 0.3, 0.03, 18), Transform3D(bs * Basis(Vector3.RIGHT, PI / 2), q + bs * Vector3(-0.5, 2.7, 0.10)), Color(0.86, 0.78, 0.56))
+			for k in 3:
+				_part("paint", q, bs, Vector3(0.38, 2.94 - k * 0.24, 0.095), Vector3(0.8 - k * 0.16, 0.09, 0.02), Color(0.86, 0.80, 0.66))
+		3:                                          # 砖砌死的窗
+			_part("plaster", q, bs, Vector3(0, 2.45, 0.02), Vector3(1.05, 1.25, 0.05), Color(0.50, 0.30, 0.20, 0.0))
+			for j in 6:
+				for k in 4:
+					_part("plaster", q, bs, Vector3((k - 1.5) * 0.26 + (0.06 if j % 2 else -0.06), 1.95 + j * 0.2, 0.05), Vector3(0.24, 0.17, 0.05), Color(0.58, 0.34, 0.23, 0.0) * (0.84 + 0.07 * ((j * 5 + k * 3) % 5)), 0.01)
+			_part("plaster", q, bs, Vector3(0, 3.18, 0.06), Vector3(1.4, 0.18, 0.18), Color(STONE, 0.0), 0.025)
+		4:                                          # 供水龛
+			if level:
+				_batch.add("plaster", MeshKit.half_disc(0.78, 0.18, 14), Transform3D(bs, q + bs * Vector3(0, 1.75, 0.03)), Color(STONE, 0.0))
+				_part("plaster", q, bs, Vector3(0, 0.95, 0.03), Vector3(1.56, 1.6, 0.18), Color(STONE, 0.0), 0.02)
+				_batch.add("plaster", MeshKit.half_disc(0.6, 0.2, 14), Transform3D(bs, q + bs * Vector3(0, 1.75, 0.035)), _suit.top * 0.9)
+				_part("plaster", q, bs, Vector3(0, 1.3, 0.035), Vector3(1.2, 0.9, 0.2), _suit.top * 0.9)
+				_part("plaster", q, bs, Vector3(0, 0.62, 0.22), Vector3(1.5, 0.22, 0.42), Color(STONE, 0.0), 0.03)
+		5:                                          # 靠墙的长梯和一捆竿子
+			for sx: float in [-0.24, 0.24]:
+				_part("wood", q, bs, Vector3(sx, 1.95, 0.32), Vector3(0.07, 4.0, 0.06), WOOD, 0.008, Basis(Vector3.RIGHT, -0.13))
+			for k in 10:
+				_part("wood", q, bs, Vector3(0, 0.32 + k * 0.37, 0.54 - k * 0.048), Vector3(0.48, 0.05, 0.05), WOOD * 0.9)
+		6:                                          # 晾在墙上的布
+			_strut("wood", q + bs * Vector3(-1.3, 3.3, 0.24), q + bs * Vector3(1.3, 3.3, 0.24), 0.02, WOOD_DARK)
+			for sx: float in [-1.25, 1.25]:
+				_strut("wood", q + bs * Vector3(sx, 3.3, 0.0), q + bs * Vector3(sx, 3.3, 0.28), 0.025, WOOD_DARK)
+			for k in 4:
+				var h := _rng.randf_range(0.7, 1.4)
+				_part("cloth", q, bs, Vector3((k - 1.5) * 0.62, 3.29 - h * 0.5, 0.24), Vector3(0.52, h, 0.015), CLOTH[(k + _rng.randi()) % 5], 0.0, Basis(Vector3.RIGHT, _rng.randf_range(-0.05, 0.05)))
+	_batch.lod = MeshKit.Batch.SOLID
+
+
+## 坡道铺成石阶（走起来仍是坡）；能上的屋顶刷成小楼，边上一圈矮墙
+func _build_heights() -> void:
+	super._build_heights()
+	for r: Array in ramps:
+		var up: Vector2i = SIDE_DIR[r[4]]
+		var bs := Basis(Vector3.UP, SIDE_YAW[r[4]])        # 局部 +z 朝上坡
+		var run: float = (r[3] if up.x == 0 else r[2]) * CELL
+		var wide: float = (r[2] if up.x == 0 else r[3]) * CELL
+		var o := Vector3(r[0] + r[2] * 0.5, 0, r[1] + r[3] * 0.5) * CELL
+		var n := roundi(r[5] / 0.17)
+		for i in n:
+			var h: float = r[5] * (i + 1) / n
+			_part("plaster", o, bs, Vector3(0, h - 0.10, (i + 0.5) * run / n - run * 0.5), Vector3(wide - 0.02, 0.21, run / n + 0.03), Color(STONE * (0.90 + 0.05 * (i * 7 % 4)), 0.0), 0.02)
+	for r: Array in plan.roofs:
+		var high := 2.6
+		var o := Vector3(r[0] + r[2] * 0.5, 0, r[1] + r[3] * 0.5) * CELL
+		var tint: Color = plasters[int(r[0] + r[1]) % plasters.size()]
+		for side in 4:
+			var d: Vector2i = SIDE_DIR[side]
+			var bs := Basis(Vector3.UP, SIDE_YAW[side])
+			var n: int = r[2] if d.x == 0 else r[3]
+			var half: float = (r[3] if d.x == 0 else r[2]) * CELL * 0.5
+			for i in n:
+				var q := o + bs.x * (i + 0.5 - n * 0.5) * CELL + bs.z * half
+				var here := floor_height(q - bs.z * 0.3)
+				if here < high - 0.05:
+					continue                       # 楼梯这一侧
+				_part("plaster", q, bs, Vector3(0, high * 0.5, 0.0), Vector3(CELL, high, 0.04), Color(tint, 0.7))
+				_part("plaster", q, bs, Vector3(0, high + 0.2, 0.1), Vector3(CELL, 0.44, 0.2), Color(tint, 0.5))
+				_part("plaster", q, bs, Vector3(0, high + 0.45, 0.1), Vector3(CELL + 0.04, 0.08, 0.28), Color(STONE, 0.0), 0.02)
+				_prop_col("stone", q + Vector3(0, high + 0.24, 0) + bs.z * 0.1, _abs_size(bs, Vector3(CELL, 0.5, 0.2)))
+				if i == n / 2 and n > 2:
+					_door(q, bs, paints[side % paints.size()])
+				elif n <= 2 or i % 2 == 0:
+					_window(q + Vector3(0, 1.5, 0.0), bs, 0.8, 0.9, paints[side % paints.size()], true)
 
 
 # ───────────────────────── 掩体与摆设 ─────────────────────────

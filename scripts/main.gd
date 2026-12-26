@@ -221,6 +221,11 @@ func _load_with_cover(id: String) -> bool:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_load_map(id)
+	if not map.gi_ready:
+		var m := map
+		await GiLive.bake(m, self, Settings.quality, func(k: float) -> void: _loading.get_node("L").text = title.replace("正在搭建镇子 …", "正在布置光照 %d%%" % int(k * 100)))
+		if m != map:
+			return false
 	if Web.on:
 		await _warm()
 	await get_tree().physics_frame

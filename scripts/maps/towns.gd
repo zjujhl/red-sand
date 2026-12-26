@@ -5,7 +5,7 @@ extends RefCounted
 
 ## pack 是网页版要下载哪张手工图的素材包
 const LOOKS := {
-	sand = {name = "沙漠", pack = "town", script = "res://scripts/maps/gen.gd"},
+	sand = {name = "沙漠", pack = "town", script = "res://scripts/maps/gen.gd", suits = ["泥灰老墙", "白墙蓝窗", "土坯寨子", "玫瑰墙", "红砖坊", "彩墙"]},
 }
 const TIMES := {noon = "正午", dusk = "黄昏", dawn = "清晨"}
 const STYLES := ["窄巷老城", "一条长街", "大集市", "高低错落"]
@@ -59,6 +59,19 @@ static func time_of(id: String) -> String:
 	return TIMES.keys()[(seed_of(id) / 4 + LOOKS.keys().find(look_of(id))) % TIMES.size()]
 
 
+## 一身打扮的编号，见各外观脚本的 SUITS
+static func suit_of(id: String) -> int:
+	var s := seed_of(id)
+	return (s * 7 + s / 13) % LOOKS[look_of(id)].suits.size()
+
+
+## 正中的地标，见 Landmarks
+static func mark_of(id: String) -> String:
+	var l: Array = Landmarks.FOR[look_of(id)]
+	var s := seed_of(id)
+	return l[(s * 3 + s / 7) % l.size()]
+
+
 ## “沙漠黄昏”
 static func look_name(id: String) -> String:
 	return LOOKS[look_of(id)].name + TIMES[time_of(id)]
@@ -66,7 +79,7 @@ static func look_name(id: String) -> String:
 
 ## 一句话说明长什么样
 static func note(id: String) -> String:
-	return "%s，%s" % [look_name(id), STYLES[seed_of(id) % STYLES.size()]]
+	return "%s，%s，%s，抬头能看见%s" % [look_name(id), LOOKS[look_of(id)].suits[suit_of(id)], STYLES[seed_of(id) % STYLES.size()], Landmarks.NAMES[mark_of(id)]]
 
 
 # ───────────────────────── 布局搬进地图 ─────────────────────────
@@ -90,12 +103,12 @@ static func fit(m: GameMap, p: TownPlan) -> void:
 	m.start_pts = p.starts
 	m.buttresses = []
 	m.weak_pts = [[], [], []]
-	m.areas = _areas(p)
-	m.signs = _signs(p)
+	m.areas = _areas(p, m.map_id)
+	m.signs = _signs(p, m.areas)
 
 
 ## 给每处起名字：不影响布局，所以另用一串随机数
-static func _areas(p: TownPlan) -> Array:
+static func _areas(p: TownPlan, id: String) -> Array:
 	var g := RandomNumberGenerator.new()
 	g.seed = p.turn * 100 + p.carve.size() + p.covers.size() * 1000
 	var used := {}
@@ -122,6 +135,17 @@ static func _areas(p: TownPlan) -> Array:
 			n = "%s 点·%s" % [y[6].to_upper(), n]
 		out.append([n, y[0], y[1], y[2], y[3]])
 	var way := {}
+	if p.tower:                                 # 离地标最近的街跟着它叫
+		var mark: String = Landmarks.NAMES[mark_of(id)]
+		var best := 9999
+		var on := []
+		for r: Array in p.roads:
+			var d := absi(2 * r[0] + r[2] - 2 * p.tower[0] - p.tower[2]) + absi(2 * r[1] + r[3] - 2 * p.tower[1] - p.tower[3])
+			if d < best:
+				best = d
+				on = r
+		if on:
+			way[on[4]] = mark + ("街" if on[5] > 2 else "巷")
 	for r: Array in p.roads:
 		if not way.has(r[4]):
 			way[r[4]] = one.call(STREETS if r[5] > 2 else ALLEYS)
@@ -131,9 +155,19 @@ static func _areas(p: TownPlan) -> Array:
 	return out
 
 
-## 包点墙上和地上的大字
-static func _signs(p: TownPlan) -> Array:
+## 包点墙上和地上的大字，屋门上的招牌
+static func _signs(p: TownPlan, areas: Array) -> Array:
 	var out := []
+	for d: Array in p.doors:
+		var h: Array = p.halls[d[4]]
+		var o := Vector2i(int(d[0] >= h[0] + h[2]) - int(d[0] < h[0]), int(d[1] >= h[1] + h[3]) - int(d[1] < h[1]))      # 门开向哪边
+		var name_ := ""
+		for a: Array in areas:
+			if a[1] == h[0] and a[2] == h[1]:
+				name_ = a[0]
+				break
+		if o.x * o.y == 0 and p.open_at(d[0] + o.x, d[1] + o.y):
+			out.append([name_, Vector3(d[0] + 0.5 + o.x * 0.5, 0, d[1] + 0.5 + o.y * 0.5) * 2.0 + Vector3.UP * 3.95, atan2(o.x, o.y), 0.75, Color(0.16, 0.12, 0.10), false])
 	for y: Array in p.yards:
 		var i := ["a", "b"].find(y[6])
 		if i < 0:

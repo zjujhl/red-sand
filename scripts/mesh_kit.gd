@@ -173,6 +173,29 @@ static func arch(span: float, rise: float, depth: float, sides := 16) -> ArrayMe
 	return m
 
 
+## 旋转体：profile 为 (半径, 高度)，自下而上；法线沿断面平滑。穹顶、尖顶、水罐都用它。
+static func lathe(profile: PackedVector2Array, sides := 20) -> ArrayMesh:
+	var key := "l%s|%d" % [profile, sides]
+	if _mesh_cache.has(key):
+		return _mesh_cache[key]
+	var ns := PackedVector2Array()
+	for i in profile.size():
+		var t := profile[mini(i + 1, profile.size() - 1)] - profile[maxi(i - 1, 0)]
+		ns.append(Vector2(t.y, -t.x).normalized())
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	for i in profile.size() - 1:
+		for j in sides:
+			for k: Vector2i in [Vector2i(0, 0), Vector2i(1, 1), Vector2i(0, 1), Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1)]:
+				var a := TAU * (j + k.y) / sides
+				var d := Vector3(cos(a), 0, sin(a))
+				verts.append(d * profile[i + k.x].x + Vector3.UP * profile[i + k.x].y)
+				norms.append((d * ns[i + k.x].x + Vector3.UP * ns[i + k.x].y).normalized())
+	var m := _commit(verts, norms)
+	_mesh_cache[key] = m
+	return m
+
+
 ## 凸多边形扇形三角化；按 Godot 约定（正面顺时针）自动校正绕序。
 static func _poly(verts: PackedVector3Array, norms: PackedVector3Array, p: PackedVector3Array, n: Vector3) -> void:
 	var area := Vector3.ZERO

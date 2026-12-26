@@ -86,6 +86,8 @@
 | town.jpg | kloofendal_48d_partly_cloudy_puresky | Greg Zaal（拍摄）、Jarod Guest（天空处理） | https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | CC0 |
 | port.jpg | kloofendal_overcast_puresky | Greg Zaal | https://polyhaven.com/a/kloofendal_overcast_puresky | CC0 |
 | frost.jpg | qwantani_sunset_puresky | Greg Zaal、Jarod Guest | https://polyhaven.com/a/qwantani_sunset_puresky | CC0 |
+| dusk.jpg | evening_road_01_puresky | Sergej Majboroda（拍摄）、Jarod Guest（天空处理） | https://polyhaven.com/a/evening_road_01_puresky | CC0 |
+| dawn.jpg | rocky_ridge_puresky | Greg Zaal（拍摄）、Jarod Guest（天空处理） | https://polyhaven.com/a/rocky_ridge_puresky | CC0 |
 
 ## 自制数据
 

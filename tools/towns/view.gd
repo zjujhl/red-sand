@@ -1,6 +1,6 @@
 extends Node3D
 ## 给几座镇子拍照：人眼高度几张、屋里一张、俯视一张
-##   godot --path . res://tools/towns/view.tscn -- out=目录 ids=g1-258-sand,g1-30-sand [n=3] [top] [hall]
+##   godot --path . res://tools/towns/view.tscn -- out=目录 ids=g1-258-sand,g1-30-sand [n=3] [top] [hall] [mark]（mark 是从街上看地标）
 var cam := Camera3D.new()
 
 
@@ -16,6 +16,9 @@ func _ready() -> void:
 		var m := GameMap.create(id)
 		add_child(m)
 		m.build(2)
+		var t := Time.get_ticks_msec()
+		await GiLive.bake(m, self, 2)
+		print("算光 ", Time.get_ticks_msec() - t, " 毫秒")
 		print(id, " ", Towns.title(id), " ", Towns.note(id))
 		cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 		cam.fov = 75
@@ -25,6 +28,18 @@ func _ready() -> void:
 		if a.has("hall") and not m.plan.halls.is_empty():
 			var h: Array = m.plan.halls[0]
 			await _shot(Vector3(h[0] * 2 + 0.6, 1.65, h[1] * 2 + 0.6), Vector3((h[0] + h[2]) * 2, 1.0, (h[1] + h[3]) * 2), "%s/%s_hall.png" % [a.out, id])
+		if a.has("mark") and m.plan.tower:
+			var q: Array = m.plan.tower
+			var o := Vector3(q[0] * 2 + q[2], 13.0, q[1] * 2 + q[3])
+			var best := Vector3.ZERO
+			for z in m.gh:
+				for x in m.gw:
+					var p := Vector3(x * 2 + 1, 1.65, z * 2 + 1)
+					if m.is_floor(x, z) and not m.is_roofed(x, z) and m.floor_height(p) < 0.1 and absf(p.distance_to(o) - 30.0) < absf(best.distance_to(o) - 30.0):
+						var h := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(p, p.move_toward(o, p.distance_to(o) - 7.0), 1))
+						if h.is_empty():
+							best = p
+			await _shot(best, Vector3(o.x, 6.5, o.z), "%s/%s_mark.png" % [a.out, id])
 		if a.has("top"):
 			m.show_all()
 			m.environment.fog_enabled = false
