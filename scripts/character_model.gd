@@ -11,6 +11,7 @@ var mesh: MeshInstance3D
 var gun_mount := Node3D.new()
 var gun: WeaponModel
 var pack_bomb: WeaponModel
+var kit: FoeKit                  # 特殊敌人身上的东西
 var _body: Node3D
 var _phase := 0.0
 var _move_yaw := 0.0
@@ -45,6 +46,15 @@ func build(team: int, variant: int) -> void:
 	pack_bomb.visible = false
 	_body.add_child(pack_bomb)
 
+func wear(what: String) -> void:
+	if kit:
+		kit.queue_free()
+		kit = null
+	if what != "":
+		kit = FoeKit.new()
+		_body.add_child(kit)
+		kit.setup(what)
+
 func set_weapon(id: String) -> void:
 	if gun:
 		gun.queue_free()
@@ -70,6 +80,8 @@ func muzzle_world() -> Vector3:
 	return gun.global_transform * gun.muzzle if gun else global_position
 
 func revive() -> void:
+	if kit:
+		kit.pick_up()
 	transform = Transform3D.IDENTITY
 	if gun:
 		gun.visible = true
@@ -207,6 +219,8 @@ func animate(c: Character, dt: float) -> void:
 		for i in 2:
 			var q := 1.0 if i == 0 else -1.0
 			rig.arm(i, _shoulder(i), hip + rc * Vector3(q * 0.045, 0.10 + q * 0.02, 0.235), rig.hand_turn(i, rc * Vector3(-q * 0.7, -0.7, 0.05), rc * Vector3(0, 0, 1)), rc * Vector3(q * 0.9, -0.2, 0.7))
+	if kit:
+		kit.follow(rig, c, dt)
 	pack_bomb.visible = c.has_bomb and c.cur != "bomb"
 	if pack_bomb.visible:
 		var sx := rig.pose[rig.ix["spine_03"]].origin
@@ -228,6 +242,8 @@ func die(dir: Vector3, yaw: float) -> void:
 	if gun:
 		gun.visible = false
 	pack_bomb.visible = false
+	if kit:
+		kit.drop()
 	for k in 2:
 		rig.fingers(k, HumanRig.FLAT[0], HumanRig.FLAT[1])
 

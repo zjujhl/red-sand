@@ -4,7 +4,7 @@ extends Node
 
 const KEEP := 48                # 保留的历史帧数
 const CHAR_SIZE := 38
-const NOW := ["fx", "snd", "flinch", "kill", "shake"]    # 自己造成的这些结果立刻播放，不等插值延迟
+const NOW := ["fx", "snd", "flinch", "block", "kill", "shake"]    # 自己造成的这些结果立刻播放，不等插值延迟
 
 var game: Game
 var live := {}                  # 已进场的玩家 peer -> true
@@ -35,7 +35,7 @@ func on_spawn(c: Character) -> void:
 	_poses.erase(c.cid)
 
 func char_info(c: Character) -> Array:
-	return ["char", c.cid, game.group(c), c.team, c.bot_index, c.display_name, c.is_player, c.peer]
+	return ["char", c.cid, game.group(c), c.team, c.bot_index, c.display_name, c.is_player, c.peer, c.special]
 
 func score_info(c: Character) -> Array:
 	return ["sc", c.cid, c.kills, c.deaths, c.assists, c.mvps, c.money, c.rec.dmg, c.rec.shots, c.rec.hits, c.ping]

@@ -158,6 +158,7 @@ func _physics_process(dt: float) -> void:
 	_tick += 1
 	if xs:
 		xs.tick(dt)
+		xs.draw_lasers()
 
 func _header(h: Dictionary) -> void:
 	if h.state != state:
@@ -378,6 +379,8 @@ func _event(e: Array) -> void:
 				chars[e[1]].model.on_fire()
 		"reload":
 			chars[e[1]].model.play_reload(e[2])
+		"block":
+			chars[e[1]].model.on_block(e[2])
 		"flinch":
 			chars[e[1]].model.on_hurt()
 		"hurt":
@@ -483,6 +486,7 @@ func _on_char(e: Array) -> void:
 	c.display_name = e[5]
 	c.is_player = e[6]
 	c.peer = e[7]
+	c.set_special(e[8])
 
 # ---------- 请求 ----------
 

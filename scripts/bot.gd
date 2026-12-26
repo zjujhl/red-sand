@@ -160,6 +160,9 @@ func think(dt: float) -> void:
 		_blinded(dt)
 		_flee_fire()
 		return
+	if c.special != "" and game.foes.think(self, dt):
+		_flee_fire()
+		return
 	late = brain.catch_up(c) if game.exped else Vector3.INF
 	if not job.is_empty() and target == null:
 		_do_nade(dt)
@@ -219,7 +222,7 @@ func _perceive(step: float) -> void:
 			if vis[e] >= react * (0.45 if game.clock - last_seen_t < 3.0 else (0.75 if cosd > 0.96 else 1.0)):
 				brain.report(e, c)
 				game.mark_spotted(e)
-				var s := d - (14.0 if e == target else 0.0) - (8.0 if e.defuse_t > 0.0 or e.plant_t > 0.0 else 0.0)
+				var s := d - (14.0 if e == target else 0.0) - (8.0 if e.defuse_t > 0.0 or e.plant_t > 0.0 else (12.0 if e.special == "radio" else 0.0))
 				if s < bs:
 					bs = s
 					best = e
@@ -285,6 +288,8 @@ func _fight(dt: float) -> void:
 		p = e.head_pos()
 	if c.cur == "n96":
 		p = e.chest_pos()
+	elif e.special == "shield" and e.shield_hit(c.eye(), e.chest_pos()) != Vector3.INF:       # 盾挡着：打下面露出来的脚
+		p = e.global_position + Vector3.UP * 0.17
 	p += e.velocity * 0.03
 	# 误差已含在瞄准里，这里取不含误差的偏差决定是否开火
 	var off := _aim_at(p, dt, AIM_K[lvl], RECOIL[lvl])

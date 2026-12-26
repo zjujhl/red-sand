@@ -26,7 +26,7 @@ func _place(p: Vector3) -> String:
 func _brief() -> void:
 	if team == 1:
 		var c := _talker()
-		_later(c, "brief", {"raid": "头目不在 A 就在 B，你说先看哪边", "hold": "守住这里，各自找好位置", "bomb": "包在 %s 点，拆完马上走" % "AB"[eg.zone], "ambush": "去路上等着，等你开第一枪", "loot": "三箱东西，拿一箱就能走", "rescue": "人关在 %s 点，悄悄靠过去" % "AB"[eg.zone], "hq": "最后一仗，先找到指挥官"}[eg.kind], 1.5, 5.0)
+		_later(c, "brief", {"raid": "头目不在 A 就在 B，你说先看哪边", "hold": "守住这里，各自找好位置", "bomb": "包在 %s 点，拆完马上走" % "AB"[eg.zone], "ambush": "去路上等着，等你开第一枪", "loot": "三箱东西，拿一箱就能走", "rescue": "人关在 %s 点，悄悄靠过去" % "AB"[eg.zone], "hq": "最后一仗，先找到" + Expedition.BOSSES[eg.run.boss].name}[eg.kind], 1.5, 5.0)
 
 ## 小队的机器人是不是该忍着不开枪：有真人带队、还没暴露、没人叫过自由行动
 func hushed_up(c: Character) -> bool:
@@ -94,6 +94,7 @@ func tick(dt: float) -> void:
 func report(e: Character, by: Character = null) -> void:
 	super(e, by)
 	if team == 1:
+		eg.foes.seen(e, by)
 		if e == eg.chief and not eg.chief_known:
 			eg.chief_known = true
 			_later(by if by and not by.is_player else _talker(), "chief", "看到%s了，在%s" % [eg.chief.display_name, _place(e.global_position)], 0.2, 30.0)

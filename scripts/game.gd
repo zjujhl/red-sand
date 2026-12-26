@@ -56,6 +56,7 @@ var mirror := false            # 联机加入者：规则由房主计算，这�
 var intro := false             # 新手试玩：短局、简单机器人，不计入生涯
 var exped := false             # 小队远征，见 ExpGame
 var xs: ExpState               # 远征的现状，联机时每台机器都有
+var foes: ExpFoes              # 远征的特殊敌人，只有房主有
 var net := false               # 联机对局：不能暂停，玩家用自己的名字
 var fill := true               # 空位由机器人补上
 var _uid := 0
@@ -966,6 +967,7 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 	var walls := 0
 	var final := from + dir * 140.0
 	var hit_chars := []
+	var blocked := false
 	for seg in 4:
 		var far := start + dir * (140.0 - traveled)
 		var h := _world_ray(start, far)
@@ -981,6 +983,12 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 		for r: Dictionary in hits:
 			var c: Character = r.c
 			hit_chars.append(c)
+			var up := c.shield_hit(start, end, _seen(c, sh)) if c.special == "shield" and id != "n96" else Vector3.INF
+			if up != Vector3.INF:                  # 打在盾上：子弹到此为止。N96 打得穿
+				_shield_feedback(c, up, dir)
+				final = up
+				blocked = true
+				break
 			var dist: float = traveled + start.distance_to(r.pos)
 			var dd: float = dmg * pow(w.range, dist / 12.7) * [4.0, 1.0, 1.25, 0.75][r.group]
 			stats.hits += 1
@@ -995,7 +1003,7 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 			_hit_feedback(sh, c, r, dir)
 			damage(c, sh, int(dd), id, r.group, dir, walls > 0)
 			dmg *= 0.55
-		if h.is_empty():
+		if h.is_empty() or blocked:
 			break
 		final = end
 		var mat := str(h.collider.get_meta("mat", "stone"))
@@ -1067,6 +1075,17 @@ func _hit_feedback(_sh: Character, c: Character, r: Dictionary, dir: Vector3) ->
 		Sfx.at("hit_flesh", r.pos, 24.0, -4.0)
 	Net.skip = sk
 
+func _shield_feedback(c: Character, at: Vector3, dir: Vector3) -> void:
+	var sk := Net.unskip()
+	c.model.on_block(dir)
+	if Net.host:
+		Net.host.ev(["block", c.cid, dir])
+	_fx("shield_spark", [at, dir])
+	Sfx.at("shield_hit%d" % randi_range(1, 3), at, 60.0, 0.0, 0.08)
+	if c.controller:
+		c.controller.noise_t = clock
+	Net.skip = sk
+
 func knife_attack(c: Character, heavy: bool) -> void:
 	if mirror:                 # 是否砍中由房主决定，结果随后就到
 		return
@@ -1092,6 +1111,10 @@ func knife_attack(c: Character, heavy: bool) -> void:
 		var facing := Basis(Vector3.UP, best.yaw) * Vector3.FORWARD
 		var to := (best.global_position - c.global_position).normalized()
 		var behind := facing.dot(to) > 0.6
+		if best.shield_up() and facing.dot(to) < -0.45:       # 刀砍在盾上
+			_shield_feedback(best, best.chest_pos() - to * 0.45, to)
+			Net.skip = sk
+			return
 		var dmg := (180 if behind else 65) if heavy else (90 if behind else 40)
 		Sfx.at("knife_hit", best.chest_pos(), 20.0)
 		_fx("blood", [best.chest_pos(), to, 0.8])

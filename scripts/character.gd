@@ -72,6 +72,7 @@ var shots := 0.0
 var spread_acc := 0.0
 var recoil := Vector2.ZERO        # 度，子弹偏移
 var bound := false                # 远征：被俘的人，双方都当他不在场
+var special := ""                 # 远征的特殊敌人：radio / hunter / shield / tu / ying
 var haste := 1.0                  # 移动加快（远征）
 var tag := 1.0                    # 中弹减速
 var blind_t := 0.0
@@ -121,6 +122,13 @@ func set_team(t: int) -> void:
 	model = CharacterModel.new()
 	add_child(model)
 	model.build(team, bot_index)
+	if special != "":
+		model.wear(special)
+
+func set_special(s: String) -> void:
+	if s != special:
+		special = s
+		model.wear(s)
 
 func is_local() -> bool:
 	return game.player == self
@@ -697,6 +705,30 @@ func die(dir: Vector3) -> void:
 	model.die(dir, yaw)
 
 # ---------- 命中判定（解析几何，不依赖物理帧） ----------
+
+const SHIELD_Y := Vector2(0.42, 1.86)      # 盾遮住的高度，站着时；下面露出脚
+const SHIELD_Z := 0.46
+
+## 盾举着没有：换子弹、被闪到时放下
+func shield_up() -> bool:
+	return special == "shield" and alive and blind_t <= 0.5 and reload_t <= 0.0 and model._reload <= 0.0
+
+## 子弹 a→b 打在盾上的位置，没打在盾上为 INF。盾就是身前竖着的一块板，和看到的一样
+func shield_hit(a: Vector3, b: Vector3, pose := []) -> Vector3:
+	if not shield_up():
+		return Vector3.INF
+	if pose.is_empty():
+		pose = [global_position, yaw, pitch, crouch]
+	var x := Transform3D(Basis(Vector3.UP, pose[1]), pose[0]).affine_inverse()
+	var p := x * a
+	var q := x * b
+	if p.z >= -SHIELD_Z or q.z <= -SHIELD_Z:         # 从背后来的，或者够不着
+		return Vector3.INF
+	var h := p.lerp(q, (-SHIELD_Z - p.z) / (q.z - p.z))
+	var lo := lerpf(SHIELD_Y.x, 0.08, pose[3])
+	if absf(h.x + 0.02) > FoeKit.SHIELD_W * 0.5 or h.y < lo or h.y > lo + SHIELD_Y.y - SHIELD_Y.x:
+		return Vector3.INF
+	return x.affine_inverse() * h
 
 ## 返回 {t, group} 或空。group: 0 头 1 胸 2 腹 3 腿。pose 为 [位置, yaw, pitch, crouch]，默认取当前姿势
 func ray_hit(a: Vector3, b: Vector3, pose := []) -> Dictionary:

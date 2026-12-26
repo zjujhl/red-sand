@@ -46,6 +46,7 @@ const LAST_CALL := 60.0
 var cap := 0.0                   # 死守：敌人占住据点多久
 var downed: Array = []           # 还能救回来的人 {c, mem, pos, yaw, t, k, info, gear}
 var gear: ExpGear                # 主动道具
+var start := Vector3.ZERO        # 小队从哪进来
 var job: ExpJobs                 # 伏击、搜刮、营救、指挥部
 var things: Array = []           # 摆在地上、大家都看得见的东西 [种类, 位置, 朝向, 状态]
 var loud_t := -99.0              # 小队最近一次暴露自己的时刻
@@ -94,6 +95,7 @@ func _begin_run(r: Expedition, party: Array) -> void:
 	intel = r.now.intel
 	gear = ExpGear.new(self)
 	job = ExpJobs.new(self)
+	foes = ExpFoes.new(self)
 	brain = [ExpBrain.new(), ExpBrain.new()]
 	for t in 2:
 		brain[t].game = self
@@ -148,8 +150,9 @@ func _begin_run(r: Expedition, party: Array) -> void:
 			_setup_bomb()
 		_:
 			job.setup()
+	foes.setup()
 	if intel == "snipe":                     # 几名敌人换成狙击枪，守得远远的
-		var l := team_chars(0).filter(func(c: Character) -> bool: return c != chief and brain[0].jobs[c].k == ("patrol" if kind == "ambush" else "guard"))
+		var l := team_chars(0).filter(func(c: Character) -> bool: return c != chief and c.special == "" and brain[0].jobs[c].k == ("patrol" if kind == "ambush" else "guard"))
 		for c in l.slice(0, _n(2)):
 			_snipe(c)
 	for c in team_chars(1):
@@ -249,22 +252,69 @@ func _gear(c: Character, gun: String, nades: Array) -> void:
 	c.helmet = true
 
 func _place_squad() -> void:
-	var sp: Array[Vector3] = map.spawns(0)
+	var sp: Array = []
 	var y := map.spawn_yaw(0)
 	if kind == "hold":
 		sp = map.plant_spots(zone)
 		sp.append_array(map.spawns(1))
+	else:
+		var l := ways_in().filter(func(p: Vector3) -> bool: return _way(p, point) > 24.0 and (kind != "ambush" or _way(p, map.spawns(1)[0]) > 45.0))
+		sp = _around(l.pick_random() if not l.is_empty() else map.spawns(0)[0])
+		var seg := NavigationServer3D.map_get_path(get_world_3d().navigation_map, sp[0], point, true)
+		var to: Vector3 = (seg[mini(1, seg.size() - 1)] if seg.size() > 1 else point) - sp[0]
+		if to.length() > 0.5:
+			y = atan2(-to.x, -to.z)
+	start = sp[0]
 	var i := 0
 	for c in team_chars(1, false):
 		c.spawn(sp[i % sp.size()], y)
 		i += 1
+
+## 小队能从哪几处进来：离两个包点都不近，守军站的地方看不见，彼此隔得远。第一处总是原来的出发点
+static var _ins := {}
+func ways_in() -> Array:
+	if _ins.has(map_id):
+		return _ins[map_id]
+	var posts := map.hold_spots(0) + map.hold_spots(1) + map.hold_spots(2)
+	var out: Array = [floor_at(map.spawns(0)[0])]
+	var l := []
+	for p in dm_points:
+		if posts.any(func(s: Dictionary) -> bool: return s.pos.distance_to(p) < 20.0 or s.pos.distance_to(p) < 50.0 and _clear(p + Vector3.UP * 1.6, s.pos + Vector3.UP * 1.5)):
+			continue
+		if minf(_way(p, map.site_center(0)), _way(p, map.site_center(1))) < 26.0 or _around(p).size() < 5:
+			continue
+		l.append(p)
+	while out.size() < 3 and not l.is_empty():
+		var far := func(p: Vector3) -> float: return out.map(func(o: Vector3) -> float: return _way(p, o)).min()
+		var best: Vector3 = l[0]
+		for p: Vector3 in l:
+			if far.call(p) > far.call(best):
+				best = p
+		if far.call(best) < 25.0:
+			break
+		out.append(best)
+		l.erase(best)
+	_ins[map_id] = out
+	return out
+
+## 一处周围站得下五个人的位置
+func _around(p: Vector3) -> Array:
+	var out := [p]
+	var nav := get_world_3d().navigation_map
+	for r: float in [1.3, 2.2]:
+		for i in 8:
+			var q := NavigationServer3D.map_get_closest_point(nav, p + Vector3(cos(i * TAU / 8), 0, sin(i * TAU / 8)) * r)
+			q.y = map.floor_height(q)
+			if out.size() < 6 and absf(q.y - p.y) < 0.6 and _clear(p + Vector3.UP, q + Vector3.UP) and out.all(func(o: Vector3) -> bool: return o.distance_to(q) > 1.0):
+				out.append(q)
+	return out
 
 ## 数量按难度增减
 func _n(x: float) -> int:
 	return maxi(1, roundi((x + (1 if intel == "crowd" and x >= 2.0 else 0)) * [0.75, 1.0, 1.0][difficulty] * [1.0, 1.0, 1.0, 1.15, 1.3][clampi(run.humans, 0, 4)]))
 
 func _setup_raid() -> void:
-	var from: Vector3 = map.spawns(0)[0]
+	var from := start
 	var spots := map.hold_spots(zone)
 	# 头目躲在深处：离得远，而且别处很难远远看见他
 	var hide := {}
@@ -295,7 +345,7 @@ func _setup_bomb() -> void:
 ## 撤离点：离这些地方都别太近
 func set_exit(from: Array) -> void:
 	var near := func(e: Vector3) -> float: return from.map(func(p: Vector3) -> float: return _way(p, e)).min()
-	var ends := [map.spawns(0)[0], map.spawns(1)[0]]
+	var ends := ways_in() + [map.spawns(1)[0]]
 	var ok := ends.filter(func(e: Vector3) -> bool: return near.call(e) >= 30.0)
 	exit_pos = ok.pick_random() if not ok.is_empty() else (ends[0] if near.call(ends[0]) > near.call(ends[1]) else ends[1])
 
@@ -425,6 +475,7 @@ func _foe(pos: Vector3, todo: Dictionary, tier := -1) -> Character:
 		c.display_name = names.pop_back()
 		c.visible = true
 		c.process_mode = Node.PROCESS_MODE_INHERIT
+		c.set_special("")
 		c.reset_gear()
 		var r := randf() + run.heat() * 0.05 + (difficulty - 1) * 0.1
 		if tier >= 2 or r > 0.62:
@@ -530,6 +581,7 @@ func _physics_process(dt: float) -> void:
 	xs.pull(self)
 	xs.draw_rings()
 	xs.draw_things()
+	xs.draw_lasers()
 	if _tick % 8 == 0:
 		xs.sync()
 
@@ -544,6 +596,7 @@ func _live(dt: float) -> void:
 	if state != State.LIVE:
 		return
 	gear.tick(dt)
+	foes.tick(dt)
 	if alarm >= 0.0:
 		alarm += dt
 	if _queue > 0:
@@ -597,7 +650,7 @@ func _raid(dt: float) -> void:
 
 ## 被发现之后，隔一阵来一批增援
 func trickle(dt: float, gap: float, n: float) -> void:
-	if alarm < 0.0:
+	if alarm < 0.0 or foes.had_radio:         # 有通讯兵的关，增援全靠他喊
 		return
 	_more -= dt
 	if _more <= 0.0:
@@ -659,11 +712,15 @@ func _hold_tick(dt: float) -> void:
 
 func _send(n: int) -> void:
 	var spots: Array = map.plant_spots(zone)
+	var came := []
 	for i in n:
 		var from: Vector3 = doors[i % doors.size()]
 		var via := [ways[i % doors.size()]]
 		var a := randf() * TAU
-		_foe(from + Vector3(cos(a), 0, sin(a)) * (0.6 + i * 0.25), {k = "rush", pos = spots[i % spots.size()], via = via})
+		var c := _foe(from + Vector3(cos(a), 0, sin(a)) * (0.6 + i * 0.25), {k = "rush", pos = spots[i % spots.size()], via = via})
+		if c:
+			came.append(c)
+	foes.wave(came, wave)
 	raise_alarm(point)
 
 func _leave(dt: float) -> void:
@@ -679,7 +736,7 @@ func pull_out(dt: float, gap: float, n: float) -> void:
 	if _more <= 0.0 and time_left > 6.0:
 		_more = gap * (0.7 if intel == "fast" else 1.0)
 		if alive_foes() < 9:
-			_queue += _n(n)
+			_queue += _n(n * (0.5 if kind == "hq" and "chase" in run.cuts else 1.0))
 	leaving = _enough()
 	if leaving:
 		exit_t -= dt
@@ -723,7 +780,8 @@ func _finish(w: bool, reason: String) -> void:
 	state = State.POST
 	time_left = 4.5
 	for d: Dictionary in downed:
-		if w:                    # 打赢了，倒下的人也能抬回来
+		if w:                    # 打赢了，倒下的人也能抬回来，只是下一关带着伤
+			d.mem.saved = true
 			continue
 		_gone(d.mem, d.info)
 	downed.clear()
@@ -793,7 +851,10 @@ func _kill(v: Character, a: Character, id: String, head: bool, wallbang: bool, d
 
 ## 这名队员真的没了
 func _gone(m: Dictionary, info: Dictionary) -> void:
-	if m.is_empty() or not m.alive or is_same(m, run.captain) and not net:       # 单机的队长每关都会回来
+	if is_same(m, run.captain) and not net:       # 单机的队长每关都会回来，但也得带着伤
+		m.saved = true
+		return
+	if m.is_empty() or not m.alive:
 		return
 	m.alive = false
 	m.died = info.duplicate()
@@ -927,6 +988,9 @@ func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vec
 		dmg = maxi(1, roundi(dmg * TOUGH[difficulty] * (0.78 + 0.07 * minf(run.stage, 4.0)) * (0.8 if run.has("armor") else 1.0) * (0.7 if c_is_freed(v) else 1.0)))
 	if v.team == 1 and a and a.team == 0:
 		loud_t = clock
+	if v.special != "":
+		dmg = maxi(1, roundi(dmg * foes.scale(v, id, dir)))
+		foes.hurt(v)
 	super(v, a, dmg, id, grp, dir, wallbang)
 
 # ---------- 声音、强化、指令 ----------
