@@ -257,6 +257,13 @@ func voices() -> void:
 	g.clock = 12.0
 	ok(not Voice.say(cs[0], "down") and Voice.say(cs[2], "boss_tu"), "一个人四秒内只说一句")
 	g.clock = 13.0
+	cs[4].display_name = "青松"
+	ok(not Voice.mate(cs[4], "kill", "解决了") and not Voice.mate(cs[4], "没有这句"), "有人在喊时队员让一让")
+	g.clock = 13.9
+	cs[3].is_player = true
+	ok(Voice.mate(cs[4], "kill", "解决了") and not Voice.mate(cs[3], "down"), "队员报一声，真人不替他开口")
+	cs[3].is_player = false
+	g.clock = 17.0
 	ok(Voice.say(cs[3], "boss_tu") and not Voice.say(cs[4], "没有这句"), "首领的话不受同句间隔限制")
 	# 音量与枪声、脚步相称；关掉就没有
 	var lv := {}

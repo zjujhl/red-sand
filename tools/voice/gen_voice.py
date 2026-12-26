@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""敌人喊话的录音：用开源语音合成 Kokoro（中文 v1.1，Apache-2.0）念出来，再处理成喊叫的声音。
+"""敌人与队员喊话的录音：用开源语音合成 Kokoro（中文 v1.1，Apache-2.0）念出来，再处理成喊叫的声音。
 
     pip install sherpa-onnx numpy          # 另需 ffmpeg
     下载 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2 并解压
@@ -31,7 +31,7 @@ LINES = {
 	"boss_tu": ((4,), ["过来啊！", "就凭你们？", "我还没倒下！", "都给我上！"]),
 	"boss_ying": ((5,), ["别动。", "换个地方。", "你跑不掉。"]),
 	"m_brief": (MATES, ["准备好了，走吧。"]),
-	"m_see": (MATES, ["前面有敌人！"]),
+	"m_see": (MATES, ["前面有敌人！", "发现敌人！", "那边有人！"]),
 	"m_chief": (MATES, ["看到目标了！"]),
 	"m_kill": (MATES, ["放倒一个。", "解决了。", "倒了一个。"]),
 	"m_down": (MATES, ["我倒了！"]),
