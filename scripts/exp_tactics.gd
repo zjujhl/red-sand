@@ -237,7 +237,7 @@ func _run(b: Bot, s: Dictionary, at: Vector3, dt: float) -> bool:
 
 func _to_hide(b: Bot, s: Dictionary) -> void:
 	s.m = "hide"
-	s.t = g.clock + b.rng.randf_range(0.5, 1.1)
+	s.t = g.clock + b.rng.randf_range(0.35, 0.9)
 	s.since = g.clock
 
 func _hide(b: Bot, s: Dictionary, at: Vector3, dt: float) -> bool:
@@ -260,10 +260,10 @@ func _hide(b: Bot, s: Dictionary, at: Vector3, dt: float) -> bool:
 		s.wait = g.clock + 2.0
 		return false
 	# 别人在压着就多躲一会儿；没人开火了就轮到自己
-	if g.clock > s.t and (count("peek") < 2 or g.clock - s.since > 1.8):
+	if g.clock > s.t and (count("peek") < 2 or g.clock - s.since > 1.4):
 		s.m = "peek"
 		s.n += 1
-		s.t = g.clock + b.rng.randf_range(1.4, 2.6)
+		s.t = g.clock + b.rng.randf_range(1.8, 3.2)
 		s.met = false
 	return true
 
@@ -271,7 +271,7 @@ func _peek(b: Bot, s: Dictionary, at: Vector3, hit: bool, dt: float) -> bool:
 	var c := b.c
 	if hit and _badly(c, s) and _start_fall(b, s, at):
 		return true
-	if hit and b.rng.randf() < 0.6 or g.clock > s.t or c.inst() and c.inst().ammo == 0:
+	if hit and b.rng.randf() < 0.45 or g.clock > s.t or c.inst() and c.inst().ammo == 0:
 		_to_hide(b, s)
 		return true
 	var there := b._go(s.spot.peek, dt, 0.25)
