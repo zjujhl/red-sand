@@ -268,9 +268,9 @@ func _road_row(cards: Array, picked: Callable, cur := 0) -> Control:
 		var nm := UiKit.label(k.name, 21, UiKit.ACC)
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(nm)
-		top.add_child(UiKit.label(Towns.title(c.map), 18, UiKit.TEXT))
 		if Towns.is_town(c.map):
-			box.add_child(UiKit.label(Towns.note(c.map), 15, UiKit.DIM))
+			top.add_child(UiKit.label(Towns.look_name(c.map), 15, UiKit.DIM))
+		top.add_child(UiKit.label(Towns.title(c.map), 17, UiKit.TEXT))
 		var goal: String = k.goal if c.get("who", "") == "" else "把 %s 救回来" % c.who
 		for l: Array in [[goal, UiKit.TEXT], [("情报：" + tip.name + ("。" + tip.text if cards.size() < 2 else "")) if c.intel != "" else "情报：没有异常", UiKit.BAD if tip.risk else (UiKit.GOOD if c.intel != "" else UiKit.DIM)], ["奖励：" + Expedition.gift_text(c.gifts) if not c.gifts.is_empty() else k.text, UiKit.GOOD if not c.gifts.is_empty() else UiKit.DIM]] + _foe_lines(c):
 			var t := UiKit.label(l[0], 16, l[1])

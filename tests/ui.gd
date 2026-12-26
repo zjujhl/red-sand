@@ -269,12 +269,12 @@ func exped_room() -> void:
 	var m: Menu = main.menu
 	var ids: Array = GameMap.LIST.map(func(q: Dictionary) -> String: return q.id)
 	var was := Settings.map_id
-	ok(Net.set_exped(true) == "" and Net.run.map_id() == Settings.map_id, "房间改成远征")
+	ok(Net.set_exped(true) == "" and Towns.is_town(Net.lobby.map) and Net.run.map_id() == Net.lobby.map, "房间改成远征，第一关是 %s" % Towns.title(Net.lobby.map))
 	Net.set_exped(false)
+	ok(Net.lobby.map == Settings.map_id, "切回对战，还是选好的图")
 	Settings.map_id = ids[(ids.find(was) + 1) % ids.size()]
 	Net.lobby.map = Settings.map_id
 	Net.set_exped(true)
-	ok(Net.run.map_id() == Settings.map_id and Net.lobby.map == Settings.map_id, "换过地图再切到远征，第一关在新的图")
 	for i in 3:
 		Net.lobby.players.append({peer = 20 + i, name = "名字有十二个字的朋友啊" + "甲乙丙"[i], team = 1, ready = i > 0, ping = 120, loaded = false, slot = i + 1})
 	Net.push_lobby()
@@ -303,7 +303,7 @@ func exped_room() -> void:
 	Net.lobby.players.resize(1)
 	Net.lobby.map = was                    # 打到别的图去了
 	Net.end_match()
-	ok(Net.lobby.map == Settings.map_id and Net.run.map_id() == Settings.map_id, "回到房间后，起始地图对得上")
+	ok(Net.lobby.map == Net.run.map_id() and Net.run.stage == 0, "回到房间后，起始地图对得上")
 	Settings.map_id = was
 	Net.lobby.map = was
 	Net.set_exped(false)

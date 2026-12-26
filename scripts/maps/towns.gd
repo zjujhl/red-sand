@@ -59,11 +59,14 @@ static func time_of(id: String) -> String:
 	return TIMES.keys()[(seed_of(id) / 4 + LOOKS.keys().find(look_of(id))) % TIMES.size()]
 
 
+## “沙漠黄昏”
+static func look_name(id: String) -> String:
+	return LOOKS[look_of(id)].name + TIMES[time_of(id)]
+
+
 ## 一句话说明长什么样
 static func note(id: String) -> String:
-	if not is_town(id):
-		return ""
-	return "%s·%s·%s" % [LOOKS[look_of(id)].name, TIMES[time_of(id)], STYLES[seed_of(id) % STYLES.size()]]
+	return "%s，%s" % [look_name(id), STYLES[seed_of(id) % STYLES.size()]]
 
 
 # ───────────────────────── 布局搬进地图 ─────────────────────────
