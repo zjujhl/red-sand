@@ -853,6 +853,66 @@ func set_party() -> void:
 	Net.close()
 
 ## 夜间行动：同一处地方，开手电和关手电；前面 7、17 米各站一个敌人，都打着手电
+func set_town() -> void:
+	Settings.exp_mode = "town"
+	main.menu.exp.show_start()
+	await frames(2)
+	await snap("town_start")
+	await main.start_exp(main.menu.exp.run)
+	var g: ExpGame = main.game
+	await frames(4)
+	await snap("town_brief")
+	g.time_left = 0.0
+	await frames(10)
+	_freeze(g)
+	await snap("town_live")
+	var nt := g.nt
+	nt.twists = []
+	for q: Array in [["radio", 0.0, "arr"], ["armory", 120.0, "dusk"], ["power", 200.0, "late"]]:
+		var s: Dictionary = nt.sites[q[0]]
+		var from := g.dm_points.filter(func(p: Vector3) -> bool: return p.distance_to(s.at) > 9.0 and p.distance_to(s.at) < 17.0 and g._clear(p + Vector3.UP * 1.6, s.at + Vector3.UP * 1.6))
+		if not from.is_empty():
+			g.player.global_position = from[0]
+		nt._base = q[1]
+		_face(g.player, s.at)
+		main.pc.look.y = -0.05
+		await frames(30)
+		_freeze(g)
+		await snap("town_%s_%s" % [q[0], q[2]])
+
+## 同上的后半段，分开好同时跑
+func set_town2() -> void:
+	Settings.exp_mode = "town"
+	main.menu.exp.show_start()
+	await main.start_exp(main.menu.exp.run)
+	var g: ExpGame = main.game
+	g.time_left = 0.0
+	await frames(6)
+	_freeze(g)
+	var nt := g.nt
+	nt.twists = []
+	nt._base = 200.0
+	nt._done("radio", g.player)
+	await frames(8)
+	main.buy.open()
+	await frames(2)
+	await snap("town_pick")
+	main.buy.close()
+	nt._done("power", g.player)
+	await frames(30)
+	_freeze(g)
+	await snap("town_black")
+	main._pause()
+	await frames(3)
+	await snap("town_pause")
+	main._resume()
+	nt._done("jail", g.player)
+	await frames(4)
+	g._finish(true, "撤离成功")
+	g.time_left = 0.0
+	await frames(6)
+	await snap("town_over")
+
 func set_night() -> void:
 	main.menu.exp.show_start()
 	var run: Expedition = main.menu.exp.run
@@ -885,3 +945,39 @@ func set_night() -> void:
 			g.player.lamp = on
 			await frames(6)
 			await snap("%s%d%s" % [main.map_id, i, "a" if on else "b"])
+
+## 五处要地近看：黄昏、深夜、停电、做完之后。look=sand|snow
+func set_places() -> void:
+	var id: String = Towns.big(OS.get_environment("LOOK") if OS.has_environment("LOOK") else "sand", 3)
+	await main._load_map(id)
+	main.menu.hide_menu()
+	var m: GameMap = main.map
+	var c := Camera3D.new()
+	main.add_child(c)
+	c.fov = 70
+	c.make_current()
+	var w := get_viewport().find_world_3d().direct_space_state
+	for i in m.places.size():
+		var p: Dictionary = m.places[i]
+		var best := Vector3.ZERO
+		var far := 0.0
+		for k in 24:                      # 找一个看得最全的方向
+			var d := Vector3.FORWARD.rotated(Vector3.UP, k * TAU / 24)
+			var h := w.intersect_ray(PhysicsRayQueryParameters3D.create(p.at + Vector3.UP * 2.2, p.at + Vector3.UP * 2.2 + d * 13.0, 1))
+			var r: float = 13.0 if h.is_empty() else p.at.distance_to(h.position) - 0.6
+			if r > far + 0.5:
+				far = r
+				best = p.at + Vector3.UP * 2.2 + d * r
+		c.global_position = best
+		c.look_at(p.at + Vector3.UP * 1.6)
+		c.reset_physics_interpolation()
+		Night.power(m, true)
+		Night.dusk(m, [0.0, 0.35, 1.0, 0.7, 1.0][i])
+		await frames(4)
+		await snap("p_%s_a" % p.k)
+		if p.k != "hq":
+			m.place_off(p.k)
+		Night.dusk(m, 1.0)
+		Night.power(m, p.k != "power")
+		await frames(4)
+		await snap("p_%s_b" % p.k)

@@ -177,7 +177,7 @@ func show_pause(net := false, hints := false, exped := false) -> void:
 			_left.add_child(UiKit.button("邀请朋友", _show_invite))
 		_left.add_child(UiKit.button("管理玩家", _show_players))
 		_left.add_child(UiKit.button("结束比赛，回到房间", Net.end_match))
-	_left.add_child(UiKit.button(_leave_text() if net else ("返回主菜单（下次从这一关开头接着打）" if exped else "返回主菜单"), func() -> void: quit_to_menu.emit()))
+	_left.add_child(UiKit.button(_leave_text() if net else (("返回主菜单（下次从最近做完的地方接着打）" if exp.run and exp.run.mode != "" else "返回主菜单（下次从这一关开头接着打）") if exped else "返回主菜单"), func() -> void: quit_to_menu.emit()))
 
 ## 房主：比赛中查看和移出玩家
 func _show_players() -> void:
@@ -292,6 +292,16 @@ func _row(v: VBoxContainer, name_: String, ctl: Control) -> void:
 	ctl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(ctl)
 	v.add_child(h)
+
+## 一行行的选项压矮一点
+func tighten(v: Control) -> void:
+	for r in v.get_children():
+		if r is HBoxContainer and r.get_child_count() > 1 and r.get_child(1) is HBoxContainer:
+			for b: Node in r.get_child(1).get_children():
+				if b is Button:
+					b.custom_minimum_size.y = 36
+					for k in ["normal", "hover", "pressed", "hover_pressed"]:
+						b.add_theme_stylebox_override(k, _tight(theme.get_stylebox(k, "Button").duplicate()))
 
 func _choice(opts: Array, cur: int, cb: Callable) -> HBoxContainer:
 	var h := HBoxContainer.new()
@@ -742,11 +752,7 @@ func _fill_room() -> void:
 	if lb.exped:
 		exp.loadout_rows(_room_box)
 	if own or lb.exped:         # 选项多，行压紧些，聊天框才不会被挤出屏幕
-		for r in _room_box.get_children().filter(func(q: Node) -> bool: return q.get_child_count() > 1):
-			for b: Button in r.get_child(1).get_children():
-				b.custom_minimum_size.y = 36
-				for k in ["normal", "hover", "pressed", "hover_pressed"]:
-					b.add_theme_stylebox_override(k, _tight(theme.get_stylebox(k, "Button").duplicate()))
+		tighten(_room_box)
 	if lb.exped:
 		exp.room_slots(_room_box)
 		return
@@ -1028,10 +1034,10 @@ func _show_career(tab := 0, msg := "", bad := false) -> void:
 	v.add_child(b)
 	v.add_child(tip)
 
-var _help_tab := 0                # 操作说明先翻到哪一页：通用、小队远征、敌人的打法、特殊敌人
+var _help_tab := 0                # 操作说明先翻到哪一页：通用、小队远征、一镇一夜、敌人的打法、特殊敌人
 func _show_help() -> void:
 	var v := _panel("操作说明")
-	v.add_child(_choice(["通用", "小队远征", "敌人的打法", "特殊敌人"], _help_tab, func(i: int) -> void:
+	v.add_child(_choice(["通用", "小队远征", "一镇一夜", "敌人的打法", "特殊敌人"], _help_tab, func(i: int) -> void:
 		_help_tab = i
 		_show_help.call_deferred()))
 	var g := GridContainer.new()
@@ -1043,9 +1049,12 @@ func _show_help() -> void:
 	var two := func(a: String, b: String) -> String: return k.call(a) + " / " + k.call(b)
 	var move := " ".join(["fwd", "left", "back", "right"].map(k))
 	if _help_tab == 2:
-		_ways_page(v)
+		_town_page(v)
 		return
 	if _help_tab == 3:
+		_ways_page(v)
+		return
+	if _help_tab == 4:
 		_foe_page(v)
 		return
 	if _help_tab == 1:
@@ -1060,6 +1069,29 @@ func _show_help() -> void:
 	if mode == "main":
 		v.add_child(_spacer(2))
 		v.add_child(UiKit.button("再玩一次新手试玩" if Settings.intro_done else "新手试玩", func() -> void: intro_requested.emit(), 19))
+
+func _town_page(v: VBoxContainer) -> void:
+	v.add_child(UiKit.label("一整夜都在同一座镇子里打，中间不读图。先打哪处，你来定：", 17, UiKit.DIM))
+	for s: Dictionary in ExpTown.SITES.values():
+		var h := HBoxContainer.new()
+		var n := UiKit.label(s.name, 20, UiKit.ACC)
+		n.custom_minimum_size.x = 96
+		h.add_child(n)
+		h.add_child(UiKit.label(s.gain, 18))
+		v.add_child(h)
+	v.add_child(_spacer(4))
+	for t: String in ["在那里按住 %s 动手。电台和军火库要装炸药，装好以后离远点。" % Settings.key("use"),
+		"每做完一处就算过一关：伤治好，子弹、投掷物和道具补满，还能按 %s 挑一样强化。" % Settings.key("buy"),
+		"指挥官随时可以去找，但每少做一处，他就多一名护卫，也更难打倒。",
+		"被发现之后，甩开追兵十几秒，警报就会解除，又能摸着走。",
+		"天会越来越黑，敌人越来越看不远。按 %s 开关手电，亮着容易被看见。" % Settings.key("lamp"),
+		"半路会出意外：停电、搜索队、指挥官转移、撤离点被堵。",
+		"击毙指挥官之后赶去撤离。天亮之前没走掉就输了。",
+		"中途退出没关系，下次从最近做完的地方接着打。"]:
+		var l := UiKit.label("·  " + t, 17, UiKit.DIM)
+		l.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		l.custom_minimum_size.x = 660
+		v.add_child(l)
 
 ## 普通敌人怎么配合，听见喊话该怎么办
 func _ways_page(v: VBoxContainer) -> void:

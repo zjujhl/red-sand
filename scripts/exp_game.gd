@@ -16,6 +16,7 @@ const SAVE_TIME := 3.0
 const SAVE_R := 1.9
 const PARTY := 4                 # 联机最多几名真人
 const DOWN_TIME := 25.0
+const PICK := 40                 # 命令编号从这里起是挑强化
 const HURT_HP := 75              # 带伤的人最多这么多血
 const TOUGH := [0.42, 0.51, 0.55]      # 小队受到的伤害
 
@@ -48,6 +49,7 @@ var downed: Array = []           # 还能救回来的人 {c, mem, pos, yaw, t, k
 var gear: ExpGear                # 主动道具
 var start := Vector3.ZERO        # 小队从哪进来
 var job: ExpJobs                 # 伏击、搜刮、营救、指挥部
+var nt: ExpTown                  # 一镇一夜
 var things: Array = []           # 摆在地上、大家都看得见的东西 [种类, 位置, 朝向, 状态]
 var loud_t := -99.0              # 小队最近一次暴露自己的时刻
 var intel := ""
@@ -103,6 +105,8 @@ func _begin_run(r: Expedition, party: Array) -> void:
 	intel = r.now.intel
 	gear = ExpGear.new(self)
 	job = ExpJobs.new(self)
+	if kind == "town":
+		nt = ExpTown.new(self)
 	foes = ExpFoes.new(self)
 	tact = ExpTactics.new(self)
 	brain = [ExpBrain.new(), ExpBrain.new()]
@@ -144,6 +148,8 @@ func _begin_run(r: Expedition, party: Array) -> void:
 		if real and m.role != "recruit" and not (fell and m.role == "lead"):
 			bag = Expedition.KIT + (["he", "inc"] if Expedition.spec(m) == "engineer" else [])
 		_gear(c, m.gun if real and m.gun != "" and ro.name != "补充兵" else ro.gun, bag + (["he"] if r.stock else []) + (["inc", "inc"] if owns(c, "fire") else []))
+		if owns(c, "fire"):
+			c.set_meta("fire_set", true)
 		c.kit = Expedition.spec(m) == "engineer"
 		m.saved = false
 		mems[c] = m
@@ -168,9 +174,12 @@ func _begin_run(r: Expedition, party: Array) -> void:
 			_setup_hold()
 		"bomb":
 			_setup_bomb()
+		"town":
+			nt.setup()
 		_:
 			job.setup()
-	foes.setup()
+	if kind != "town":
+		foes.setup()
 	if intel == "snipe":                     # 几名敌人换成狙击枪，守得远远的
 		var l := team_chars(0).filter(func(c: Character) -> bool: return c != chief and c.special == "" and brain[0].jobs[c].k == ("patrol" if kind == "ambush" else "guard"))
 		for c in l.slice(0, _n(2)):
@@ -230,15 +239,20 @@ func _spot(dt: float) -> void:
 func sight(e: Character) -> float:
 	if hush and e.team == 1:
 		return 18.0
-	if intel != "night" or clock - e.flash_t < 1.5:
+	if clock - e.flash_t < 1.5:
 		return 95.0
-	return 45.0 if e.lamp else (24.0 if e.crouch < 0.5 else 17.0)
+	var k := murk()
+	return lerpf(95.0, 45.0 if e.lamp else (24.0 if e.crouch < 0.5 else 17.0), k) * (0.75 if nt and nt.black and not e.lamp else 1.0)
+
+## 有多黑：0 白天 1 深夜
+func murk() -> float:
+	return nt.dark if nt else float(intel == "night")
 
 ## 敌人打着手电巡逻，猎手和拿狙击枪的不开；机器人队员不开
 func _lamps() -> void:
 	for c in chars:
 		if c.controller is Bot:
-			c.cmd.lamp = intel == "night" and c.team == 0 and c.special not in ["hunter", "ying"] and c.cur != "n96" and not c.bound
+			c.cmd.lamp = murk() > 0.45 and c.team == 0 and c.special not in ["hunter", "ying"] and c.cur != "n96" and not c.bound
 
 ## 潜入凑两样：敌人反应慢
 func shy(e: Character) -> float:
@@ -345,6 +359,18 @@ func _place_squad() -> void:
 	if kind == "hold":
 		sp = map.plant_spots(zone)
 		sp.append_array(map.spawns(1))
+	elif kind == "town":                     # 离指挥部最远的几处随便挑；接着打就从刚做完的那处出发
+		var hq: Vector3 = floor_at(map.places.filter(func(p: Dictionary) -> bool: return p.k == "hq")[0].at)
+		var was: String = run.now.get("town", {}).get("at", "")
+		if was != "":
+			sp = _around(NavigationServer3D.map_get_closest_point(get_world_3d().navigation_map, map.places.filter(func(p: Dictionary) -> bool: return p.k == was)[0].at))
+		else:
+			var l := ways_in().duplicate()
+			l.sort_custom(func(a: Vector3, b: Vector3) -> bool: return _way(a, hq) > _way(b, hq))
+			sp = _around(l.slice(0, 2).pick_random())
+		var seg := NavigationServer3D.map_get_path(get_world_3d().navigation_map, sp[0], hq, true)
+		if seg.size() > 1:
+			y = atan2(sp[0].x - seg[1].x, sp[0].z - seg[1].z)
 	else:
 		var l := ways_in().filter(func(p: Vector3) -> bool: return _way(p, point) > 24.0 and (kind != "ambush" or _way(p, map.spawns(1)[0]) > 45.0))
 		sp = _around(l.pick_random() if not l.is_empty() else map.spawns(0)[0])
@@ -700,7 +726,7 @@ func _physics_process(dt: float) -> void:
 		State.FREEZE:
 			if time_left <= 0.0:
 				state = State.LIVE
-				time_left = {"raid": RAID_TIME, "hold": 0.0, "bomb": FUSE}.get(kind, 0.0) if kind in ["raid", "hold", "bomb"] else job.time()
+				time_left = {"raid": RAID_TIME, "hold": 0.0, "bomb": FUSE}.get(kind, 0.0) if kind in ["raid", "hold", "bomb"] else (nt.time() if nt else job.time())
 				Sfx.ui("round_start", -8.0)
 		State.LIVE:
 			secs += dt
@@ -754,6 +780,10 @@ func _live(dt: float) -> void:
 			_hold_tick(dt)
 		"bomb":
 			_leave(dt)
+		"town":
+			job._use(dt)
+			if state == State.LIVE:
+				nt.tick(dt)
 		_:
 			job.tick(dt)
 	if state == State.LIVE and alive_count(1) == 0:
@@ -881,7 +911,7 @@ func pull_out(dt: float, gap: float, n: float) -> void:
 	if _more <= 0.0 and time_left > 6.0:
 		_more = gap * (0.7 if intel == "fast" else 1.0)
 		if alive_foes() < 9:
-			_queue += _n(n * (0.5 if kind == "hq" and "chase" in run.cuts else 1.0))
+			_queue += _n(n * (0.5 if kind in ["hq", "town"] and "chase" in run.cuts else 1.0))
 	leaving = _enough()
 	if leaving:
 		exit_t -= dt
@@ -902,6 +932,44 @@ func _enough() -> bool:
 		if c == null or not c.alive or c.global_position.distance_to(exit_pos) >= EXIT_R:
 			return false
 	return n > 0 and n * 2 >= l.size()
+
+## 做完一处就像过了一关：伤口包好，子弹、投掷物、道具补满；倒下的真人也归队。more 时每人多两颗手雷
+func supply(more: bool, by: Character) -> void:
+	for d: Dictionary in downed.duplicate():     # 还躺着的人也抬起来
+		downed.erase(d)
+		_revive(d)
+	for c in team_chars(1):
+		c.hp = max_hp(c)
+		if mems.has(c):
+			mems[c].saved = false
+			for q: String in Expedition.ROLES[mems[c].role].nades:
+				if not q in c.nades:
+					c.nades.append(q)
+		for w: Weapons.Inst in c.weapons:
+			if w and w.id != "knife":
+				w.reserve = maxi(w.reserve, w.data().reserve)
+		if more:
+			c.nades.append_array(["he", "he"])
+		c.set_meta("held_on", null)
+		gear.bags.erase(c.cid)
+	gear.fill()
+	if not net:
+		return
+	for c in chars:                              # 没了的真人以补充兵归队，不用干等到最后
+		if c.team != 1 or not c.is_player or c.alive or c.peer == 0:
+			continue
+		var m := run.captain if c.peer == 1 else run.seat(Net.token(c.peer), c.display_name, [])
+		m.alive = true
+		m.saved = false
+		mems[c] = m
+		if not roster.any(func(q: Array) -> bool: return is_same(q[1], m)):
+			roster.append([c, m])
+		souls[c.cid] = m
+		_gear(c, m.gun if m.gun != "" else "v10", ["flash"])
+		var at := _around(by.global_position if by and by.alive else team_chars(1)[0].global_position) if not team_chars(1).is_empty() else [start]
+		c.spawn(at[c.cid % at.size()], 0.0)
+		revived.emit(c)
+		tell("你归队了", c)
 
 ## 上车：圈里的人走，其他人留下
 func _go_home() -> void:
@@ -962,7 +1030,7 @@ func open_exit(title: String, sub: String, secs_: float) -> void:
 	if kind != "loot":
 		brain[1].order = {kind = "follow"} if chars.any(func(o: Character) -> bool: return o.team == 1 and o.is_player) else {}
 	brain[1].defuser = null
-	brain[1]._later(brain[1]._talker(), "leave", ("拿到一箱，想走就去%s" if kind == "loot" else {"bomb": "拆掉了", "hq": "他死了"}.get(kind, "人救到了") + "，撤！去%s") % brain[1]._place(exit_pos), 0.4, 5.0)
+	brain[1]._later(brain[1]._talker(), "leave", ("拿到一箱，想走就去%s" if kind == "loot" else {"bomb": "拆掉了", "hq": "他死了", "town": "他死了"}.get(kind, "人救到了") + "，撤！去%s") % brain[1]._place(exit_pos), 0.4, 5.0)
 	banner.emit(title, sub, 1)
 	if Net.host:
 		Net.host.ev(["title", title, sub, 1])
@@ -1021,6 +1089,7 @@ func _gone(m: Dictionary, info: Dictionary) -> void:
 	m.died = info.duplicate()
 	m.died.stage = run.stage
 	m.died.map = run.map_id()
+	m.died.night = kind == "town"
 	if m.role not in ["lead", "recruit"]:
 		dead_now.append(Expedition.label(m))
 	lost.emit(m)
@@ -1147,7 +1216,7 @@ func damage(v: Character, a: Character, dmg: int, id: String, grp: int, dir: Vec
 	if state == State.POST or state == State.FREEZE or v.bound:
 		return
 	if v.team == 1 and a and a.team == 0:       # 特勤的防护更好：以少打多，不至于一枪就没
-		dmg = maxi(1, roundi(dmg * TOUGH[difficulty] * (0.78 + 0.07 * minf(run.stage, 4.0)) * (0.8 if owns(v, "armor") else 1.0) * (0.7 if c_is_freed(v) else 1.0)))
+		dmg = maxi(1, roundi(dmg * TOUGH[difficulty] * (0.78 + 0.07 * minf(run.step(), 4.0)) * (0.8 if owns(v, "armor") else 1.0) * (0.7 if c_is_freed(v) else 1.0)))
 	if v.team == 1 and a and a.team == 0:
 		loud_t = clock
 	if v.special != "":
@@ -1185,6 +1254,15 @@ func can_buy(_c: Character) -> bool:
 
 func order(c: Character, i: int) -> void:
 	if not c.alive or state not in [State.LIVE, State.FREEZE]:
+		return
+	if i >= PICK:                          # 局内挑强化
+		var m: Dictionary = souls.get(c.cid, run.captain if c == lead else {})
+		if not m.is_empty() and i - PICK < m.offer.size():
+			run.pick(m.offer[i - PICK], m)
+			gear.more(c)
+			if is_same(m, run.captain):       # 机器人队员跟队长一样
+				for b in team_chars(1).filter(func(o: Character) -> bool: return not o.is_player):
+					gear.more(b)
 		return
 	if i >= 10:                            # 道具自己记冷却，刚喊完话也能马上用
 		gear.use(c, i - 10)

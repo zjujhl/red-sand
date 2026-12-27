@@ -67,7 +67,7 @@ func _ready() -> void:
 			await flow()
 	else:                                # 几段互不依赖，part=rules|party|more|led|foes|own|day|night|start|tact 可以分开同时跑
 		await load_map("town")
-		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily], ["night", night], ["start", start_ok], ["tact", tactics]]:
+		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily], ["night", night], ["start", start_ok], ["tact", tactics], ["big", big]]:
 			if a.get("part", p[0]) == p[0] and not (a.has("quick") and p[0] == "party"):
 				await p[1].call()
 		print("exped: 失败 ", fails)
@@ -81,6 +81,9 @@ func sim() -> void:
 		var run := Expedition.new(ids[(i + int(a.get("seed", "0"))) % 3])
 		run.diff = int(a.get("diff", "1"))
 		run.ladder = int(a.get("ladder", "0"))
+		if a.has("town"):                          # 一镇一夜
+			await sim_town(run)
+			continue
 		run.deal(run.now.map)
 		run.choose(0, true)
 		if a.has("kind"):                          # 只打某一种任务；at 是第几关（从 0 数）
@@ -125,6 +128,62 @@ func sim() -> void:
 				run.choose(randi() % run.cards.size())
 		print("RUN won=%d stages=%d left=%d" % [int(run.won), run.log.size(), run.alive().size()])
 
+## 一镇一夜：机器人自己打一整夜
+func sim_town(was: Expedition) -> void:
+	var run := Expedition.night(was.map_id())
+	run.diff = was.diff
+	run.ladder = was.ladder
+	if a.has("map"):
+		run.now.map = a.map
+	await load_map(run.map_id())
+	if map.places.is_empty():
+		_fake_places()
+	await fresh(run)
+	if a.has("rush"):                 # 什么都不做，直奔指挥官
+		g.job.uses.clear()
+	var peak := 0
+	var log := ""
+	var n := 0
+	var fights := 0
+	var hot := false
+	var sum := 0
+	for i in 64 * 1000:
+		await get_tree().physics_frame
+		peak = maxi(peak, g.alive_foes())
+		sum += g.alive_foes()
+		if (g.alarm >= 0.0) != hot:
+			hot = not hot
+			fights += int(hot)
+			if a.has("log"):
+				print("  %.0f 警报 %s 附近 %d" % [g.secs, hot, g.alive_foes()])
+		if g.nt.n_done() > n:
+			n = g.nt.n_done()
+			log += " %s@%.0f(%d人 %s)" % [run.now.town.at, g.secs, g.team_chars(1).size(), "/".join(g.team_chars(1).map(func(c: Character) -> String: return str(c.hp)))]
+			for m: Dictionary in run.crew():
+				if not m.offer.is_empty():
+					run.pick(m.offer[0], m)
+					if is_same(m, run.captain):
+						for c in g.team_chars(1):
+							g.gear.more(c)
+		if a.has("log") and i % (64 * 20) == 0:
+			print("  %.0f 队长 %s 任务 %s 敌 %d 警 %.0f 黑 %.2f 剩 %s" % [g.secs, g.lead.global_position.snapped(Vector3.ONE), str(g.brain[1].task(g.lead)).left(110), g.alive_foes(), g.alarm, g.nt.dark, str(g.nt.sites.values().map(func(s: Dictionary) -> int: return s.left))])
+		if g.state == Game.State.OVER:
+			print("NIGHT win=%d %s %s secs=%.0f kills=%d lost=%d left=%d fights=%d peak=%d avg=%.1f twists=%s%s" % [int(run.won), run.map_id(), run.log[-1].why, run.log[-1].secs, run.log[-1].kills, run.log[-1].lost.size(), run.alive().size(), fights, peak, sum / float(i + 1), "+".join(g.nt.twists), log])
+			return
+	print("FAIL 卡住了 ", log)
+	fails += 1
+
+## 大镇子没到之前：在普通镇子上随便标五处
+func _fake_places() -> void:
+	var l := [["hq", map.site_center(0)], ["radio", map.site_center(1)], ["armory", map.spawns(1)[0]], ["jail", map.hold_spots(2)[0].pos], ["power", map.spawns(0)[0]]]
+	for q: Array in l:
+		var holds: Array = []
+		for z in 3:
+			for s: Dictionary in map.hold_spots(z):
+				holds.append(s)
+		holds.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return x.pos.distance_to(q[1]) < y.pos.distance_to(q[1]))
+		map.places.append({k = q[0], name = q[0], at = q[1], holds = holds.slice(0, 7)})
+
 ## 像会玩的人那样凑套装（set=1）；否则随手拿一样
 func _best(run: Expedition) -> String:
 	var l := run.offers()
@@ -168,6 +227,7 @@ func until(f: Callable, secs := 25.0) -> bool:
 ## 从主菜单一路点到底：换地图、挑强化、总结、再来一次、中途退出
 func flow() -> void:
 	Settings.map_id = "town"
+	Settings.exp_mode = ""
 	Settings.intro_done = true
 	Career.load_file()
 	for slot in ["solo", "room", "daily"]:       # 上次测试半途停下会留着存档
@@ -1409,6 +1469,229 @@ func tactics() -> void:
 		ok(t.cover >= 5, "打一场 %s：躲 %d、绕 %d、后撤 %d、没地方躲 %d" % [run.now.kind, t.cover, t.flank, t.fall, t.none])
 		if i == 2:
 			ok(g.tact.st.keys().all(func(c: Character) -> bool: return c.team == 0), "只管敌人")
+
+## 一镇一夜：五处地方、警报消退、天色、意外、存档接着打。part=big
+func big() -> void:
+	var run := Expedition.night("town")
+	await load_map(run.map_id())
+	if map.places.is_empty():
+		_fake_places()
+	ok(map.places.map(func(p: Dictionary) -> String: return p.k).filter(func(k: String) -> bool: return k in ["radio", "armory", "jail", "power", "hq"]).size() == 5, "%s 五处地方都在" % run.map_id())
+	await fresh(run)
+	var nt := g.nt
+	var hq: Vector3 = nt.sites.hq.at
+	ok(g.team_chars(0).is_empty() and g.start.distance_to(hq) > 45.0 and g.chief == null, "开局附近没有敌人，离指挥部 %.0f 米" % g.start.distance_to(hq))
+	ok(g.xs.sites.size() == 5 and g.xs.sites.all(func(s: Array) -> bool: return s[2] == 0) and g.xs.boss == run.boss, "界面知道五处地方")
+	nt.twists = []
+	nt.sites.nowhere = {k = "nowhere", i = 0, at = Vector3(999, 0, 999), left = 0, out = [], done = false, used = []}      # 先把指挥官支开
+	nt.boss_at = "nowhere"
+	for c in g.team_chars(1):
+		if c.controller:
+			c.controller.queue_free()
+			c.controller = null
+		c.cmd = Cmd.new()
+	g.time_left = 0.0
+	await until(func() -> bool: return g.state == Game.State.LIVE, 3)
+	ok(g.time_left > ExpTown.NIGHT - 5.0, "离天亮还有 %.0f 秒" % g.time_left)
+	# 走近了守军才上场，而且站在看不见的地方
+	var go := func(k: String, near := 1.0) -> void:
+		var p: Vector3 = NavigationServer3D.map_get_closest_point(g.get_world_3d().navigation_map, nt.sites[k].at)
+		for c in g.team_chars(1):
+			c.global_position = p + Vector3(randf_range(-near, near), 0.1, randf_range(-near, near))
+			c.velocity = Vector3.ZERO
+			c.reset_physics_interpolation()
+	var calm := func() -> void:
+		for c in g.team_chars(0):
+			g._bench(c)
+		for s: Dictionary in nt.sites.values():
+			s.left = 0
+			s.out = []
+		g.alarm = -1.0
+		g._queue = 0
+		nt._roam = 999.0
+		g.brain[0].alert.clear()
+	var by := g.dm_points.filter(func(p: Vector3) -> bool: return p.distance_to(nt.sites.radio.at) > 24.0 and p.distance_to(nt.sites.radio.at) < 50.0)
+	for c in g.team_chars(1):
+		c.global_position = by[0] + Vector3(0.1 * c.cid, 0.1, 0)
+	await ticks(40)
+	var out: Array = nt.sites.radio.out
+	ok(not out.is_empty() and out.size() + nt.sites.radio.left <= nt._force("radio"), "电台的守军上场 %d 人" % out.size())
+	calm.call()
+	# 走远了撤下去
+	nt.sites.radio.left = 3
+	nt.sites.radio.erase("special")
+	await ticks(40)
+	var there := nt.sites.radio.out.size() as int
+	var spot := g.dm_points.duplicate()
+	spot.sort_custom(func(x: Vector3, y: Vector3) -> bool: return x.distance_to(nt.sites.radio.at) > y.distance_to(nt.sites.radio.at))
+	if spot[0].distance_to(nt.sites.radio.at) > ExpTown.FAR:
+		var stop: Array = nt.sites.radio.out.duplicate()
+		for c: Character in stop:
+			c.controller.process_mode = Node.PROCESS_MODE_DISABLED
+			c.cmd = Cmd.new()
+		for c in g.team_chars(1):
+			c.global_position = spot[0]
+		g.alarm = -1.0
+		await ticks(40)
+		ok(there > 0 and nt.sites.radio.out.is_empty() and nt.sites.radio.left == 3, "走远了，没惊动的 %d 人撤下去" % there)
+		for c: Character in stop:
+			c.controller.process_mode = Node.PROCESS_MODE_INHERIT
+	calm.call()
+	# 电台：安炸药，到时候炸，治伤、补子弹、挑强化
+	go.call("radio")
+	var me := g.lead
+	me.hp = 40
+	me.weapons[0].reserve = 0
+	me.nades.clear()
+	me.global_position = g.floor_at(nt.sites.radio.at) + Vector3(0.7, 0.05, 0)
+	me.cmd.use = true
+	ok(await until(func() -> bool: return not nt._fuses.is_empty(), 5), "炸药装好了")
+	ok(not nt.sites.radio.done and g.xs.sites[0][2] in [0, 2], "还没炸")
+	me.cmd = Cmd.new()
+	for c in g.team_chars(1):
+		c.global_position = g.start
+	calm.call()
+	ok(await until(func() -> bool: return nt.sites.radio.done, 10), "炸了")
+	await ticks(12)
+	ok("chase" in run.cuts and g.alarm >= 0.0 and me.hp == g.max_hp(me) and me.weapons[0].reserve > 0 and not me.nades.is_empty(), "暴露，伤治好了，子弹补满")
+	ok(run.captain.offer.size() == 3 and g.xs.offer.size() == 3 and g.xs.sites[0][2] == 1, "可以挑强化 %s" % str(run.captain.offer))
+	ok(run.now.town.done == ["radio"] and run.now.town.secs > 0.0, "记下进度")
+	var tool: String = Expedition.TOOLS[0]
+	run.captain.offer[1] = tool
+	g.order(me, ExpGame.PICK + 1)
+	ok(tool in run.perks and g.gear.bags.get(me.cid, {}).get(tool, 0) > 0 and run.captain.offer.is_empty(), "挑到 %s，马上能用" % Expedition.PERKS[tool].name)
+	g.order(me, ExpGame.PICK)
+	ok(run.perks.size() == 1, "没有可挑的就不给")
+	# 没人叫增援
+	g._queue = 0
+	for i in 64 * 50:
+		if g._queue > 0:
+			break
+		await get_tree().physics_frame
+		if i % 64 == 0:
+			g.brain[0].seen_t = g.clock
+	ok(g.alive_foes() == 0, "电台没了，暴露着也没人来增援")
+	# 甩掉
+	g.brain[0].seen_t = g.clock - ExpTown.LOSE - 1.0
+	g.alarm = maxf(g.alarm, 20.0)
+	await ticks(4)
+	ok(g.alarm < 0.0, "没人看见小队一阵子，警报消了")
+	# 俘虏营
+	calm.call()
+	var n := g.team_chars(1).size()
+	go.call("jail")
+	me.global_position = g.job.uses.filter(func(u: Dictionary) -> bool: return u.get("site", "") == "jail")[0].pos + Vector3(0.7, 0.05, 0)
+	me.cmd.use = true
+	ok(await until(func() -> bool: return nt.sites.jail.done, 5) and g.team_chars(1).size() == n + 1 and g.chief_known and g.phase == 0, "救出一个人，知道指挥官在哪，还得接着打")
+	# 配电房
+	calm.call()
+	me.cmd = Cmd.new()
+	me.cmd.lamp = false
+	await ticks(3)
+	var far := g.sight(me)
+	var hq_n: int = nt._force("hq")
+	nt.sites.hq.left = hq_n - nt.sites.hq.out.filter(func(c: Character) -> bool: return c != g.chief).size()
+	go.call("power")
+	me.cmd.lamp = false
+	me.global_position = g.floor_at(nt.sites.power.at) + Vector3(0.7, 0.05, 0)
+	me.cmd.use = true
+	ok(await until(func() -> bool: return nt.sites.power.done, 5) and nt.black and g.sight(me) < far * 0.85 and nt.sites.hq.left + nt.sites.hq.out.filter(func(c: Character) -> bool: return c != g.chief).size() == hq_n - 3, "停电：敌人原来看 %.0f 米，现在 %.0f 米，指挥部 %d 人剩 %d + %d" % [far, g.sight(me), hq_n, nt.sites.hq.left, nt.sites.hq.out.size()])
+	# 军火库
+	calm.call()
+	me.cmd = Cmd.new()
+	var foe := g._foe(nt.sites.hq.at, {k = "guard", spot = map.place_holds(nt.sites.hq.i)[0], stay = true}, 2)
+	foe.armor = 100
+	foe.nades.append("he")
+	g.gear.bags[me.cid][tool] = 0
+	go.call("armory")
+	me.global_position = g.floor_at(nt.sites.armory.at) + Vector3(0.7, 0.05, 0)
+	me.cmd.use = true
+	await until(func() -> bool: return not nt._fuses.is_empty(), 5)
+	me.cmd = Cmd.new()
+	for c in g.team_chars(1):
+		c.global_position = g.start
+	ok(await until(func() -> bool: return nt.sites.armory.done, 10) and foe.armor == 0 and foe.nades.is_empty() and g.gear.bags.get(me.cid, {}).get(tool, 0) > 0 and me.nades.count("he") >= 2, "军火库没了：敌人没护甲没手雷，道具补满，多两颗手雷")
+	nt.sites.erase("nowhere")
+	nt.boss_at = "hq"
+	ok(run.captain.owed == 3 and run.captain.offer.size() == 3, "攒了 %d 样没挑" % run.captain.owed)
+	ok(run.result().stages == 4, "做完的地方算进成绩")
+	# 退出再来：做完的还是做完的，从最后做完的那处出发
+	nt._base = 200.0
+	nt.keep("armory")
+	run.save(false)
+	var again := Expedition.saved("solo")
+	ok(again != null and again.mode == "town" and "做完 4 处" in again.progress(), "存档：%s" % (again.progress() if again else "没有"))
+	Expedition.forget("solo")
+	await fresh(again)
+	nt = g.nt
+	ok(nt.n_done() == 4 and nt.black and g.job.uses.is_empty() and g.start.distance_to(nt.sites.armory.at) < 12.0 and nt.secs() > 200.0 and g.xs.offer.size() == 3, "接着打：离军火库 %.0f 米，已经过了 %.0f 秒" % [g.start.distance_to(nt.sites.armory.at), nt.secs()])
+	ok(g.xs.dark > 0.6, "天已经黑了 %.2f" % g.xs.dark)
+	# 指挥官：打死之后撤离，路上被堵就换一处
+	g.time_left = 0.0
+	await until(func() -> bool: return g.state == Game.State.LIVE, 3)
+	for c in g.team_chars(1):
+		if c.controller:
+			c.controller.queue_free()
+			c.controller = null
+		c.cmd = Cmd.new()
+	nt.twists = ["exit"]
+	go.call("hq", 2.0)
+	for i in 200:
+		await get_tree().physics_frame
+		if g.chief:
+			break
+		for c in g.team_chars(1):
+			c.global_position = g.dm_points.pick_random()
+	ok(g.chief != null and g.foes.boss == again.boss, "指挥官在指挥部")
+	if g.chief == null:
+		return
+	g._kill(g.chief, g.lead, "r4", false, false, Vector3.FORWARD)
+	await ticks(4)
+	ok(g.phase == 1 and g.exit_pos != Vector3.ZERO, "击毙之后去撤离")
+	var ex := g.exit_pos
+	for c in g.team_chars(1):                # 刚打完指挥官，人还在指挥部
+		c.global_position = nt.sites.hq.at + Vector3(randf_range(-1, 1), 0.1, randf_range(-1, 1))
+	for i in 64 * 24:
+		await get_tree().physics_frame
+		for c in g.team_chars(1):
+			c.hp = 100
+		if g.exit_pos != ex:
+			break
+	ok(g.exit_pos.distance_to(ex) > 25.0 and g.xs.rings.size() == 1 and g.xs.rings[0][0] == g.exit_pos, "撤离点被堵，换到 %.0f 米外" % g.exit_pos.distance_to(ex))
+	for c in g.team_chars(1):
+		c.global_position = g.exit_pos + Vector3(randf_range(-1, 1), 0.1, randf_range(-1, 1))
+	ok(await until(func() -> bool:
+		for c in g.team_chars(1):
+			c.hp = 100
+			c.global_position = g.exit_pos + Vector3(0.1 * c.cid, 0.1, 0)
+		return g.state == Game.State.OVER, 25) and again.won and again.over and again.result().stages == 5, "撤离成功 %s" % str(again.log[-1] if not again.log.is_empty() else ""))
+	# 意外：停电会来电；指挥官会挪窝；天亮就输
+	run = Expedition.night(run.map_id())
+	run.now.map = again.map_id()
+	await fresh(run)
+	nt = g.nt
+	nt.twists = []
+	g.time_left = 0.0
+	await until(func() -> bool: return g.state == Game.State.LIVE, 3)
+	for c in g.team_chars(1):
+		if c.controller:
+			c.controller.queue_free()
+			c.controller = null
+		c.cmd = Cmd.new()
+	nt._base = 200.0
+	nt.twists = ["dark"]
+	nt._twist_t = 0.0
+	await ticks(3)
+	ok(nt.black and nt.twists.is_empty(), "意外停电")
+	nt._blink = 0.05
+	await ticks(8)
+	ok(not nt.black, "过一阵来电")
+	nt._base = ExpTown.NIGHT - nt.g.secs - 60.0
+	await ticks(3)
+	ok(nt.dark < 0.75 and nt.dark > 0.4, "天亮前泛白 %.2f" % nt.dark)
+	nt._base += 61.0
+	await until(func() -> bool: return g.state == Game.State.OVER, 6)
+	ok(g.state == Game.State.OVER and not run.won and "天亮" in run.log[-1].why, "天亮了还没撤：%s" % (run.log[-1].why if not run.log.is_empty() else ""))
 
 ## 开局：出发的地方不会被远处的守军看见，头目和伏击的藏身处也不总在一处。part=start map=frost
 func start_ok() -> void:

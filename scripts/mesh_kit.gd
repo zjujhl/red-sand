@@ -74,6 +74,7 @@ static func bevel_box(size: Vector3, bevel := 0.02) -> ArrayMesh:
 						tri.append(p)
 					_poly(verts, norms, tri, s.normalized())
 	var m := _commit(verts, norms)
+	m.set_meta("box", size - Vector3.ONE * b)
 	_mesh_cache[key] = m
 	return m
 
@@ -108,6 +109,8 @@ static func cylinder(r_top: float, r_bot: float, h: float, sides := 10) -> Array
 	if r_bot > 0.0001:
 		_poly(verts, norms, bot, Vector3.DOWN)
 	var m := _commit(verts, norms)
+	if sides < 7 and h > 0.3:
+		m.set_meta("pole", [r_top, r_bot, h])
 	_mesh_cache[key] = m
 	return m
 
@@ -238,6 +241,10 @@ class Batch:
 	## 需要 UV 的材质：键 -> true 为绕轴展开（树干），false 为按构件长边展开（木纹顺着木料走）
 	var uv_keys := {}
 	var _uvs := {}
+	## 影子另用一份简单的网格：盒子不带倒角、细杆只有三面，一块地方所有材质合成一件。大图里影子占大半开销
+	var lean := false
+	var _shade := {}
+	var _dark := {}
 
 	func material(key: String, m: Material) -> void:
 		_mats[key] = m
@@ -250,6 +257,12 @@ class Batch:
 		if not _arrays.has(mesh):
 			_arrays[mesh] = mesh.surface_get_arrays(0)
 		var src: Array = _arrays[mesh]
+		if lean and lod == SOLID and key != "leaf":
+			var at := Vector2i(floori(xf.origin.x / chunk), floori(xf.origin.z / chunk))
+			if not _shade.has(at):
+				_shade[at] = PackedVector3Array()
+			if key != "snow":                       # 雪都铺在别的东西上，影子一样
+				_shade[at].append_array(xf * _simple(mesh, src))
 		var b: Dictionary = _bins[bin]
 		var v: PackedVector3Array = src[Mesh.ARRAY_VERTEX]
 		b.v.append_array(xf * v)
@@ -296,6 +309,17 @@ class Batch:
 						out[i + k].x += TAU * 0.2
 		return out
 
+	func _simple(mesh: ArrayMesh, src: Array) -> PackedVector3Array:
+		if not _dark.has(mesh):
+			if mesh.has_meta("box"):
+				_dark[mesh] = MeshKit.bevel_box(mesh.get_meta("box"), 0.0).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+			elif mesh.has_meta("pole"):
+				var p: Array = mesh.get_meta("pole")
+				_dark[mesh] = (MeshKit.cylinder(p[0], p[1], p[2], 3).surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).slice(0, 18)
+			else:
+				_dark[mesh] = src[Mesh.ARRAY_VERTEX]
+		return _dark[mesh]
+
 	func box(key: String, center: Vector3, size: Vector3, color := Color.WHITE, bevel := 0.0, basis := Basis.IDENTITY) -> void:
 		add(key, MeshKit.bevel_box(size, bevel), Transform3D(basis, center), color)
 
@@ -315,9 +339,24 @@ class Batch:
 			var mi := MeshInstance3D.new()
 			mi.name = "Batch_" + bin.replace("|", "_")
 			mi.mesh = m
-			if b.lod != SOLID:
+			if b.lod != SOLID or lean and b.key != "leaf":
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			parent.add_child(mi)
 			nodes[b.lod].append(mi)
+		for at: Vector2i in _shade:
+			if _shade[at].is_empty():
+				continue
+			var arr := []
+			arr.resize(Mesh.ARRAY_MAX)
+			arr[Mesh.ARRAY_VERTEX] = _shade[at]
+			var m := ArrayMesh.new()
+			m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			var mi := MeshInstance3D.new()
+			mi.name = "Shade_%d_%d" % [at.x, at.y]
+			mi.mesh = m
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			parent.add_child(mi)
+		_shade.clear()
+		_dark.clear()
 		_bins.clear()
 		_arrays.clear()

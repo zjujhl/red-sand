@@ -32,6 +32,7 @@ res://tests/exped.tscn -- flow=day
 --fixed-fps 64 res://tests/exped.tscn -- part=day
 --fixed-fps 64 res://tests/exped.tscn -- part=night
 --fixed-fps 64 res://tests/exped.tscn -- part=tact
+--fixed-fps 64 res://tests/exped.tscn -- part=big
 --fixed-fps 64 res://tests/exped.tscn -- part=start map=town
 --fixed-fps 64 res://tests/exped.tscn -- part=start map=port
 --fixed-fps 64 res://tests/exped.tscn -- part=start map=frost
@@ -54,6 +55,7 @@ xargs -P 2 -L 1 sh tools/release/test.sh <<'L' || r=1
 net exp 2 part=1 tag=1 lag=40 jit=15 loss=0.02
 net exp 2 part=2 tag=2 lag=40 jit=15 loss=0.02
 net exp 2 part=4 tag=4 lag=40 jit=15 loss=0.02
+net exp 2 part=5 tag=5 lag=40 jit=15 loss=0.02
 L
 rm -rf "$T"
 exit $r

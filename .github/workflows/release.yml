@@ -180,7 +180,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [town, port, frost, file, net, netexp]
+        part: [town, port, frost, night, file, net, netexp]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -215,6 +215,8 @@ jobs:
             node tools/web/netsmoke.js "http://localhost:8000/red-sand/" shots
           elif [ "$PART" = netexp ]; then
             node tools/web/netsmoke.js "http://localhost:8000/red-sand/" shots 0 exp
+          elif [ "$PART" = night ]; then
+            ARGS=+--night node tools/web/smoke.js "http://localhost:8000/red-sand/?map=town" "$V" "shots/$PART.png"
           else
             node tools/web/smoke.js "http://localhost:8000/red-sand/?map=$PART" "$V" "shots/$PART.png"
           fi

@@ -155,11 +155,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 			for t: String in Expedition.TOOLS:
 				if ev.is_action_pressed("tool_" + t):
 					_tool(t)
-			if ev.is_action_pressed("lamp") and game.xs.intel == "night":
+			if ev.is_action_pressed("lamp") and (game.xs.intel == "night" or game.xs.kind == "town"):
 				lamp = not lamp
 				Sfx.ui("ui_click", -6.0)
-			if ev.is_action_pressed("buy"):
-				game.notice.emit("远征里不买枪，出发前就选好了")
 	if not c.alive:
 		if ev.is_action_pressed("use") and spec and _dead_t > 0.8 and game.take_over(c, spec):
 			on_spawn()

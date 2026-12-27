@@ -6,6 +6,9 @@
 //       10 红砖(a=风化)  11 湿柏油(a=混凝土板)  12 混凝土(a=污渍)  13 瓦楞/卷帘(a=锈)  14 玻璃(a>.5 亮灯)  15 警示漆
 //       17 按世界坐标平铺的木板墙/石墙/岩面(a=风化)  18 雪地(a=露出石板路的程度)
 // SNOW：朝上的面积雪（雪天地图），屋内除外。
+#if KIND == 14
+uniform float win_k = 1.0;            // 亮着的窗；停电时为 0
+#endif
 uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D open_tex : repeat_disable, filter_linear; // R: 0=墙内 1=开阔；G: 1=有顶
 uniform vec2 map_size = vec2(80.0, 88.0);
@@ -419,7 +422,7 @@ void fragment() {
 	float shade = step(0.62, fract(sin(floor(uv.x / 0.95) * 91.7) * 437.5));   // 部分窗格拉着百叶
 	float slat = mix(1.0, 0.80 + 0.20 * smoothstep(0.2, 0.45, abs(fract(uv.y / 0.07) - 0.5)), 1.0 - smoothstep(0.015, 0.04, px));
 	vec3 warm = mix(vec3(0.56, 0.31, 0.13), vec3(0.80, 0.50, 0.24), room) * (0.55 + 0.45 * smoothstep(0.0, 0.42, fract(uv.y / 0.42)));
-	EMISSION = lit * warm * mix(1.0, 0.62 * slat, shade) * (0.52 + 0.14 * h1) * (1.0 - grime * 0.45);
+	EMISSION = win_k * lit * warm * mix(1.0, 0.62 * slat, shade) * (0.52 + 0.14 * h1) * (1.0 - grime * 0.45);
 	nm = (vec2(h1, fract(h1 * 7.3)) - 0.5) * 0.05;
 #elif KIND == 15
 	float st = fract((uv.x + uv.y) / 0.36);

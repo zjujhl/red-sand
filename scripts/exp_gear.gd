@@ -36,6 +36,15 @@ func hand(c: Character) -> void:
 		if g.owns(c, t):
 			bags[c.cid][t] = Expedition.PERKS[t].uses + int(g.set_n(c, "trap") >= 2)
 
+## 局内新挑到的强化：道具发一份，火攻补两颗燃烧弹
+func more(c: Character) -> void:
+	for t: String in (Expedition.TOOLS if c.is_player or c == g.lead else []):
+		if g.owns(c, t) and not bags.get_or_add(c.cid, {}).has(t):
+			bags[c.cid][t] = Expedition.PERKS[t].uses + int(g.set_n(c, "trap") >= 2)
+	if g.owns(c, "fire") and not c.has_meta("fire_set"):
+		c.set_meta("fire_set", true)
+		c.nades.append_array(["inc", "inc"])
+
 func use(c: Character, i: int) -> void:
 	if i < 0 or i >= Expedition.TOOLS.size() or g.state != Game.State.LIVE:
 		return

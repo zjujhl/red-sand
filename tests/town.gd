@@ -1,6 +1,6 @@
 extends Node
 ## 新镇子：布局每台机器都一样、搭出来没毛病、墙能炸开。
-##   godot --headless --fixed-fps 64 --path . res://tests/town.tscn -- [part=plan|build|wall] [n=抽几座]
+##   godot --headless --fixed-fps 64 --path . res://tests/town.tscn -- [part=plan|build|wall|big] [n=抽几座]
 var fails := 0
 var a := {}
 
@@ -14,7 +14,7 @@ func _ready() -> void:
 	for x in OS.get_cmdline_user_args():
 		var kv := x.split("=")
 		a[kv[0]] = kv[1] if kv.size() > 1 else "1"
-	for p: String in ([a.part] if a.has("part") else ["plan", "build", "wall"]):
+	for p: String in ([a.part] if a.has("part") else ["plan", "build", "wall", "big"]):
 		await call(p)
 	print("town: 失败 ", fails)
 	get_tree().quit(int(fails > 0))
@@ -46,6 +46,62 @@ func plan() -> void:
 		ok(names.size() == Seeds.LIST.size(), "%s：%d 个镇名不重样，%d 种样子" % [look, names.size(), kinds.size()])
 	ok(not Towns.is_town("g1-1-sand") and not Towns.is_town("g1-030-sand") and not Towns.is_town("g1-30-moon") and not Towns.is_town("town"), "不认识的编号不收")
 	ok(Towns.known("port") and Towns.known(Towns.make(Seeds.LIST[0], "snow")), "认识的编号都收")
+
+
+## 大镇子：布局指纹，五处要地、入口、守位；做完、复原可以反复来
+func big() -> void:
+	ok(Towns.check() == "", "两张名单的指纹 " + Towns.check())
+	var bad := []
+	for s: int in Seeds.BIG:
+		var p := BigPlan.new()
+		if p.build(s) != "" or p.places.size() != 5 or p.starts.size() < 4 or p.breaches.size() < 3 or p.place_pts.any(func(l: Array) -> bool: return l.size() < 12):
+			bad.append(s)
+	ok(bad.is_empty(), "%d 座大镇子都排得出来 %s" % [Seeds.BIG.size(), bad])
+	for i in int(a.get("n", "4")):
+		var id := Towns.big(Towns.LOOKS.keys()[i % 2], i * 37 + 3)
+		var m := await _town(id)
+		var why: String = load("res://tools/towns/pick.gd").fault(m)
+		ok(why == "" and Towns.known(id) and Towns.time_of(id) == "dusk", "%s %s %s" % [id, Towns.title(id), why])
+		for k in 2:
+			for p: Dictionary in m.places:
+				m.place_off(p.k)
+				m.place_off(p.k)
+			await get_tree().physics_frame
+			why = load("res://tools/towns/pick.gd").fault(m)
+			m.place_reset()
+			m.place_reset()
+		ok(why == "", "五处都做完了路也照样通 " + why)
+		if i < 2:
+			_sky(m)
+		m.free()
+
+
+## 天黑、停电之后，rise 都能变回原样；全黑和夜间行动的 fall 一样
+func _sky(m: GameMap) -> void:
+	var look := func() -> String:
+		var l := [m.sun.light_color, m.sun.light_energy, m.environment.tonemap_exposure, m.environment.ambient_light_energy, m.environment.fog_light_color, m._far_mat.get_shader_parameter("haze_col"), m._gi_mats[0].get_shader_parameter("gi_gain"),
+			m.environment.sky.sky_material.get_shader_parameter("gain"), m._batch._mats.glow.emission_energy_multiplier]
+		for x: Light3D in m.find_children("*", "Light3D", true, false):
+			l.append(x.visible)
+		return str(l)
+	var was: String = look.call()
+	Night.fall(m)
+	var dark: String = look.call()
+	Night.rise(m)
+	ok(look.call() == was and dark != was, "天亮了和原来一样")
+	for k: float in [0.2, 0.7, 0.4, 1.0]:
+		Night.dusk(m, k)
+	ok(look.call() == dark, "慢慢黑到底，和一下子天黑一样")
+	Night.dusk(m, 0.0)
+	Night.dusk(m, 0.5)
+	for on: bool in [false, false, true, true, false]:
+		Night.power(m, on)
+	var lit := m.find_children("*", "Light3D", true, false).filter(func(x: Light3D) -> bool: return x != m.sun and x.is_visible_in_tree() and not x.has_meta("own_power")).size()
+	var halo := m.find_children("*", "MultiMeshInstance3D", true, false).filter(func(x: Node3D) -> bool: return x.has_meta("mains"))
+	ok(lit == 0 and halo.size() > 0 and halo.all(func(x: Node3D) -> bool: return not x.visible) and m._batch._mats.glow.emission_energy_multiplier == 0.0, "停电以后一盏灯也不亮")
+	m.place_off("jail")
+	Night.rise(m)
+	ok(look.call() == was and m.places.all(func(p: Dictionary) -> bool: return p.on.visible and not p.off.visible), "收场以后灯、天、五处都复原")
 
 
 func _town(id: String) -> GameMap:

@@ -70,7 +70,9 @@ func _use(dt: float) -> void:
 		if u.k >= u.need:
 			uses.erase(u)
 			Sfx.at("pickup", u.pos, 14.0)
-			if u.kind == "crate":
+			if u.has("site"):
+				g.nt.did(u)
+			elif u.kind == "crate":
 				_open(u)
 			else:
 				_free(u.by)
@@ -207,9 +209,15 @@ func _loot_tick(dt: float) -> void:
 # ---------- 营救 ----------
 
 func _rescue() -> void:
-	var spots := g.map.hold_spots(g.zone)
-	spots.shuffle()
 	var p := _open_spot(g.map.plant_spots(g.zone))
+	captive_at(p)
+	g.point = p
+	g._guards(g.zone, g._n(4), [])
+	g._patrols(g._n(2))
+	g.set_exit([p])
+
+## 把被俘的人摆在这里，等人来松绑
+func captive_at(p: Vector3) -> void:
 	for m: Dictionary in g.run.captives():
 		if m.name == g.run.now.get("who", ""):
 			person = m
@@ -227,12 +235,15 @@ func _rescue() -> void:
 	captive.cmd.pitch = -0.45                # 低着头
 	captive.pitch = -0.45
 	uses.append({pos = p, text = "给 %s 松绑" % person.name, need = OPEN_TIME, k = 0.0, by = null, kind = "captive"})
-	g.point = p
-	g._guards(g.zone, g._n(4), [])
-	g._patrols(g._n(2))
-	g.set_exit([p])
 
 func _free(by: Character) -> void:
+	var c := join_us(by)
+	g.open_exit("%s 救出来了" % person.name, "护着他到撤离点", 130.0)
+	g.raise_alarm(c.global_position)
+	g._more = 6.0
+
+## 松了绑：他从现在起是小队的人
+func join_us(by: Character) -> Character:
 	var c := captive
 	c.bound = false
 	c.cmd = Cmd.new()
@@ -253,10 +264,8 @@ func _free(by: Character) -> void:
 	g._tell_name(c)
 	g.say_radio(c, ["谢了，快带我走", "我还能打，走", "总算来了"].pick_random())
 	Voice.mate(c, "thanks")
-	g.open_exit("%s 救出来了" % person.name, "护着他到撤离点", 130.0)
-	g.raise_alarm(c.global_position)
-	g._more = 6.0
 	g.brain[1].order = {kind = "follow", who = by} if by and by.is_player else {}
+	return c
 
 ## 被救的人现在是哪个角色
 func rescued() -> Character:

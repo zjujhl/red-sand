@@ -46,7 +46,9 @@ const KINDS := {
 	"loot": {name = "搜刮", goal = "抢补给，然后撤离", text = "镇上有三箱补给。拿到一箱就能走，每多拿一箱多一样奖励，但每拿一箱来的敌人也更多。"},
 	"rescue": {name = "营救", goal = "救出被俘的人", text = "先解开他的绳子，再护着他走到撤离点。他要是死了，任务就失败。"},
 	"hq": {name = "端掉指挥部", goal = "击毙指挥官，然后撤离", text = "最后一关。指挥官身边全是好手，得手之后剩下的人都会来追你们。"},
+	"town": {name = "一镇一夜", goal = "击毙指挥官，天亮前撤走", text = "一整夜都在这座镇子里。先打哪处你来定，做完一处就挑一样强化、治好伤；也可以直接去找指挥官，只是他人手多、装备好。"},
 }
+const MODES := {"town": "一镇一夜", "": "五关远征"}
 const LENGTH := 5
 ## 情报：改变敌人的打法和装备。risk 为 1 的奖励多一样
 const INTEL := {
@@ -105,6 +107,7 @@ var dice := RandomNumberGenerator.new()
 var gun: String:                 # 队长的枪、强化，单机时就是你的
 	get: return captain.gun
 	set(x): captain.gun = x
+var mode := ""                   # "" 五关远征；"town" 一镇一夜：只有一关，打一整夜
 var stage := 0
 var now := {}                    # 这一关 {kind, map, intel, gifts, who}
 var cards: Array = []            # 下一关可以选的路线，格式同上
@@ -204,7 +207,7 @@ func _missing() -> String:
 
 # ---------- 联机：真人与队员 ----------
 
-const SENT := ["diff", "ladder", "daily", "practice", "retries", "places", "stage", "now", "cards", "stock", "captain", "members", "recruits", "humans", "boss", "cuts", "log", "over", "won"]
+const SENT := ["mode", "diff", "ladder", "daily", "practice", "retries", "places", "stage", "now", "cards", "stock", "captain", "members", "recruits", "humans", "boss", "cuts", "log", "over", "won"]
 
 ## 发给其他人看的一份（不含身份）
 func dump() -> Dictionary:
@@ -270,12 +273,15 @@ static func saved(slot: String) -> Expedition:
 	if text == "":
 		return null
 	var d: Variant = str_to_var(text)
-	if not d is Dictionary or d.get("format", 0) != FORMAT or not d.get("run") is Dictionary or not d.run.has_all(SENT.filter(func(k: String) -> bool: return k not in ["ladder", "daily", "practice", "retries", "places"])):    # 0.14 以前的存档没有这几样
+	if not d is Dictionary or d.get("format", 0) != FORMAT or not d.get("run") is Dictionary or not d.run.has_all(SENT.filter(func(k: String) -> bool: return k not in ["mode", "ladder", "daily", "practice", "retries", "places"])):    # 0.14 以前的存档没有这几样
 		return null
 	return from(d.run)
 
 ## 一句话说明打到哪了
 func progress() -> String:
+	if mode == "town":
+		var done: Array = now.get("town", {}).get("done", [])
+		return "一镇一夜，做完 %d 处，%d 名队员，%s" % [done.size(), alive().size(), DIFFS[diff] + (" 加码 %d" % ladder if ladder > 0 else "")]
 	return "第 %d 关，%d 名队员，%s" % [stage + 1, alive().size(), DIFFS[diff] + (" 加码 %d" % ladder if ladder > 0 else "")]
 
 ## 这名玩家这一关是谁：自己的队员还在就是他；没了就是补充兵；新来的人接一名机器人队员。
@@ -375,7 +381,47 @@ func has(p: String) -> bool:                 # 机器人队员跟队长一样
 
 ## 越往后敌人越强：第一关 0，最后一关 2
 func heat() -> float:
-	return stage * 0.5
+	return minf(step() * 0.5, 2.0)
+
+## 打到第几步了：五关远征数关，一镇一夜数做完几处
+func step() -> int:
+	return stage if mode == "" else now.get("town", {}).get("done", []).size()
+
+# ---------- 一镇一夜 ----------
+
+## 新的一夜。loaded 是已经载入的图：外观挑同一套素材的，网页版不用等下载
+static func night(loaded := "") -> Expedition:
+	var r := Expedition.new(loaded if loaded != "" else "town")
+	r.mode = "town"
+	r.new_town(loaded)
+	return r
+
+func new_town(loaded := "") -> void:
+	var looks: Array = Towns.LOOKS.keys()
+	var same := looks.filter(func(l: String) -> bool: return Towns.LOOKS[l].pack == Towns.pack(loaded))
+	if not same.is_empty() and Web.on:
+		looks = same
+	stage = 0
+	cards = []
+	cuts = []
+	places = {}
+	now = {kind = "town", map = Towns.big(_one(looks)), intel = "", gifts = [], foes = ["hunter", "shield"], cut = ""}
+
+## 又欠每个人一样强化
+func owe() -> void:
+	for m: Dictionary in crew():
+		m.owed = m.get("owed", 0) + 1
+		_offer(m)
+
+func _offer(m: Dictionary) -> void:
+	if m.get("owed", 0) > 0 and m.offer.is_empty():
+		m.offer = offers(m)
+		m.due = not m.offer.is_empty()
+
+func pick(p: String, m: Dictionary) -> void:
+	take(p, m)
+	m.owed = m.get("owed", 1) - 1
+	_offer(m)
 
 # ---------- 路线 ----------
 
@@ -549,7 +595,7 @@ func finish(win: bool, why: String, secs: float, kills: int, lost: Array, got :=
 	var e := {kind = kind(), map = map_id(), win = win, why = why, secs = secs, kills = kills, lost = lost, gifts = []}
 	log.append(e)
 	stock = false
-	if not win or stage >= LENGTH - 1:
+	if not win or mode != "" or stage >= LENGTH - 1:
 		over = true
 		won = win
 		return
@@ -616,7 +662,7 @@ static func fate(m: Dictionary) -> String:
 	if m.alive:
 		return "活着回来了"
 	var d: Dictionary = m.died
-	var at := "第 %d 关" % (int(d.get("stage", 0)) + 1)
+	var at := "第 %d 关" % (int(d.get("stage", 0)) + 1) if not d.get("night", false) else ""
 	if d.get("left", false):
 		return at + "没赶上撤离，在%s被俘" % Towns.title(d.map)
 	var s := at + ("在" + place(d.place) if str(d.get("place", "")) != "" else "")
@@ -645,6 +691,8 @@ func score() -> int:
 
 func result() -> Dictionary:
 	var out := {day = daily, score = score(), stages = log.filter(func(l: Dictionary) -> bool: return l.win).size(), left = alive().size(), kills = 0, secs = 0}
+	if mode == "town":                         # 做完一处也算过一关
+		out.stages += now.get("town", {}).get("done", []).size()
 	for l: Dictionary in log:
 		out.kills += int(l.kills)
 		out.secs += int(l.secs)

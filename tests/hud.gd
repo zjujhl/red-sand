@@ -75,16 +75,26 @@ func look(n: String, clean := true) -> void:
 
 ## 雷达上的字和场景里的标记跟着位置走，碰到一起是正常的
 func mark(t: Array) -> bool:
-	return t[1].length() == 1 or (t[1].ends_with(" 米") and t[1].trim_suffix(" 米").is_valid_int()) or t[1].begins_with("救 ") or t[1] in ExpState.SHORT
+	return t[1].length() == 1 or (t[1].ends_with(" 米") and t[1].trim_suffix(" 米").is_valid_int()) or t[1].begins_with("救 ") or t[1] in ExpState.SHORT or place(t)
+
+func place(t: Array) -> bool:
+	return t[1] == "指挥部" or ExpTown.SITES.values().any(func(s: Dictionary) -> bool: return s.name == t[1])
 
 func shown(s: String) -> bool:
 	return texts.any(func(t: Array) -> bool: return s in t[1])
 
 func begin(kind: String, perks := [], intel := "") -> ExpGame:
-	var run := Expedition.new(main.map_id)
+	var run := Expedition.new("town")
+	if kind == "town":
+		run = Expedition.night("town")
 	run.perks.assign(perks)
+	if kind == "town":
+		await main.start_exp(run)
+		tap()
+		await ticks(3)
+		return main.game
 	run.stage = 4 if kind == "hq" else 1
-	run.now = {kind = kind, map = main.map_id, intel = intel, gifts = ["perk"]}
+	run.now = {kind = kind, map = "town", intel = intel, gifts = ["perk"]}
 	await main.start_exp(run)
 	tap()
 	await ticks(3)
@@ -99,6 +109,10 @@ func live(g: ExpGame) -> void:
 			c.controller.queue_free()
 			c.controller = null
 	g._more = 999.0
+	if g.nt:                             # 驻军也不再上场
+		for q: Dictionary in g.nt.sites.values():
+			q.left = 0
+		g.nt._roam = 9999.0
 	for t: String in ["我从侧面绕！", "别让他露头！"]:        # 敌人喊话的字幕一直在，看会不会压着别的
 		main.exp_hud._heard.append({t = 999.0, text = t, pos = g.player.global_position + Vector3(5, 0, 0)})
 
@@ -133,6 +147,32 @@ func exped() -> void:
 		await look(k + "_1brief")
 		await live(g)
 		await look(k + "_2live")
+		if k == "town":
+			g.nt.twists = []
+			for yaw in 8:                      # 转一圈：五处的名字谁也别压着谁
+				main.pc.look.x = yaw * TAU / 8.0
+				await frames()
+				var l: Array = texts.filter(func(t: Array) -> bool: return place(t))
+				var hit := []
+				for i in l.size():
+					for j in i:
+						if l[i][0].intersection(l[j][0]).get_area() > 12.0:
+							hit.append(l[i][1] + l[j][1])
+				ok(l.size() == 5 and hit.is_empty(), "朝 %d 度：%d 处都标着，没有叠在一起 %s" % [yaw * 45, l.size(), str(hit)])
+			g.nt._done("radio", g.player)
+			await ticks(20)
+			await look("town_3done")
+			ok(shown("电台炸了") and shown("挑一样强化"), "做完一处的提示")
+			main.buy.open()
+			await frames()
+			await look("town_3pick")
+			ok(not shown("电台炸了") and not texts.any(func(t: Array) -> bool: return place(t)), "挑强化时别的字让开")
+			main.buy.close()
+			g.nt._done("power", g.player)
+			await ticks(20)
+			await look("town_3black")
+			ok(shown("全镇停电"), "停电的提示")
+			await ticks(64 * 6)
 		if k in ["bomb", "hq", "loot", "rescue"]:
 			g.open_exit("出口开了", "说明", 90.0)
 			await ticks(20)
@@ -175,11 +215,11 @@ func exped() -> void:
 		ok(not shown("牺牲") and shown("已救回") and n > 0, "打赢了，倒下的人会抬回来")
 		ok(not texts.any(func(t: Array) -> bool: return t[1].begins_with("0:0")) and g.xs.goals().is_empty() and shown("任务完成"), "打完不再倒数、不再指路")
 	# 队员五名、道具四样、无线电说满，左边一列也放得下
-	var run := Expedition.new(main.map_id)
+	var run := Expedition.new("town")
 	run.perks.assign(["sync", "decoy", "mortar", "charge"])
 	run._hire("medic")
 	run.stage = 3
-	run.now = {kind = "raid", map = main.map_id, intel = "", gifts = ["perk"]}
+	run.now = {kind = "raid", map = "town", intel = "", gifts = ["perk"]}
 	await main.start_exp(run)
 	tap()
 	g = main.game

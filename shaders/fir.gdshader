@@ -5,6 +5,7 @@ render_mode cull_disabled, depth_prepass_alpha;
 uniform sampler2D tex : source_color, repeat_disable, filter_linear_mipmap_anisotropic;
 uniform vec3 sky_col = vec3(0.35, 0.45, 0.65);
 uniform vec3 haze_col = vec3(0.6);
+uniform float dim_k = 1.0;            // 天黑时天光和雾一起暗下来
 uniform vec3 haze_k = vec3(0.0022, 35.0, 0.6);
 varying vec3 wpos;
 varying vec3 axis_n;
@@ -32,7 +33,7 @@ void fragment() {
 	SPECULAR = 0.15;
 	float so;
 	vec4 g = gi(vec3(wpos.x, min(wpos.y, 9.0), wpos.z), vec3(0.0), axis_n, so);
-	IRRADIANCE = vec4(mix(sky_col * (0.65 + 0.35 * axis_n.y), g.rgb, g.a * step(wpos.y, 11.0)), 1.0);
+	IRRADIANCE = vec4(mix(sky_col * dim_k * (0.65 + 0.35 * axis_n.y), g.rgb, g.a * step(wpos.y, 11.0)), 1.0);
 	float d = distance(wpos, CAMERA_POSITION_WORLD);
-	FOG = vec4(haze_col, min(1.0 - exp(-max(d - haze_k.y, 0.0) * haze_k.x), haze_k.z));
+	FOG = vec4(haze_col * dim_k, min(1.0 - exp(-max(d - haze_k.y, 0.0) * haze_k.x), haze_k.z));
 }

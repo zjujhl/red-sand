@@ -42,8 +42,9 @@ func _member(v: Container, x: Dictionary, text: String) -> void:
 
 func show_start(keep := false) -> void:
 	var old := run
-	if not keep or run == null or run.stage > 0 or run.cards.size() < 2 or run.daily != "":     # 打过的那一队不能接着用
-		run = Expedition.new(m.exp_map.call())
+	var town := Settings.exp_mode == "town"
+	if not keep or run == null or run.stage > 0 or run.cards.size() < 2 and run.mode == "" or run.daily != "" or run.over or run.mode != Settings.exp_mode or run.now.has("town"):     # 打过的那一队不能接着用
+		run = Expedition.night(m.exp_map.call()) if town else Expedition.new(m.exp_map.call())
 		run.diff = old.diff if old and old.daily == "" else Settings.difficulty
 		run.ladder = old.ladder if old else 0
 		run.gun = Settings.exp_gun
@@ -53,9 +54,10 @@ func show_start(keep := false) -> void:
 	v.add_theme_constant_override("separation", 5)
 	if Career.data.is_empty():
 		Career.load_file()
-	if Career.data.best.exp_ladder == 0:       # 打赢过的人不用再看
-		_line(v, "你带三名队员连打五关，以少打多。倒下的人 25 秒内能救，每关一次，没救回来就没了。")
 	var old_run := Expedition.saved("solo")
+	if Career.data.best.exp_ladder == 0 and old_run == null:       # 打过的人不用再看
+		_line(v, "你带三名队员，在一座大镇子里打一整夜。倒下的人 25 秒内能救，没救回来就没了。" if town else "你带三名队员连打五关，以少打多。倒下的人 25 秒内能救，每关一次，没救回来就没了。")
+	_mode_row(v, Settings.exp_mode, func() -> void: show_start.call_deferred(true))
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 8)
 	v.add_child(top)
@@ -80,14 +82,52 @@ func show_start(keep := false) -> void:
 	loadout_rows(v)
 	_diff_rows(v, run, func() -> void: show_start.call_deferred(true))
 	_boss_line(v)
+	m.tighten(v)
+	if town:
+		_town_card(v, run)
+		m._start_button(v, "出发", func() -> void: m.exp_requested.emit(run))
+		return
 	_line(v, "第 1 关  挑一条路", 21, UiKit.TEXT)
 	v.add_child(_road_row(run.cards, func(i: int) -> void: run.choose(i, true), run.cards.find(run.cards.filter(func(c: Dictionary) -> bool: return c.kind == run.now.kind)[0])))
 	m._start_button(v, "出发", func() -> void: m.exp_requested.emit(run))
 
+func _mode_row(v: VBoxContainer, cur: String, again: Callable) -> void:
+	var keys := Expedition.MODES.keys()
+	m._row(v, "打哪一种", m._choice(Expedition.MODES.values(), keys.find(cur), func(i: int) -> void:
+		Settings.exp_mode = keys[i]
+		Settings.save()
+		again.call()))
+
+## 这一夜在哪、五处地方各有什么好处
+func _town_card(v: VBoxContainer, r: Expedition, long := true) -> void:
+	if long:
+		_line(v, "%s：%s" % [Towns.title(r.map_id()), Towns.note(r.map_id())], 17, UiKit.TEXT)
+	if not net:
+		_line(v, "从黄昏打到天亮，最多 15 分钟，中间不读图。先打哪处你来定，每做完一处就治好伤、补满子弹，再挑一样强化。", 15)
+	var done: Array = r.now.get("town", {}).get("done", [])
+	var h := GridContainer.new()
+	h.columns = 4 if net else 2
+	h.add_theme_constant_override("h_separation", 14)
+	h.add_theme_constant_override("v_separation", 2)
+	for k: String in ExpTown.ORDER:
+		var c := VBoxContainer.new()
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.add_theme_constant_override("separation", 0)
+		var on: bool = k in done
+		c.add_child(UiKit.label(ExpTown.SITES[k].name + ("（做完了）" if on else ""), 17, UiKit.GOOD if on else UiKit.ACC))
+		var t := UiKit.label(ExpTown.SITES[k].gain, 14, UiKit.DIM)
+		t.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		t.custom_minimum_size.x = 190 if net else 290
+		c.add_child(t)
+		h.add_child(c)
+	v.add_child(h)
+
 ## 上次停在两关之间就回到那一页，打到一半就从那一关开头来
 func _resume(r: Expedition) -> void:
 	run = r
-	if r.cards.is_empty():
+	if r.daily == "":
+		Settings.exp_mode = r.mode
+	if r.cards.is_empty() or r.mode != "":
 		if r.daily != "":
 			r.retries += 1
 		m.exp_requested.emit(r)
@@ -131,6 +171,8 @@ func _diff_rows(v: VBoxContainer, r: Expedition, again: Callable) -> void:
 		r.ladder = mini(r.ladder, top) if r.diff > 0 else 0
 	var step := func(n: int) -> void:
 		r.ladder = n
+		if r.mode != "":
+			return
 		r.deal(r.now.map)                    # 路线卡上的敌人跟着变
 		r.choose(0 if Expedition.INTEL[r.cards[0].intel].risk == 0 else 1, true)
 	var h := m._choice(Expedition.DIFFS, r.diff, func(i: int) -> void:
@@ -228,7 +270,7 @@ func share_button(r: Dictionary) -> Button:
 ## 最后要对付谁、已经怎么削弱了他
 func _boss_line(v: Container) -> void:
 	var b: Dictionary = Expedition.BOSSES[run.boss]
-	_line(v, "最后一关的指挥官：%s，%s" % [b.name, b.short], 17, UiKit.BAD)
+	_line(v, ("指挥官：" if run.mode != "" else "最后一关的指挥官：") + "%s，%s" % [b.name, b.short], 17, UiKit.BAD)
 	if not run.cuts.is_empty():
 		_line(v, "已经做到：" + run.cuts_text(), 17, UiKit.GOOD)
 
@@ -296,12 +338,21 @@ func _road_row(cards: Array, picked: Callable, cur := 0) -> Control:
 func room_rows(v: VBoxContainer) -> void:
 	run = Net.run
 	net = true
+	_mode_row(v, run.mode, func() -> void:
+		Net.new_run()
+		Net.lobby.map = Net.run.map_id()
+		Net.push_lobby.call_deferred())
+	run = Net.run
 	_diff_rows(v, run, func() -> void:
 		Net.share_run()
 		Net.push_lobby.call_deferred())
 	var old := Expedition.saved("room")
-	if old and run.stage == 0:
-		v.add_child(UiKit.button("接着上次：" + old.progress(), Net.resume_run, 17))
+	var fresh := run.stage == 0 and not run.now.has("town")
+	if old and fresh:
+		v.add_child(UiKit.button("接着上次：" + old.progress(), Net.resume_run, 14))
+	if run.mode != "":
+		_town_card(v, run, old == null or not fresh)
+		return
 	if run.cards.is_empty():
 		return
 	if run.stage > 0:
@@ -317,9 +368,15 @@ func room_slots(v: VBoxContainer) -> void:
 	var lb := Net.lobby
 	var r := Expedition.from(lb.exp)
 	var me := Net.mine()
-	if me.get("due", false) and not lb.started:       # 接着上次的：还有一样强化没挑
+	if me.get("due", false) and not lb.started and r.mode == "":       # 接着上次的：还有一样强化没挑
 		m._row(v, "挑一样强化", m._choice(me.offer.map(func(p: String) -> String: return Expedition.PERKS[p].name), me.offer.find(lb.votes.get(Net.my_id(), {}).get("perk", "")), func(i: int) -> void: Net.vote.call_deferred(me.offer[i])))
-	if r.stage > 0:
+	if r.mode != "":
+		if not Net.is_host():
+			net = true
+			_town_card(v, r)
+		if Career.data.get("best", {}).get("exp_ladder", 0) == 0:
+			_line(v, "空位由机器人补上。倒下的人 %d 秒内能救；没救回来，等队友做完下一处就能归队。" % int(r.down_time()), 15)
+	elif r.stage > 0:
 		_line(v, "接着上次：已经打完 %d 关。倒下的人 %d 秒内能救，救不回来下一关只能当补充兵。" % [r.stage, int(r.down_time())], 17)
 	elif Career.data.get("best", {}).get("exp_ladder", 0) > 0:      # 打赢过的人只看这一关的情报
 		_line(v, "第一关 %s：%s。%s" % [Expedition.KINDS[r.kind()].name, Expedition.KINDS[r.kind()].goal, "情报：%s，%s" % [Expedition.INTEL[r.now.intel].name, Expedition.INTEL[r.now.intel].text] if r.now.intel != "" else ""], 17)
@@ -479,6 +536,20 @@ func _ready_go() -> void:
 func _progress() -> void:
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 6)
+	if run.mode != "":
+		var done: Array = run.now.get("town", {}).get("done", [])
+		for k: String in ExpTown.ORDER + ["hq"]:
+			var on: bool = k in done or k == "hq" and run.won
+			var c := VBoxContainer.new()
+			c.add_theme_constant_override("separation", 3)
+			var bar := ColorRect.new()
+			bar.color = UiKit.GOOD if on else Color(1, 1, 1, 0.16)
+			bar.custom_minimum_size = Vector2(61, 6)
+			c.add_child(bar)
+			c.add_child(UiKit.label("指挥官" if k == "hq" else ExpTown.SITES[k].name, 14, UiKit.TEXT if on else UiKit.DIM))
+			h.add_child(c)
+		m._left.add_child(h)
+		return
 	for i in Expedition.LENGTH:
 		var c := VBoxContainer.new()
 		c.add_theme_constant_override("separation", 3)
@@ -590,9 +661,9 @@ func _summary(kills: int) -> void:
 	if run.daily != "":
 		_line(v, "%s：%s" % [_day(run.daily), Expedition.result_text(run.result())], 18, UiKit.ACC)
 	if not net:
-		_line(v, "%d 人出发，%d 人活着回来。全队打倒 %d 人，其中你 %d 人。" % [run.members.size(), home, kills, run.captain.kills])
+		_line(v, "队里 %d 人，%d 人活着回来。全队打倒 %d 人，其中你 %d 人。" % [run.members.size(), home, kills, run.captain.kills])
 	else:
-		_line(v, "%d 名队员出发，%d 人活着回来。全队打倒 %d 人。" % [run.members.size(), home, kills])
+		_line(v, "队员 %d 人，%d 人活着回来。全队打倒 %d 人。" % [run.members.size(), home, kills])
 		_member(v, run.captain.merged({alive = true}, true), "%s，打倒 %d 人" % [run.captain.by, run.captain.kills])
 	v.add_child(m._spacer(4))
 	for x: Dictionary in run.members:

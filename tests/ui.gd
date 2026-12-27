@@ -70,11 +70,14 @@ func _ready() -> void:
 	for q: Array in [["常规", main.menu._show_settings], ["画面", main.menu._show_video], ["按键", main.menu._show_keys], ["说明", main.menu._show_help], ["远征说明", func() -> void:
 		main.menu._help_tab = 1
 		main.menu._show_help()
-		main.menu._help_tab = 0], ["敌人的打法", func() -> void:
+		main.menu._help_tab = 0], ["一镇一夜的说明", func() -> void:
 		main.menu._help_tab = 2
 		main.menu._show_help()
-		main.menu._help_tab = 0], ["特殊敌人", func() -> void:
+		main.menu._help_tab = 0], ["敌人的打法", func() -> void:
 		main.menu._help_tab = 3
+		main.menu._show_help()
+		main.menu._help_tab = 0], ["特殊敌人", func() -> void:
+		main.menu._help_tab = 4
 		main.menu._show_help()
 		main.menu._help_tab = 0], ["对局", main.menu._show_setup], ["训练场", main.menu._show_practice]]:
 		q[1].call()
@@ -207,6 +210,10 @@ func fits(n: String) -> void:
 func exped_pages() -> void:
 	var m: Menu = main.menu
 	Expedition.new("town").save(false)        # 有没打完的一轮时，多一个按钮
+	Settings.exp_mode = ""
+	m.exp.show_start()
+	await fits("出发页，五关远征")
+	Settings.exp_mode = "town"
 	m.exp.show_start()
 	await fits("出发页")
 	ok(main.menu.find_children("*", "Button", true, false).any(func(b: Button) -> bool: return b.is_visible_in_tree() and b.text.begins_with("接着上次")), "能接着上次的打")
@@ -282,6 +289,13 @@ func exped_room() -> void:
 		Net.lobby.players.append({peer = 20 + i, name = "名字有十二个字的朋友啊" + "甲乙丙"[i], team = 1, ready = i > 0, ping = 120, loaded = false, slot = i + 1})
 	Net.push_lobby()
 	await fits("远征房间")
+	Settings.exp_mode = ""
+	Net.new_run()
+	Net.push_lobby()
+	await fits("远征房间，五关远征")
+	Settings.exp_mode = "town"
+	Net.new_run()
+	Net.push_lobby()
 	Expedition.new("town").save(true)
 	Net.push_lobby()
 	await fits("远征房间，有没打完的一轮")

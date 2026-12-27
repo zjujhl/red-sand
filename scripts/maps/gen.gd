@@ -24,8 +24,7 @@ var _time := ""
 
 
 func _init(id: String) -> void:
-	plan = TownPlan.new()
-	plan.build(Towns.seed_of(id))
+	plan = Towns.plan(id)
 	map_id = id
 	Towns.fit(self, plan)
 	var s := Towns.seed_of(id)
@@ -215,7 +214,7 @@ func _build_heights() -> void:
 
 # ───────────────────────── 掩体与摆设 ─────────────────────────
 
-const BAGS := 8             # 沙袋最费三角面，一座镇子最多这么几处，多出来的砌成矮墙
+const BAGS := 8             # 沙袋最费三角面，一座镇子最多这么几处，多出来的砌成矮墙。指挥部的不算在内
 
 func _build_props() -> void:
 	var bags := plan.covers.filter(func(c: Array) -> bool: return c[0] == "bags").size()
@@ -224,7 +223,7 @@ func _build_props() -> void:
 		var k: String = c[0]
 		if k == "bags":
 			i += 1
-			if bags > BAGS and i * BAGS / bags == (i - 1) * BAGS / bags:
+			if bags > BAGS and i * BAGS / bags == (i - 1) * BAGS / bags and not (places and places[-1].rect.has_point(Vector2(c[1], c[2]))):
 				k = "kerb"
 		_thing(k, (c[1] + c[3] * 0.5) / CELL, (c[2] + c[4] * 0.5) / CELL, c[5] * PI / 2, c[6])
 

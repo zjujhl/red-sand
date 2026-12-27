@@ -156,6 +156,8 @@ var hold_pts := [
 var weak_pts := [[], [], []]      # hold_pts 里容易吃亏的守位（下标），由 tests/sim.gd 统计得出
 var start_pts := []                # 新镇子才有：小队可以出发的几处
 var plan: TownPlan                 # 新镇子的布局；手工图为空
+var places := []                   # 大镇子的五处要地 [{k 种类, name 显示用, at 站在哪儿动手, look 朝哪看, rect 场子, core 正中那件占的地, yaw 正面朝向}]；别的图为空
+var place_pts := []                # 每处的守位，格式同 hold_pts
 
 var environment: Environment
 var sun: DirectionalLight3D
@@ -171,6 +173,12 @@ var _nav_src := NavigationMeshSourceGeometryData3D.new()
 var _prop_rects: Array = []
 var _lamps: Array[OmniLight3D] = []
 var _batch_nodes: Array[Array] = []
+var _models := []
+var _casters := []                 # 只投影子的那一份道具
+var _minor := []                   # 不投影子的小道具
+var model_chunk := Vector2(27, 29) # 同一种道具多大一块合成一件（米）
+var lamp_shade := 50.0             # 灯离多远就不投影子了
+var reach := [[48.0, 72.0, 0.0], [16.0, 26.0, 40.0], [0.0, 0.0, 0.0], [48.0, 72.0, 0.0], [0.0, 0.0, 0.0]]      # 细节、碎屑、道具、小道具、道具的影子各画多远（米，按画质），0 为不限
 var _surf_mats: Array[ShaderMaterial] = []
 var _noise_tex: ImageTexture
 var _open_tex: ImageTexture
@@ -288,6 +296,22 @@ func hold_spots(zone: int) -> Array:
 		return {pos = _c(a[0], a[1]), look = _c(a[2], a[3]) + Vector3.UP * 1.5})
 
 
+## 第 i 处的守位，格式同 hold_spots
+func place_holds(i: int) -> Array:
+	return (place_pts[i] as Array).map(func(a: Array) -> Dictionary:
+		return {pos = _c(a[0], a[1]), look = _c(a[2], a[3]) + Vector3.UP * 1.5})
+
+
+## 这一处做完以后的样子，可以重复调用。只换样子，不改碰撞
+func place_off(k: String) -> void:
+	Places.off(self, k)
+
+
+## 五处都复原
+func place_reset() -> void:
+	Places.reset(self)
+
+
 func weak_spots(zone: int) -> Array:
 	return weak_pts[zone].map(func(i: int) -> Vector3: return _c(hold_pts[zone][i][0], hold_pts[zone][i][1]))
 
@@ -323,7 +347,10 @@ func radar_texture() -> ImageTexture:
 			elif floor_height(Vector3(cx + 0.5, 0, cz + 0.5) * CELL) > 0.3:
 				c = Color(0.92, 0.86, 0.75, 0.68)
 			var s := site_at(Vector3(cx + 0.5, 0, cz + 0.5) * CELL)
-			if s >= 0:
+			if places:
+				if places.any(func(q: Dictionary) -> bool: return q.rect.has_point(Vector2(cx + 0.5, cz + 0.5) * CELL)):
+					c = c.lerp(Color(0.95, 0.66, 0.22, 0.72), 0.5)
+			elif s >= 0:
 				c = c.lerp(Color(0.92, 0.36, 0.22, 0.72) if s == 0 else Color(0.26, 0.56, 0.92, 0.72), 0.55)
 			img.fill_rect(Rect2i(cx * 8, cz * 8, 8, 8), c)
 	for r: Array in _prop_rects:
@@ -365,20 +392,23 @@ func apply_quality(q: int) -> void:
 	for l in _lamps:
 		l.shadow_enabled = q >= 2
 		l.shadow_caster_mask = 0xFFFFFFFF & ~WeaponModel.FP_LAYER
+		l.distance_fade_shadow = lamp_shade
 	for m in _surf_mats:
 		m.set_shader_parameter("bump", q >= 1)
-	_set_range(MeshKit.Batch.DETAIL, [48.0, 72.0, 0.0][q])
-	_set_range(MeshKit.Batch.MICRO, [16.0, 26.0, 40.0][q])
+	_set_range(_batch_nodes[MeshKit.Batch.DETAIL], reach[0][q])
+	_set_range(_batch_nodes[MeshKit.Batch.MICRO], reach[1][q])
+	_set_range(_models, reach[2][q])
+	_set_range(_minor, reach[3][q])
+	_set_range(_casters, reach[4][q])
 
 
 ## 暂时取消按距离隐藏小物件（apply_quality 会恢复）
 func show_all() -> void:
-	_set_range(MeshKit.Batch.DETAIL, 0.0)
-	_set_range(MeshKit.Batch.MICRO, 0.0)
+	_set_range(_batch_nodes[MeshKit.Batch.DETAIL] + _batch_nodes[MeshKit.Batch.MICRO] + _models + _minor + _casters, 0.0)
 
 
-func _set_range(lod: int, dist: float) -> void:
-	for mi: GeometryInstance3D in _batch_nodes[lod]:
+func _set_range(l: Array, dist: float) -> void:
+	for mi: GeometryInstance3D in l:
 		mi.visibility_range_end = dist
 
 
@@ -391,6 +421,7 @@ func build(quality: int) -> void:
 	_rng.seed = build_seed
 	_carve()
 	_batch = MeshKit.Batch.new()
+	_batch.lean = not places.is_empty()
 	_setup_materials()
 	_stone_body = _body("stone")
 	_build_ground()
@@ -401,6 +432,8 @@ func build(quality: int) -> void:
 	_build_lintels()
 	_build_breaches()
 	_build_props()
+	if places:
+		Places.build(self)
 	_build_dressing()
 	_build_outside()
 	_build_signs()
@@ -627,7 +660,7 @@ var _model_meshes := {}
 ## 登记一个道具实例；只管外观，碰撞仍由 _prop_col 等单独建立。
 ## tint.a = 改色程度；small 为小件，不投影且中距离淡出。
 func _model(id: String, xf: Transform3D, tint := Color(1, 1, 1, 0), small := false) -> void:
-	var k := "%s|%d|%d|%d" % [id, int(small), floori(xf.origin.x / 27.0), floori(xf.origin.z / 29.0)]
+	var k := "%s|%d|%d|%d" % [id, int(small), floori(xf.origin.x / model_chunk.x), floori(xf.origin.z / model_chunk.y)]
 	if not _model_bins.has(k):
 		_model_bins[k] = {id = id, small = small, xf = [] as Array[Transform3D], col = PackedColorArray()}
 	_model_bins[k].xf.append(xf)
@@ -731,7 +764,16 @@ func _flush_models() -> void:
 		mi.multimesh = mm
 		if b.small:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			_batch_nodes[MeshKit.Batch.DETAIL].append(mi)
+			_minor.append(mi)
+		else:
+			_models.append(mi)
+			if _batch.lean:                 # 大图：影子另算，只有近处的道具才投
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				var s := MultiMeshInstance3D.new()
+				s.multimesh = mm
+				s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+				add_child(s)
+				_casters.append(s)
 		add_child(mi)
 	_model_bins.clear()
 
@@ -2086,9 +2128,10 @@ func _build_signs() -> void:
 		add_child(l)
 	_batch.material("mark", _spray_material(Color.WHITE, 0.66))
 	# 包点地面虚线框
-	for i in 2:
-		var r: Rect2 = site_rects[i]
-		var col := (red if i == 0 else blue).lerp(Color(0.85, 0.8, 0.7), 0.10).srgb_to_linear()
+	var marks: Array = places.map(func(q: Dictionary) -> Array: return [q.rect.grow(-1.0), Color(0.62, 0.46, 0.10)]) if places else [[site_rects[0], red], [site_rects[1], blue]]
+	for q: Array in marks:
+		var r: Rect2 = q[0]
+		var col: Color = q[1].lerp(Color(0.85, 0.8, 0.7), 0.10).srgb_to_linear()
 		for side in 4:
 			var h := side % 2 == 0
 			var len := r.size.x if h else r.size.y

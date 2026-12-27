@@ -110,6 +110,8 @@ func scale(v: Character, id: String, dir: Vector3, grp: int) -> float:
 	if boss == "tu":
 		k = 0.27
 	k *= 0.75 if g.run.hard(5) else 1.0
+	if g.nt:                                         # 一镇一夜：什么都没拔掉就去找他，更难打
+		k *= 0.62 + 0.095 * g.nt.n_done()
 	if boss == "tu":
 		if not bare and (Basis(Vector3.UP, v.yaw) * Vector3.FORWARD).dot(dir) < 0.2:
 			k *= 0.56

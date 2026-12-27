@@ -386,6 +386,8 @@ func _death(c: Character, s: Vector2) -> void:
 
 ## 准星指向队友时显示名字
 func _ally_name(c: Character, s: Vector2) -> void:
+	if game is ExpGame and game.state == Game.State.FREEZE:       # 开场说明正占着屏幕中间
+		return
 	var a := c.eye()
 	var d := c.aim_dir()
 	for o in game.chars:
@@ -748,7 +750,7 @@ func _messages(c: Character, s: Vector2) -> void:
 		_panel(Rect2(s.x * 0.5 - 250, 112, 500, 82), Color(0.05, 0.05, 0.05, 0.62), 8)
 		_text(Vector2(s.x * 0.5, 150), side, 30, _team_col(c.team), 1)
 		_text(Vector2(s.x * 0.5, 180), goal, 18, UiKit.DIM, 1)
-	if not ban.is_empty() and game.state != Game.State.OVER:
+	if not ban.is_empty() and game.state != Game.State.OVER and not (game.exped and pc.ui_block):
 		var k := clampf(ban.t / 0.25, 0, 1)
 		k = 1.0 - pow(1.0 - k, 3)
 		var h := 96.0

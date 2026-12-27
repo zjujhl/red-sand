@@ -7,7 +7,6 @@ extends RefCounted
 
 const VER := 1                      # 布局算法改了就加一：旧编号的镇子不再认
 const STYLES := ["巷", "街", "场", "坡"]    # 窄巷老城 / 一条大街 / 大集市 / 高低错落
-const N := 4                        # 骨架是 4×4 个场子
 const DIR := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
 
 ## 与 GameMap 同名的布局数据，格子坐标
@@ -41,6 +40,9 @@ var roofs := []                     # 能上的屋顶 [x, z, w, h]
 var tower := []                     # 地标占的地 [x, z, w, h]
 var info := {}
 
+var nx := 4                         # 骨架是 4×4 个场子；大镇子更多，见 plan_big.gd
+var nz := 4
+var _main := []                     # 要紧的场子：总要挖出来，不盖顶
 var _g := RandomNumberGenerator.new()
 var _cell := PackedByteArray()      # 0 实心 1 露天 2 有顶
 var _lev := PackedByteArray()       # 地面高低，单位 0.1 米；255 是坡道
@@ -60,8 +62,7 @@ func build(s: int, strict := false) -> String:
 	_g.seed = s
 	style = s % STYLES.size()
 	turn = _r(4)
-	gw = 38 + _r(5)
-	gh = 40 + _r(5)
+	_size()
 	_cell.resize(gw * gh)
 	_cell.fill(0)
 	_lev.resize(gw * gh)
@@ -88,6 +89,11 @@ func build(s: int, strict := false) -> String:
 		_find_tower()
 		_rotate()
 	return why
+
+
+func _size() -> void:
+	gw = 38 + _r(5)
+	gh = 40 + _r(5)
 
 
 # ───────────────────────── 小工具 ─────────────────────────
@@ -220,30 +226,30 @@ func _cross(a: Array, b: Array, grow := 0) -> bool:
 # ───────────────────────── 骨架 ─────────────────────────
 
 ## 场子和它们之间的连接：先连成一片，再多连几条成环
-func _bones() -> String:
+func _net() -> void:
 	var small := style == 0
-	for j in N:
-		for i in N:
-			var x0 := 2 + i * (gw - 4) / N
-			var z0 := 2 + j * (gh - 4) / N
-			var pw := 2 + (i + 1) * (gw - 4) / N - x0
-			var ph := 2 + (j + 1) * (gh - 4) / N - z0
+	for j in nz:
+		for i in nx:
+			var x0 := 2 + i * (gw - 4) / nx
+			var z0 := 2 + j * (gh - 4) / nz
+			var pw := 2 + (i + 1) * (gw - 4) / nx - x0
+			var ph := 2 + (j + 1) * (gh - 4) / nz - z0
 			var w := _rr(3, 5 if small else 7)
 			var h := _rr(3, 5 if small else 6)
 			_room.append([x0 + _r(pw - w + 1), z0 + _r(ph - h + 1), w, h])
-	var road := 1 + _r(2)                # 大街在哪一列
+	var road := 1 + _r(nx - 2)           # 大街在哪一列
 	var e := []
-	for j in N:
-		for i in N:
-			var a := j * N + i
-			if i + 1 < N:
+	for j in nz:
+		for i in nx:
+			var a := j * nx + i
+			if i + 1 < nx:
 				e.append([a, a + 1])
-			if j + 1 < N:
-				e.append([a, a + N])
+			if j + 1 < nz:
+				e.append([a, a + nx])
 	_mix(e)
 	if style == 1:                       # 大街一定从头通到尾
 		e.sort_custom(func(p: Array, q: Array) -> bool: return _on(p, road) and not _on(q, road) or _on(p, road) == _on(q, road) and p[0] * 20 + p[1] < q[0] * 20 + q[1])
-	var up := range(N * N)
+	var up := range(nx * nz)
 	var root := func(x: int) -> int:
 		while up[x] != x:
 			x = up[x]
@@ -258,19 +264,24 @@ func _bones() -> String:
 		elif _hit(66):
 			more.append(q)
 	_link.append_array(more)
-	_t = N * (N - 1) + _r(N)
-	_ct = _r(N)
+
+
+## 挑出两边的场子、两个包点和中路
+func _bones() -> String:
+	_net()
+	_t = nx * (nz - 1) + _r(nx)
+	_ct = _r(nx)
 	_room[_t] = [clampi(_room[_t][0], 2, gw - 12), gh - 7, 10, 5]
 	_room[_ct] = [clampi(_room[_ct][0], 2, gw - 12), 2, 10, 5]
 	# 两个包点：离进攻方远、左右错开、至少两个口
 	var d0 := _hops(_t)
 	var d1 := _hops(_ct)
 	var best := -9999
-	for a in N * N:
-		for b in N * N:
-			if a == b or a in [_t, _ct] or b in [_t, _ct] or a % N <= b % N or _deg(a) < 2 or _deg(b) < 2:
+	for a in nx * nz:
+		for b in nx * nz:
+			if a == b or a in [_t, _ct] or b in [_t, _ct] or a % nx <= b % nx or _deg(a) < 2 or _deg(b) < 2:
 				continue
-			var s := _r(16) - 5 * absi(2 * d1[a] - 3) - 5 * absi(2 * d1[b] - 3) - 12 * absi(d0[a] - d0[b]) + 6 * mini(d0[a] + d0[b], 7) + 10 * mini(a % N - b % N, 2)
+			var s := _r(16) - 5 * absi(2 * d1[a] - 3) - 5 * absi(2 * d1[b] - 3) - 12 * absi(d0[a] - d0[b]) + 6 * mini(d0[a] + d0[b], 7) + 10 * mini(a % nx - b % nx, 2)
 			if mini(d0[a], d0[b]) < 2:
 				s -= 60
 			if s > best:
@@ -280,10 +291,10 @@ func _bones() -> String:
 		return "没地方放包点"
 	# 中路：靠近正中、路口多的场子
 	best = -9999
-	for a in N * N:
+	for a in nx * nz:
 		if a in _site or a in [_t, _ct]:
 			continue
-		var s := _deg(a) * 5 - 5 * absi(a % N * 2 - 3) - 5 * absi(a / N * 2 - 3)
+		var s := _deg(a) * 5 - 5 * absi(a % nx * 2 - 3) - 5 * absi(a / nx * 2 - 3)
 		if s > best:
 			best = s
 			_mid = a
@@ -294,11 +305,12 @@ func _bones() -> String:
 		if not _grow(a, w, h, big):
 			return "场子挤在一起"
 		big.append(a)
+	_main = _site + [_t, _ct, _mid]
 	return ""
 
 
 func _on(q: Array, col: int) -> bool:
-	return q[1] == q[0] + N and q[0] % N == col
+	return q[1] == q[0] + nx and q[0] % nx == col
 
 
 ## 把场子扩大到 w×h，尽量不离开原处，也不碰到别的大场子
@@ -329,7 +341,7 @@ func _deg(a: int) -> int:
 
 func _hops(a: int) -> Array:
 	var d := []
-	d.resize(N * N)
+	d.resize(nx * nz)
 	d.fill(99)
 	d[a] = 0
 	var q := [a]
@@ -348,24 +360,28 @@ func _hops(a: int) -> Array:
 
 func _rooms() -> void:
 	var dug := []
-	for a in N * N:
-		var main: bool = a in _site or a in [_t, _ct, _mid]
+	for a in nx * nz:
+		var main: bool = a in _main
 		dug.append(main or _deg(a) > 1)              # 死胡同不挖
 		if not dug[a]:
 			continue
 		var r: Array = _room[a]
 		_dig(r[0], r[1], r[2], r[3], not main and _hit(30 if style == 0 else 16), 1 if a in _site else _r(2))
-		yards.append(r + ["", a, "a" if a == _site[0] else ("b" if a == _site[1] else ("mid" if a == _mid else ("t" if a == _t else ("ct" if a == _ct else ""))))])
+		yards.append(r + ["", a, _use(a)])
 	for i in _link.size():
 		if dug[_link[i][0]] and dug[_link[i][1]]:
 			_road(_link[i][0], _link[i][1], i)
+
+
+func _use(a: int) -> String:
+	return "a" if a == _site[0] else ("b" if a == _site[1] else ("mid" if a == _mid else ("t" if a == _t else ("ct" if a == _ct else ""))))
 
 
 func _road(a: int, b: int, id: int) -> void:
 	var p: Array = _room[a]
 	var q: Array = _room[b]
 	var w := 2 + int(_hit([25, 45, 45, 45][style]))
-	if style == 1 and b == a + N and (a % N == _mid % N):
+	if style == 1 and b == a + nx and (a % nx == _mid % nx):
 		w = 4
 	var roof := w < 4 and _hit(32 if style == 0 else 18)
 	var pave := _r(2)
@@ -401,10 +417,10 @@ func _road(a: int, b: int, id: int) -> void:
 
 ## 垫高几个场子，每个路口修一道坡。一处不行就换一处
 func _raise() -> String:
-	var want: int = [1, 1, 1, 3][style]
+	var want: int = [1, 1, 1, 3][style] * nx * nz / 16
 	var made := 0
-	for a: int in _mix(range(N * N)):
-		if made >= want or a in [_t, _ct]:
+	for a: int in _mix(range(nx * nz)):
+		if made >= want or _use(a) in ["t", "ct", "gate"]:
 			continue
 		var r: Array = _room[a]
 		if _cell[r[1] * gw + r[0]] != 1 or yards.all(func(y: Array) -> bool: return y[5] != a):
@@ -464,8 +480,8 @@ func _raise() -> String:
 
 ## 厚楼里挖出能进的屋子：至少两扇门，通向绕很远才走得到的两条街
 func _find_halls() -> void:
-	for k in 260:
-		if halls.size() >= 5:
+	for k in 260 * nx * nz / 16:
+		if halls.size() >= 5 * nx * nz / 16:
 			break
 		var w := _rr(3, 5)
 		var h := _rr(3, 5)
@@ -515,9 +531,23 @@ func _find_halls() -> void:
 				doors.append([c.x, c.y, 1, 1, halls.size() - 1])
 
 
-## 封死的门洞：两个包点各留一处，离包点 16 米以内，从外面炸进去至少少走 15 米；有合适的再留第三处。
-## 要么在墙上开（厚两三格的，后面那几格先凿通），要么把通进场子的一条街砌断
+## 封死的门洞：两个包点各留一处，离包点 16 米以内，从外面炸进去至少少走 15 米；有合适的再留第三处
 func _find_breaches() -> String:
+	var l := _thin()
+	for a: int in _site:
+		if not _way_in(_room[a], l):
+			return "包点边上没有值得炸的墙"
+	for q: Array in _mix(l).slice(0, 8):
+		if q[2] < 3 and _apart(q[0]) and _cell[q[0].y * gw + q[0].x] == 0:
+			var n := _flood(q[3], q[4].y * gw + q[4].x)[q[4].y * gw + q[4].x]
+			if n < 9999 and (n - 1 - q[2]) * 2 >= 20:
+				_breach(q, (n - 1 - q[2]) * 2)
+				break
+	return ""
+
+
+## 所有薄得能炸开的墙 [墙, 朝向, 厚几格, 这一面, 那一面]
+func _thin() -> Array:
 	var l := []
 	for z in range(3, gh - 3):
 		for x in range(3, gw - 3):
@@ -535,60 +565,56 @@ func _find_breaches() -> String:
 					deep += 1
 				if deep in [1, 2, 3] and _is(c.x, c.y) and _lev[c.y * gw + c.x] == 0:
 					l.append([Vector2i(x, z), d, deep, a, c])
-	for i in 2:
-		var r: Array = _room[_site[i]]
-		var mid := _open_near(r, _mid_of(r))
-		var f := _flood(mid)
-		var best := []
-		var top := 0
-		for q: Array in l:                  # a 在外面，c 在包点一侧
-			var out := f[q[3].y * gw + q[3].x]
-			var into := f[q[4].y * gw + q[4].x]
-			var save: int = (out - into - 1 - q[2]) * 2
-			if out >= 9999 or save < 16 or (q[0] - mid).length_squared() > 56 or not _apart(q[0]):
-				continue
-			var k: int = mini(save, 40) - into * 3 - q[2] * 4 + (16 if _key(q[4]) else 0) + _r(8)
-			if best.is_empty() or k > top:
-				top = k
-				best = [q, save]
-		for m: Array in _mouth:             # 街口
-			var at := Vector2i(m[1], m[2])
-			var d := Vector2i(int(m[4] > m[3]), int(m[3] > m[4]))       # 街往哪头走
-			var s := Vector2i(d.y, d.x)
-			var n := maxi(m[3], m[4])
-			at += s * (n / 2)
-			if (at - mid).length_squared() > 56 or not _apart(at) or _is(m[1] - s.x, m[2] - s.y) or _is(m[1] + s.x * n, m[2] + s.y * n):
-				continue
-			var ok := true
-			for e in n:
-				var j: int = (m[2] + s.y * e) * gw + m[1] + s.x * e
-				ok = ok and _cell[j] > 0 and _lev[j] == 0 and _lev[j - d.y * gw - d.x] + _lev[j + d.y * gw + d.x] == 0
-			if not ok:
-				continue
-			var was := _cell.duplicate()
-			for e in n:
-				_cell[(m[2] + s.y * e) * gw + m[1] + s.x * e] = 0
-			var g := _flood(mid)
-			_cell = was
-			var j := at.y * gw + at.x
-			var o := d.y * gw + d.x
-			var out := maxi(g[j - o], g[j + o])
-			var into := mini(g[j - o], g[j + o])
-			var save := (out - into - 2) * 2
-			var k: int = mini(save, 40) - into * 3 + _r(8)
-			if out < 9999 and save >= 16 and (best.is_empty() or k > top):
-				top = k
-				best = [[at, d, 1, m], save]
-		if best.is_empty():
-			return "包点边上没有值得炸的墙"
+	return l
+
+
+## 给一个场子留一处能炸的墙：要么在墙上开（厚两三格的，后面那几格先凿通），要么把通进来的一条街砌断
+func _way_in(r: Array, l: Array) -> bool:
+	var mid := _open_near(r, _mid_of(r))
+	var f := _flood(mid)
+	var best := []
+	var top := 0
+	for q: Array in l:                      # a 在外面，c 在场子一侧
+		var out := f[q[3].y * gw + q[3].x]
+		var into := f[q[4].y * gw + q[4].x]
+		var save: int = (out - into - 1 - q[2]) * 2
+		if out >= 9999 or save < 16 or (q[0] - mid).length_squared() > 56 or not _apart(q[0]) or _cell[q[0].y * gw + q[0].x]:
+			continue
+		var k: int = mini(save, 40) - into * 3 - q[2] * 4 + (16 if _key(q[4]) else 0) + _r(8)
+		if best.is_empty() or k > top:
+			top = k
+			best = [q, save]
+	for m: Array in _mouth:                 # 街口
+		var at := Vector2i(m[1], m[2])
+		var d := Vector2i(int(m[4] > m[3]), int(m[3] > m[4]))       # 街往哪头走
+		var s := Vector2i(d.y, d.x)
+		var n := maxi(m[3], m[4])
+		at += s * (n / 2)
+		if (at - mid).length_squared() > 56 or not _apart(at) or _is(m[1] - s.x, m[2] - s.y) or _is(m[1] + s.x * n, m[2] + s.y * n):
+			continue
+		var ok := true
+		for e in n:
+			var j: int = (m[2] + s.y * e) * gw + m[1] + s.x * e
+			ok = ok and _cell[j] > 0 and _lev[j] == 0 and _lev[j - d.y * gw - d.x] + _lev[j + d.y * gw + d.x] == 0
+		if not ok:
+			continue
+		var was := _cell.duplicate()
+		for e in n:
+			_cell[(m[2] + s.y * e) * gw + m[1] + s.x * e] = 0
+		var g := _flood(mid)
+		_cell = was
+		var j := at.y * gw + at.x
+		var o := d.y * gw + d.x
+		var out := maxi(g[j - o], g[j + o])
+		var into := mini(g[j - o], g[j + o])
+		var save := (out - into - 2) * 2
+		var k: int = mini(save, 40) - into * 3 + _r(8)
+		if out < 9999 and save >= 16 and (best.is_empty() or k > top):
+			top = k
+			best = [[at, d, 1, m], save]
+	if best:
 		_breach(best[0], best[1])
-	for q: Array in _mix(l).slice(0, 8):
-		if q[2] < 3 and _apart(q[0]) and _cell[q[0].y * gw + q[0].x] == 0:
-			var n := _flood(q[3], q[4].y * gw + q[4].x)[q[4].y * gw + q[4].x]
-			if n < 9999 and (n - 1 - q[2]) * 2 >= 20:
-				_breach(q, (n - 1 - q[2]) * 2)
-				break
-	return ""
+	return not best.is_empty()
 
 
 func _apart(at: Vector2i) -> bool:
@@ -614,7 +640,7 @@ func _breach(q: Array, save: int) -> void:
 
 ## 要紧的地方：包点、中路、屋子里
 func _key(c: Vector2i) -> bool:
-	for r: Array in [_room[_site[0]], _room[_site[1]], _room[_mid]] + halls:
+	for r: Array in _main.filter(func(a: int) -> bool: return a not in [_t, _ct]).map(func(a: int) -> Array: return _room[a]) + halls:
 		if c.x >= r[0] and c.y >= r[1] and c.x < r[0] + r[2] and c.y < r[1] + r[3]:
 			return true
 	return false
@@ -652,6 +678,11 @@ func _kinks() -> void:
 				n = 0
 
 
+## 不能拿来立墙角的格子
+func _keep(_c: Vector2i) -> bool:
+	return false
+
+
 ## 这一条线上靠近正中、贴着墙、另一侧还走得过人的一格
 func _kink(ax: int, a: int, b0: int, n: int) -> Vector2i:
 	var d := Vector2i(1 - ax, ax)
@@ -661,7 +692,7 @@ func _kink(ax: int, a: int, b0: int, n: int) -> Vector2i:
 	for b in range(b0 + 3, b0 + n - 3):
 		var c := Vector2i(b, a) if ax == 0 else Vector2i(a, b)
 		var off := absi(b - b0 - n / 2)
-		if off >= bd or _lev[c.y * gw + c.x] != 0:
+		if off >= bd or _lev[c.y * gw + c.x] != 0 or _keep(c):
 			continue
 		var free := true                 # 四周全空：立一根角楼
 		for i in range(-1, 2):
@@ -960,15 +991,17 @@ func _place_covers() -> void:
 	for p: Array in starts:
 		keep.call(p[0], p[1], 2)
 	_measure()
+	_first_covers()
 	# 主题：几个大场子各不一样
 	var th := _mix(THEMES.keys())
-	yards.sort_custom(func(a: Array, b: Array) -> bool: return (a[5] in _site or a[5] == _mid) and not (b[5] in _site or b[5] == _mid) or a[5] < b[5] and (a[5] in _site or a[5] == _mid) == (b[5] in _site or b[5] == _mid))
+	var big := _main.filter(func(a: int) -> bool: return a not in [_t, _ct])
+	yards.sort_custom(func(a: Array, b: Array) -> bool: return a[5] in big and b[5] not in big or a[5] < b[5] and (a[5] in big) == (b[5] in big))
 	for i in yards.size():
 		var y: Array = yards[i]
-		y[4] = th[i % th.size()] if y[5] != _t else "post"
+		y[4] = _theme(y, th[i % th.size()])
 		var c := Rect2i(y[0] * 2, y[1] * 2, y[2] * 2, y[3] * 2)
 		var small: bool = y[2] * y[3] < 20
-		for k: String in THEMES[y[4]][0].slice(0, 1 if small else 9):
+		for k: String in _stuff(y[4])[0].slice(0, 1 if small else 9):
 			for t in 14:
 				if _put(k, _rr(c.position.x, c.end.x), _rr(c.position.y, c.end.y), _r(4)):
 					break
@@ -993,7 +1026,7 @@ func _place_covers() -> void:
 		while i >= 0:
 			var x := i % W
 			var z := i / W
-			var l: Array = THEMES[_theme_at(x / 2, z / 2)][1]
+			var l: Array = _stuff(_theme_at(x / 2, z / 2))[1]
 			var done := false
 			for t in 6:
 				if _put(l[_r(l.size())], x + _rr(-1, 1), z + _rr(-1, 1), _r(4)):
@@ -1003,6 +1036,18 @@ func _place_covers() -> void:
 				_gap[i] = 0                      # 这里放不下，下次别再看它
 			i = _gap.find(v)
 	info.covers = covers.size()
+
+
+func _first_covers() -> void:
+	pass
+
+
+func _theme(y: Array, k: String) -> String:
+	return k if y[5] != _t else "post"
+
+
+func _stuff(k: String) -> Array:
+	return THEMES[k]
 
 
 func _theme_at(x: int, z: int) -> String:
@@ -1093,13 +1138,19 @@ func _by_wall(k: String, c: Rect2i) -> bool:
 
 ## 守位：靠着墙或掩体、看得见来路。每区都要够多，敌人才不会每次站在同一处
 func _find_holds() -> String:
+	hold_pts = _holds(_site + [_mid], 20)
+	return "" if hold_pts else "守位少"
+
+
+## 给每个场子找守位，最多 24 处；有一个不到 least 就返回空
+func _holds(at_: Array, least: int) -> Array:
 	const WANT := 24
-	const LEAST := 20
 	var W := gw * 2
-	var at: Array = [_open_near(_room[_site[0]], _mid_of(_room[_site[0]])), _open_near(_room[_site[1]], _mid_of(_room[_site[1]])), _open_near(_room[_mid], _mid_of(_room[_mid]))]
+	var out := []
+	var at: Array = at_.map(func(a: int) -> Vector2i: return _open_near(_room[a], _mid_of(_room[a])))
 	var f: Array = at.map(func(c: Vector2i) -> PackedInt32Array: return _flood(c))
 	var from: Array = starts.map(func(p: Array) -> Vector2i: return Vector2i(int(p[0]), int(p[1])))
-	for i in 3:
+	for i in at.size():
 		# 来路：离这一区 6 到 11 步的路口方向，各取一处
 		var ins := []
 		for z in range(2, gh - 2):
@@ -1115,7 +1166,7 @@ func _find_holds() -> String:
 				if _cell[ci] == 0 or _occ[z * W + x] == 1 or _lev[ci] == 255:
 					continue
 				var d: int = f[i][ci]
-				if d > 13 or d > mini(f[(i + 1) % 3][ci], f[(i + 2) % 3][ci]):
+				if d > 13 or f.any(func(o: PackedInt32Array) -> bool: return o[ci] < d):
 					continue
 				var by := 0
 				for o: int in [-W, 1, W, -1]:
@@ -1145,10 +1196,10 @@ func _find_holds() -> String:
 				break
 			if got.all(func(o: Array) -> bool: return absi(o[1] - q[1]) + absi(o[2] - q[2]) > 3):
 				got.append(q)
-		if got.size() < LEAST:
-			return "守位少"
-		hold_pts[i] = got.map(func(q: Array) -> Array: return [q[1] * 0.5 + 0.25, q[2] * 0.5 + 0.25, q[3].x + 0.5, q[3].y + 0.5])
-	return ""
+		if got.size() < least:
+			return []
+		out.append(got.map(func(q: Array) -> Array: return [q[1] * 0.5 + 0.25, q[2] * 0.5 + 0.25, q[3].x + 0.5, q[3].y + 0.5]))
+	return out
 
 
 ## 地标占一块实心地，挑街上最多地方抬头能看见的：视线前三分之一没有楼挡着，就越得过屋顶
@@ -1390,9 +1441,13 @@ func _dead() -> int:
 ## 布局指纹：同一个种子在哪台机器上都该得到同一个数
 func stamp() -> int:
 	var h := 17
-	for l: Array in [[gw, gh, turn, style], carve, fill, platforms, ramps, lintels, spawn_pts, site_centers, plant_pts, route_pts, hold_pts, starts, breaches, covers, halls, yards, roofs, tower]:
+	for l: Array in _all():
 		h = _digest(l, h)
 	return h
+
+
+func _all() -> Array:
+	return [[gw, gh, turn, style], carve, fill, platforms, ramps, lintels, spawn_pts, site_centers, plant_pts, route_pts, hold_pts, starts, breaches, covers, halls, yards, roofs, tower]
 
 
 func _digest(v: Variant, h: int) -> int:

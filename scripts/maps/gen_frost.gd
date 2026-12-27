@@ -19,8 +19,7 @@ var _time := ""
 
 func _init(id: String) -> void:
 	super()
-	plan = TownPlan.new()
-	plan.build(Towns.seed_of(id))
+	plan = Towns.plan(id)
 	map_id = id
 	Towns.fit(self, plan)
 	var s := Towns.seed_of(id)

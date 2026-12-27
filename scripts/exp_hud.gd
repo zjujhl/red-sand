@@ -66,7 +66,8 @@ func _draw() -> void:
 	if Input.is_action_pressed("score"):
 		_board()
 		return
-	_marks()
+	if not pc.ui_block:                  # 挑强化时别从面板底下透出来
+		_marks()
 	_top()
 	_squad()
 	if g.state == Game.State.FREEZE:
@@ -117,6 +118,11 @@ func _top() -> void:
 			goal = "击毙%s" % bn
 			sub = "%s在 A 点或 B 点" % bn if not x.chief_known else "%s在 %s 点一带" % [bn, "AB"[x.zone]]
 			hot = t < 40.0
+		"town":
+			var n := x.sites.filter(func(s: Array) -> bool: return s[2] == 1).size()
+			goal = "先打哪处，你来定" if n < 4 else goal
+			sub = "做完 %d / 4 处，离天亮" % n if g.state != Game.State.FREEZE else "马上开始"
+			hot = t < 120.0
 	if x.phase == 1:
 		goal = "赶到撤离点"
 		sub = "到时间就不等了" if x.kind != "loot" else ("已拿 %d 箱，还能再拿" % x.got if x.got < 3 else "三箱都到手了")
@@ -130,11 +136,19 @@ func _top() -> void:
 	if g.state != Game.State.POST and not (x.kind == "hold" and x.wave >= x.waves):       # 打完后剩下的几秒不是任务时间
 		_text(Vector2(cx + 166, 54), _clock(t), 29, UiKit.BAD if hot else UiKit.TEXT, 2)
 	if x.kind != "hold" and g.state == Game.State.LIVE:
-		_text(Vector2(cx, 98), "已经暴露" if x.alarmed else "还没被发现", 16, UiKit.BAD if x.alarmed else UiKit.GOOD, 1)
+		draw_rect(Rect2(cx - 82, 81, 164, 24), Color(0.05, 0.05, 0.05, 0.55))
+		_text(Vector2(cx, 98), "已经暴露" if x.alarmed else ("没人知道你们在哪" if x.kind == "town" else "还没被发现"), 16, UiKit.BAD if x.alarmed else UiKit.GOOD, 1)
 	if g.state != Game.State.LIVE:
 		return
 	# 警告从上往下排，不会叠在一起
-	var y := 124.0
+	var y := 131.0
+	if not x.offer.is_empty():
+		draw_rect(Rect2(cx - 144, y - 21, 288, 30), Color(0, 0, 0, 0.55))
+		_text(Vector2(cx, y), "按 [%s] 挑一样强化" % Settings.key("buy"), 19, Color(UiKit.GOOD, 0.7 + 0.3 * sin(g.clock * 4.0)), 1)
+		y += 36
+	if x.black:
+		_text(Vector2(cx, y), "全镇停电，敌人看不远", 16, UiKit.GOOD, 1)
+		y += 26
 	var ch := x.the_chief()
 	if x.boss != "" and x.phase == 0 and x.chief_known and ch and ch.alive and (x.boss_k < 1.0 or g.spotted.get(ch, 0.0) > g.clock):
 		draw_rect(Rect2(cx - 184, y - 20, 368, 44), Color(0, 0, 0, 0.55))
@@ -200,7 +214,7 @@ func _squad() -> void:
 		_text(Vector2(36, y + 19), s, 16, UiKit.TEXT if on else Color(UiKit.TEXT, 0.3))
 		_text(Vector2(224, y + 19), "[%s]" % Settings.key("tool_" + t[0]), 15, UiKit.ACC if on else Color(UiKit.TEXT, 0.3), 2)
 		y += 29
-	if x.intel == "night" and pc.c.alive:
+	if (x.intel == "night" or x.dark > 0.3) and pc.c.alive:
 		draw_rect(Rect2(24, y, 208, 26), Color(0.05, 0.05, 0.05, 0.62))
 		draw_rect(Rect2(24, y, 3, 26), Color(1.0, 0.9, 0.6) if pc.lamp else Color(1, 1, 1, 0.2))
 		_text(Vector2(36, y + 19), "手电开着" if pc.lamp else "手电关着", 16, UiKit.TEXT)
@@ -215,7 +229,7 @@ func _board() -> void:
 	var o := Vector2(size.x * 0.5 - w * 0.5, size.y * 0.5 - h * 0.5)
 	draw_rect(Rect2(o, Vector2(w, h)), Color(0.04, 0.04, 0.04, 0.93))
 	draw_rect(Rect2(o, Vector2(w, 4)), UiKit.ACC)
-	_text(o + Vector2(24, 44), "第 %d / %d 关  %s" % [x.stage + 1, Expedition.LENGTH, Expedition.KINDS[x.kind].name], 25, UiKit.TEXT)
+	_text(o + Vector2(24, 44), Expedition.KINDS[x.kind].name if x.kind == "town" else "第 %d / %d 关  %s" % [x.stage + 1, Expedition.LENGTH, Expedition.KINDS[x.kind].name], 25, UiKit.TEXT)
 	var y := o.y + 84
 	for q: Array in [["职业", 290.0], ["状态", 440.0], ["这一关打倒", 610.0]] + ([["延迟", 770.0]] if g.net else []):
 		_text(Vector2(o.x + q[1], y), q[0], 16, UiKit.DIM, 1)
@@ -305,9 +319,19 @@ func _mark(at: Vector3, s: String, col: Color, edge := true) -> void:
 				dir.y = r.size.y
 		var k := minf(r.size.x * 0.5 / maxf(absf(dir.x), 0.01), r.size.y * 0.5 / maxf(absf(dir.y), 0.01))
 		p = m + dir * k
-		while _put.any(func(q: Vector2) -> bool: return absf(q.x - p.x) < 74.0 and absf(q.y - p.y) < 44.0) and p.x < r.end.x:
-			p.x += 12.0                     # 贴边的几个别叠在一起
-		_put.append(p)
+	# 几个目标在同一个方向上：字错开，谁也别压着谁。贴着上下边的左右挪，其余的上下挪
+	var side := out and (p.y < r.position.y + 2.0 or p.y > r.end.y - 2.0)
+	var spot := p
+	for i in 13:
+		var o := (i + 1) / 2 * (1.0 if i % 2 else -1.0)
+		var q := p + (Vector2(o * 40.0, 0) if side else Vector2(0, o * 23.0))
+		if (r.grow(1.0).has_point(q) or i == 0) and not _put.any(func(h: Vector2) -> bool: return absf(h.x - q.x) < 78.0 and absf(h.y - q.y) < 45.0):
+			spot = q
+			break
+	_put.append(spot)
+	if not out and spot != p:                # 字挪开了，原处还留一个点
+		draw_circle(p, 3.0, Color(col, 0.8))
+	p = spot
 	var a := 0.55 if (p - size * 0.5).length() < 110.0 else 0.95      # 别挡住准星
 	draw_circle(p, 5.0, Color(0, 0, 0, 0.6 * a))
 	draw_circle(p, 3.6, Color(col, a))
@@ -399,10 +423,14 @@ func _brief() -> void:
 	var lines := []
 	if tip.text != "":
 		lines.append(["情报：%s。%s" % [tip.name, tip.text], UiKit.BAD if tip.risk else UiKit.GOOD])
-	if x.kind == "hq" and x.boss != "":
+	if x.kind == "town":
+		for s: Array in x.sites:
+			if s[0] != "hq":
+				lines.append(["%s：%s%s" % [ExpTown.SITES[s[0]].name, ExpTown.SITES[s[0]].gain, "（做完了）" if s[2] == 1 else ""], UiKit.GOOD if s[2] == 1 else UiKit.ACC])
+	if x.kind in ["hq", "town"] and x.boss != "":
 		var b: Dictionary = Expedition.BOSSES[x.boss]
 		lines.append(["%s：%s" % [b.name, b.text], UiKit.BAD])
-		if x.cuts != "":
+		if x.cuts != "" and x.kind != "town":
 			lines.append(["前几关的成果：%s" % x.cuts, UiKit.GOOD])
 	for f: String in x.foes:
 		lines.append(["%s：%s" % [Expedition.FOES[f].name, Expedition.FOES[f].text], UiKit.BAD])
@@ -416,7 +444,7 @@ func _brief() -> void:
 		lines.append(["道具：" + "   ".join(x.tools.map(func(t: Array) -> String: return "[%s] %s" % [Settings.key("tool_" + t[0]), Expedition.PERKS[t[0]].name])), UiKit.ACC])
 	draw_rect(Rect2(o, Vector2(w, 158 + lines.size() * 28)), Color(0.05, 0.05, 0.05, 0.82))
 	draw_rect(Rect2(o, Vector2(w, 4)), UiKit.ACC)
-	_text(o + Vector2(24, 44), "第 %d / %d 关  %s" % [x.stage + 1, Expedition.LENGTH, d.name], 29, UiKit.TEXT)
+	_text(o + Vector2(24, 44), d.name if x.kind == "town" else "第 %d / %d 关  %s" % [x.stage + 1, Expedition.LENGTH, d.name], 29, UiKit.TEXT)
 	if x.from != Vector3.INF and g.map.area_name(x.from) != "":
 		_text(o + Vector2(w - 24, 42), "从%s进入" % Expedition.place(g.map.area_name(x.from)), 18, UiKit.ACC, 2)
 	draw_multiline_string(font, o + Vector2(24, 76), d.text, HORIZONTAL_ALIGNMENT_LEFT, w - 48, 18, 2, UiKit.DIM)

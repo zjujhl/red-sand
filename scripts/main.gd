@@ -333,7 +333,7 @@ func _start_exp(run: Expedition) -> void:
 
 ## 网页版：趁打这一关先下载后面可能用到的素材
 func _ahead(run: Expedition) -> void:
-	if run.stage < Expedition.LENGTH - 1:
+	if run.mode == "" and run.stage < Expedition.LENGTH - 1:
 		for l: Dictionary in Towns.LOOKS.values():
 			Web.ahead(l.pack)
 
@@ -352,7 +352,7 @@ func _enter() -> void:
 	hud.process_mode = Node.PROCESS_MODE_PAUSABLE
 	ui.add_child(hud)
 	hud.setup(game, pc)
-	buy = BuyMenu.new()
+	buy = ExpPick.new() if game.exped else BuyMenu.new()
 	buy.process_mode = Node.PROCESS_MODE_PAUSABLE
 	ui.add_child(buy)
 	buy.setup(game, pc)
@@ -362,7 +362,11 @@ func _enter() -> void:
 		exp_hud.process_mode = Node.PROCESS_MODE_PAUSABLE
 		ui.add_child(exp_hud)
 		exp_hud.setup(game, pc)
-		if (game.xs.intel if not game.net or Net.is_host() else str(Net.lobby.exp.now.intel)) == "night":
+		buy.visibility_changed.connect(func() -> void:       # 单机时世界停着，要叫它们重画一次
+			hud.queue_redraw()
+			exp_hud.queue_redraw())
+		var now: Dictionary = game.run.now if not game.net or Net.is_host() else Net.lobby.exp.now
+		if now.intel == "night" or now.kind == "town":
 			var n := Night.new()
 			game.add_child(n)
 			n.start(game, pc)
@@ -579,6 +583,8 @@ func _resume() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _pause() -> void:
+	if _args.has("night"):                  # 自检时浏览器锁不住鼠标，照样往下演
+		return
 	buy.close()
 	_close_chat(false)
 	get_tree().paused = not game.net        # 联机时比赛照常进行
@@ -607,9 +613,11 @@ func _input(ev: InputEvent) -> void:
 	elif game.net and ev.is_action_pressed("chat"):
 		_open_chat()
 		get_viewport().set_input_as_handled()
-	elif ev.is_action_pressed("buy") and not game.exped:
+	elif ev.is_action_pressed("buy"):
 		if buy.visible:
 			buy.close()
+		elif game.exped:
+			buy.open()
 		else:
 			if not game.can_buy(pc.c) and pc.c.alive:
 				game.notice.emit("购买时间已经过了" if game.buy_left <= 0.0 or game.state == Game.State.POST else "回到出生点才能购买")
@@ -630,12 +638,8 @@ func _process(dt: float) -> void:
 func _smoke() -> void:
 	var dir: String = _args.smoke
 	if _args.has("towns"):                   # 新镇子的布局必须和挑种子的机器排得一样，否则联机时各看各的
-		var h := 0
-		for s: int in Seeds.LIST:
-			var p := TownPlan.new()
-			p.build(s)
-			h = (h * 31 + p.stamp()) & 0x7fffffff
-		print("TOWNS %s %d 座 %d" % ["OK" if h == Seeds.STAMP else "FAIL", Seeds.LIST.size(), h])
+		var why := Towns.check()
+		print("TOWNS " + ("OK %d+%d 座" % [Seeds.LIST.size(), Seeds.BIG.size()] if why == "" else "FAIL " + why))
 		get_tree().quit()
 		return
 	if _args.has("net"):
@@ -644,11 +648,33 @@ func _smoke() -> void:
 	await get_tree().create_timer(1.5).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/smoke_menu.png")
 	Settings.map_id = map_id                # 网页版可能只下载了这一张
-	start_match()
+	if _args.has("night"):                   # 一镇一夜：天黑、停电、东西炸着火，各种着色器都用上
+		var run := Expedition.night(map_id)
+		await start_exp(run)
+		game.time_left = 0.0
+		await get_tree().create_timer(1.0).timeout
+		game.nt._base = 300.0
+		for n: Night in find_children("*", "Night", true, false):
+			n._dark = -1.0                     # 不等它慢慢黑
+		for k: String in ["radio", "power", "armory"]:
+			game.nt._done(k, game.player)
+		var at: Vector3 = map.places[game.nt.sites.armory.i].at
+		var way := NavigationServer3D.map_get_path(map.get_world_3d().navigation_map, at, game.player.global_position, true)
+		var eye := way[-1]
+		for q: Vector3 in way:                 # 走开几步，回头看着火的军火库
+			if q.distance_to(at) > 5.0:
+				eye = at.lerp(q, minf(8.0 / q.distance_to(at), 1.0))
+				break
+		game.player.spawn(eye + Vector3.UP * 0.1, atan2(eye.x - at.x, eye.z - at.z))
+		pc.look = Vector2(atan2(eye.x - at.x, eye.z - at.z), -0.05)
+	else:
+		start_match()
 	print("SMOKE GAME")
 	await get_tree().create_timer(4.0).timeout
+	if _args.has("night"):
+		print("SMOKE NIGHT dark=%s black=%s" % [map.get_meta("dark", 0.0), map.has_meta("black")])
 	get_viewport().get_texture().get_image().save_png(dir + "/smoke_game.png")
-	print("SMOKE OK state=%d chars=%d" % [game.state, game.chars.size()])
+	print("SMOKE OK state=%d chars=%d %s" % [game.state, game.chars.size(), map_id])
 	get_tree().quit()
 
 ## 网页联机自检：走一遍真正的界面。邀请码与回应码打印出来，由 tools/web/netsmoke.js 在两个页面之间传递

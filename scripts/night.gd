@@ -14,14 +14,18 @@ var _mine: SpotLight3D
 var _others: Array[SpotLight3D] = []
 var _glow := {}                  # 角色 -> 光点
 var _tex: GradientTexture2D
+var _day := []                   # 手上灯光白天的样子
+var _dark := -1.0
+var _black := false
+var _blink := 0.0
 
 func start(g: Game, p: PlayerControl) -> void:
 	game = g
 	pc = p
-	fall(g.map)
-	pc.vm.light.light_color = MOON
-	pc.vm.light.set_meta("e", 0.9)
-	pc.vm.fill.light_color = Color(0.5, 0.64, 1.0)
+	_day = [pc.vm.light.light_color, pc.vm.light.get_meta("e"), pc.vm.fill.light_color]
+	if g.map.places.is_empty():
+		fall(g.map)
+		_hands(1.0)
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_mine = _torch(g.map)
 	pc.cam.add_child(_mine)
@@ -60,9 +64,30 @@ static func _torch(m: GameMap) -> SpotLight3D:
 	l.light_volumetric_fog_energy = 0.7
 	return l
 
-func _process(_dt: float) -> void:
+## 第一人称的手和枪单独打光，跟着天色变
+func _hands(k: float) -> void:
+	pc.vm.light.light_color = _mix([_day[0]] + SUN, k)
+	pc.vm.light.set_meta("e", _mix([_day[1], 1.7, 1.0, 0.9], k))
+	pc.vm.fill.light_color = _day[2].lerp(Color(0.5, 0.64, 1.0), k)
+
+
+## 大镇子一夜里天慢慢黑下来，也可能停电；停电、来电时灯先闪两下
+func _follow(dt: float) -> void:
+	_dark = game.xs.dark if _dark < 0.0 else move_toward(_dark, game.xs.dark, dt * 0.06)
+	dusk(game.map, _dark)
+	_hands(_dark)
+	if game.xs.black != _black:
+		_black = game.xs.black
+		_blink = 0.55
+	_blink = maxf(_blink - dt, 0.0)
+	power(game.map, not _black if _blink == 0.0 else fmod(_blink, 0.22) > 0.11)
+
+
+func _process(dt: float) -> void:
 	if game == null or not is_instance_valid(pc):
 		return
+	if game.map.places:
+		_follow(dt)
 	_mine.visible = pc.c.alive and pc.c.lamp and pc.cam.current
 	_mine.shadow_enabled = Settings.quality >= 2        # 光源就在眼睛旁边，影子几乎看不见，画质低就省掉
 	var most := clampi(Settings.quality + (0 if Web.on else 1), 1, LIGHTS)
@@ -111,41 +136,130 @@ func _sprite() -> Sprite3D:
 
 # ---------- 天黑、天亮 ----------
 
-const FAR := {far_sky = Vector3(0.022, 0.033, 0.056), far_bounce = Vector3(0.009, 0.011, 0.018), haze_col = Vector3(0.010, 0.016, 0.030)}
-const SKY := {gain = 0.022, tint = Vector3(0.55, 0.75, 1.25), ground = Vector3(0.006, 0.008, 0.013), haze = Vector3(0.014, 0.021, 0.038), sun_disc = Vector3(1.6, 1.8, 2.2)}
+## 四个关口：地图原来的样子、日落、入夜、深夜。中间按比例过渡，亮度差几十倍，所以在对数上取中
+const AT := [0.0, 0.36, 0.68, 1.0]
+const SUN := [Color(1.0, 0.54, 0.31), Color(0.66, 0.64, 0.90), MOON]
+const ENV := {
+	ambient_light_color = [Color(0.56, 0.48, 0.66), Color(0.34, 0.42, 0.70), Color(0.25, 0.36, 0.62)],
+	ambient_light_energy = [0.36, 0.17, 0.12],
+	fog_light_color = [Color(0.30, 0.19, 0.20), Color(0.040, 0.046, 0.078), Color(0.010, 0.016, 0.030)],
+}
+const FAR := {
+	far_sky = [Vector3(0.20, 0.17, 0.27), Vector3(0.050, 0.064, 0.115), Vector3(0.022, 0.033, 0.056)],
+	far_bounce = [Vector3(0.17, 0.10, 0.10), Vector3(0.024, 0.026, 0.042), Vector3(0.009, 0.011, 0.018)],
+	haze_col = [Vector3(0.24, 0.155, 0.17), Vector3(0.034, 0.040, 0.070), Vector3(0.010, 0.016, 0.030)],
+}
+const SKY := {
+	gain = [0.26, 0.060, 0.022],
+	tint = [Vector3(0.92, 0.82, 1.08), Vector3(0.62, 0.76, 1.24), Vector3(0.55, 0.75, 1.25)],
+	ground = [Vector3(0.12, 0.09, 0.10), Vector3(0.018, 0.020, 0.032), Vector3(0.006, 0.008, 0.013)],
+	haze = [Vector3(0.42, 0.20, 0.17), Vector3(0.058, 0.056, 0.098), Vector3(0.014, 0.021, 0.038)],
+	sun_disc = [Vector3(8.0, 2.8, 1.0), Vector3(0.8, 0.8, 1.0), Vector3(1.6, 1.8, 2.2)],
+}
+const STEP := 1.0 / 240                    # 天每变一次，反光用的天空就要重画，所以一小格一小格地变
+
 
 static func fall(m: GameMap) -> void:
-	if m.has_meta("day"):
-		return
+	if not m.has_meta("day"):
+		_turn(m, 1.0)
+
+
+## 天有多黑：0 是黄昏，1 是深夜（和 fall 一样）。只改灯光和天空，可以每帧调用
+static func dusk(m: GameMap, k: float) -> void:
+	k = snappedf(clampf(k, 0.0, 1.0), STEP)
+	if not is_equal_approx(m.get_meta("dark", 0.0), k):
+		_turn(m, k)
+		m._far_mat.set_shader_parameter("lit_k", 0.0 if m.has_meta("black") else k * 0.2)        # 远处人家一盏盏亮起来
+
+
+static func _turn(m: GameMap, k: float) -> void:
 	var e := m.environment
 	var sky: ShaderMaterial = e.sky.sky_material
-	var day := {sun = [m.sun.light_color, m.sun.light_energy], env = {}, far = {}, sky = {}}
-	for k in ["ambient_light_color", "ambient_light_energy", "fog_light_color", "volumetric_fog_ambient_inject", "volumetric_fog_density", "tonemap_exposure", "adjustment_saturation"]:
-		day.env[k] = e.get(k)
-	for k: String in FAR:
-		day.far[k] = m._far_mat.get_shader_parameter(k)
-		m._far_mat.set_shader_parameter(k, FAR[k])
-	for k: String in SKY:
-		day.sky[k] = sky.get_shader_parameter(k)
-		sky.set_shader_parameter(k, SKY[k])
-	m.set_meta("day", day)
+	if not m.has_meta("day"):
+		var was := {sun = [m.sun.light_color, m.sun.light_energy], env = {}, far = {lit_k = m._far_mat.get_shader_parameter("lit_k")}, sky = {}}
+		for x: String in ENV.keys() + ["volumetric_fog_ambient_inject", "tonemap_exposure", "adjustment_saturation"]:
+			was.env[x] = e.get(x)
+		for x: String in FAR:
+			was.far[x] = m._far_mat.get_shader_parameter(x)
+		for x: String in SKY:
+			was.sky[x] = sky.get_shader_parameter(x)
+		m.set_meta("day", was)
+	m.set_meta("dark", k)
+	var day: Dictionary = m.get_meta("day")
+	m.sun.light_color = _mix([day.sun[0]] + SUN, k)
+	m.sun.light_energy = _mix([day.sun[1], 1.15, 0.27, 0.21], k)
+	for x: String in ENV:
+		e.set(x, _mix([day.env[x]] + ENV[x], k))
+	e.volumetric_fog_ambient_inject = lerpf(day.env.volumetric_fog_ambient_inject, 0.0, k)
+	e.tonemap_exposure = day.env.tonemap_exposure * _mix([1.0, 1.22, 1.85, 2.2], k)
+	e.adjustment_saturation = lerpf(day.env.adjustment_saturation, 0.92, k)
+	for x: String in FAR:
+		m._far_mat.set_shader_parameter(x, _mix([day.far[x]] + FAR[x], k))
+	for x: String in SKY:
+		sky.set_shader_parameter(x, _mix([day.sky[x]] + SKY[x], k))
 	for x: ShaderMaterial in m._gi_mats:
-		x.set_shader_parameter("gi_gain", m.gi_gain * GI)
-		x.set_shader_parameter("gi_floor", minf(m.gi_floor, 0.07) * 0.35)      # 新镇子的暗处留一点底光；手工图本来就是 0
-	m.sun.light_color = MOON
-	m.sun.light_energy = 0.21
-	e.ambient_light_color = Color(0.25, 0.36, 0.62)
-	e.ambient_light_energy = 0.12
-	e.fog_light_color = Color(0.010, 0.016, 0.030)
-	e.volumetric_fog_ambient_inject = 0.0
-	e.tonemap_exposure *= 2.2
-	e.adjustment_saturation = 0.92
+		x.set_shader_parameter("gi_gain", m.gi_gain * _mix([1.0, 0.40, 0.115, GI], k))
+		x.set_shader_parameter("dim_k", _mix([1.0, 0.40, 0.115, GI], k))
+		x.set_shader_parameter("gi_floor", lerpf(m.gi_floor, minf(m.gi_floor, 0.07) * 0.35, k))      # 新镇子的暗处留一点底光；手工图本来就是 0
+
+
+## l 是四个关口上的数、颜色或向量
+static func _mix(l: Array, k: float) -> Variant:
+	var i := 0
+	while i < 2 and k > AT[i + 1]:
+		i += 1
+	var t := inverse_lerp(AT[i], AT[i + 1], k)
+	var a: Variant = l[i]
+	var b: Variant = l[i + 1]
+	if a is float:
+		return exp(lerpf(log(a), log(b), t))
+	for j in 3:
+		a[j] = exp(lerpf(log(maxf(a[j], 1e-4)), log(maxf(b[j], 1e-4)), t))
+	return a
+
+
+## 全镇的灯和亮着的窗一起灭、一起亮，可以重复调用。电台塔顶的红灯自己有电
+static func power(m: GameMap, on: bool) -> void:
+	if on == not m.has_meta("black"):
+		return
+	if on:
+		for x: Array in m.get_meta("black"):
+			if is_instance_valid(x[0]):
+				x[0].set(x[1], x[2])
+		m.remove_meta("black")
+		m._far_mat.set_shader_parameter("lit_k", m.get_meta("dark", 0.0) * 0.2)
+		return
+	var was := []                              # [东西, 属性, 原来的值]
+	for l: Light3D in m.find_children("*", "Light3D", true, false):
+		if l != m.sun and not l.has_meta("own_power"):
+			was.append([l, "visible", l.visible])
+			l.visible = false
+	for q: Node3D in m.find_children("*", "MultiMeshInstance3D", true, false):
+		if q.has_meta("mains"):
+			was.append([q, "visible", q.visible])
+			q.visible = false
+	for x: Material in m._batch._mats.values() + m._model_mats.values():
+		for k: String in ["emission_energy_multiplier", "shader_parameter/emission_k", "shader_parameter/k"]:
+			var v: Variant = x.get(k)
+			if v is float and v > 0.0 and not x.has_meta("own_power") and (not x is StandardMaterial3D or x.emission_enabled):
+				was.append([x, k, v])
+				x.set(k, 0.0)
+	var panes: Material = m._batch._mats.get("glass")            # 亮着的玻璃窗
+	if panes:
+		was.append([panes, "shader_parameter/win_k", 1.0])
+		panes.set("shader_parameter/win_k", 0.0)
+	m.set_meta("black", was)
+	m._far_mat.set_shader_parameter("lit_k", 0.0)
+
 
 static func rise(m: GameMap) -> void:
+	power(m, true)
+	m.place_reset()
 	if not m.has_meta("day"):
 		return
 	var day: Dictionary = m.get_meta("day")
 	m.remove_meta("day")
+	m.remove_meta("dark")
 	var sky: ShaderMaterial = m.environment.sky.sky_material
 	for k: String in day.env:
 		m.environment.set(k, day.env[k])
@@ -155,6 +269,7 @@ static func rise(m: GameMap) -> void:
 		sky.set_shader_parameter(k, day.sky[k])
 	for x: ShaderMaterial in m._gi_mats:
 		x.set_shader_parameter("gi_gain", m.gi_gain)
+		x.set_shader_parameter("dim_k", 1.0)
 		x.set_shader_parameter("gi_floor", m.gi_floor)
 	m.sun.light_color = day.sun[0]
 	m.sun.light_energy = day.sun[1]

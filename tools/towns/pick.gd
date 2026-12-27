@@ -21,11 +21,15 @@ func _ready() -> void:
 	get_tree().quit()
 
 
+func _plan() -> TownPlan:
+	return BigPlan.new() if a.has("big") else TownPlan.new()
+
+
 func scan() -> void:
 	var tally := {}
 	var good := PackedStringArray()
 	for s in range(int(a.from), int(a.to)):
-		var p := TownPlan.new()
+		var p := _plan()
 		var why := p.build(s, true)
 		tally[why] = tally.get(why, 0) + 1
 		if why == "":
@@ -38,7 +42,7 @@ func scan() -> void:
 
 
 func show_town(s: int) -> void:
-	var p := TownPlan.new()
+	var p := _plan()
 	var t := Time.get_ticks_usec()
 	print("种子 %d：%s，%d 微秒" % [s, p.build(s), Time.get_ticks_usec() - t])
 	var g := []
@@ -71,6 +75,10 @@ func show_town(s: int) -> void:
 	for i in 3:
 		for h: Array in p.hold_pts[i]:
 			g[int(h[1] * 2)][int(h[0] * 2)] = "ABC"[i]
+	if p is BigPlan:
+		for q: Array in p.places:
+			put.call(q.slice(5, 9), 2, q[0].left(1).to_upper())
+			g[q[11] * 2 + 1][q[10] * 2 + 1] = "+"
 	for q: Array in p.starts:
 		g[int(q[1] * 2)][int(q[0] * 2)] = "@"
 	for row: Array in g:
@@ -94,6 +102,8 @@ static func fault(m: GameMap) -> String:
 			d += l[i].distance_to(l[i + 1])
 		return d
 	var from := m.starts()
+	if m.places:
+		return _fault_big(m, see, way)
 	var posts: Array = (m.hold_spots(0) + m.hold_spots(1) + m.hold_spots(2)).map(func(h: Dictionary) -> Vector3: return h.pos)
 	for p in from:
 		if posts.any(func(q: Vector3) -> bool: return q.distance_to(p) < 20.0 or q.distance_to(p) < 95.0 and see.call(p, q)):
@@ -116,6 +126,52 @@ static func fault(m: GameMap) -> String:
 	return ""
 
 
+## 大镇子：五处要地、守位、入口
+static func _fault_big(m: GameMap, see: Callable, way: Callable) -> String:
+	var from := m.starts()
+	var nav := m.get_world_3d().navigation_map
+	var deep := []
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.38
+	cap.height = 1.7
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = cap
+	q.collision_mask = 1 | 16
+	for i in m.places.size():
+		var at: Vector3 = m.places[i].at
+		q.transform.origin = at + Vector3.UP
+		if m.get_world_3d().direct_space_state.intersect_shape(q, 1) or NavigationServer3D.map_get_closest_point(nav, at).distance_to(at) > 0.4:
+			return "动手的地方站不了人"
+		for j in i:
+			if way.call(at, m.places[j].at) < 35.0:
+				return "两处挨着"
+		deep.append(from.map(func(p: Vector3) -> float: return way.call(p, at)).min())
+		if deep[-1] < 28.0 or deep[-1] == INF:
+			return "离入口太近"
+		if m.place_holds(i).size() < 12:
+			return "守位少"
+	if deep.slice(0, 4).max() >= deep[4]:
+		return "指挥部不够深"
+	if from.size() < 4:
+		return "入口少"
+	for i in from.size():
+		for j in i:
+			if way.call(from[i], from[j]) < 40.0:
+				return "入口挤在一起"
+	var posts: Array = m.hold_spots(2)
+	for i in m.places.size():
+		posts.append_array(m.place_holds(i))
+	for h: Dictionary in posts:
+		if from.any(func(p: Vector3) -> bool: return h.pos.distance_to(p) < 20.0 or h.pos.distance_to(p) < 95.0 and see.call(p, h.pos)):
+			return "出发点被看见"
+	for p: Vector3 in posts.map(func(h: Dictionary) -> Vector3: return h.pos) + m.plant_spots(0) + m.plant_spots(1) + m.spawns(1).slice(0, 5):
+		if way.call(from[0], p) == INF:
+			return "有守位走不到"
+		if absf(NavigationServer3D.map_get_closest_point(nav, p).y - p.y) > 0.4:
+			return "守位悬空"
+	return ""
+
+
 ## 整张图有多少三角面
 func _tris(m: GameMap) -> int:
 	var n := 0
@@ -133,13 +189,13 @@ func check() -> void:
 	for s: String in FileAccess.get_file_as_string(a.check).split("\n", false):
 		var why := ""
 		for look: String in Towns.LOOKS:          # 两种外观的掩体、陈设不一样，都要走得通
-			var m: GameMap = (load(Towns.LOOKS[look].script) as GDScript).new(Towns.make(int(s), look))      # 还不在名单里，GameMap.create 不认
+			var m: GameMap = (load(Towns.LOOKS[look].script) as GDScript).new(("n%d-%s-%s" % [BigPlan.BIG_VER, s, look]) if a.has("big") else Towns.make(int(s), look))      # 还不在名单里，GameMap.create 不认
 			add_child(m)
 			m.build(0)
 			await get_tree().physics_frame
 			await get_tree().physics_frame
 			why = fault(m)
-			if why == "" and _tris(m) > MOST:
+			if why == "" and _tris(m) > MOST * (2 if a.has("big") else 1):
 				why = "三角面太多"
 			m.free()
 			if why != "":

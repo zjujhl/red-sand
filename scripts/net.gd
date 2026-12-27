@@ -336,7 +336,7 @@ func set_exped(on: bool) -> String:
 ## 换一队新人
 func new_run() -> void:
 	var old := run
-	run = Expedition.new(Settings.map_id)
+	run = Expedition.night(lobby.map) if Settings.exp_mode == "town" else Expedition.new(Settings.map_id)
 	run.diff = old.diff if old else Settings.difficulty
 	run.ladder = old.ladder if old else 0
 	run.gun = Settings.exp_gun
@@ -412,6 +412,7 @@ func resume_run() -> void:
 	if r == null:
 		return
 	run = r
+	Settings.exp_mode = run.mode
 	lobby.map = run.map_id()
 	for p: Dictionary in lobby.players:         # 上次一起打的人还是原来的队员
 		var i := run.members.find_custom(func(m: Dictionary) -> bool: return m.who != "" and m.who == token(p.peer))
@@ -477,7 +478,7 @@ func start_match() -> void:
 	if lobby.exped:
 		if run == null or run.over:
 			new_run()
-		else:
+		elif run.mode == "":
 			settle_votes()
 			if run.cards.size() > 0 and run.stage > 0:
 				run.choose(maxi(0, int(winner("road").trim_prefix("road"))))

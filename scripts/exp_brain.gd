@@ -28,7 +28,7 @@ func _place(p: Vector3) -> String:
 func _brief() -> void:
 	if team == 1:
 		var c := _talker()
-		_later(c, "brief", {"raid": "头目不在 A 就在 B，你说先看哪边", "hold": "守住这里，各自找好位置", "bomb": "包在 %s 点，拆完马上走" % "AB"[eg.zone], "ambush": "去路上等着，等你开第一枪", "loot": "三箱东西，拿一箱就能走", "rescue": "人关在 %s 点，悄悄靠过去" % "AB"[eg.zone], "hq": "最后一仗，先找到" + Expedition.BOSSES[eg.run.boss].name}[eg.kind], 1.5, 5.0)
+		_later(c, "brief", {"raid": "头目不在 A 就在 B，你说先看哪边", "hold": "守住这里，各自找好位置", "bomb": "包在 %s 点，拆完马上走" % "AB"[eg.zone], "ambush": "去路上等着，等你开第一枪", "loot": "三箱东西，拿一箱就能走", "rescue": "人关在 %s 点，悄悄靠过去" % "AB"[eg.zone], "hq": "最后一仗，先找到" + Expedition.BOSSES[eg.run.boss].name, "town": "天黑前先摸进去。先打哪处，你说了算"}[eg.kind], 1.5, 5.0)
 
 ## 小队的机器人是不是该忍着不开枪：有真人带队、还没暴露、没人叫过自由行动
 func hushed_up(c: Character) -> bool:
@@ -272,7 +272,7 @@ func _squad_task(c: Character) -> Dictionary:
 	var bots := _bots()
 	if bots[0] != c:
 		return {k = "follow", who = bots[0]}
-	if eg.kind in ["loot", "rescue"] and not eg.job.uses.is_empty():
+	if eg.kind in ["loot", "rescue", "town"] and not eg.job.uses.is_empty() and eg.phase == 0:
 		return {k = "go", pos = _next_use(c).pos, tol = 3.0}
 	if eg.phase == 1:
 		return {k = "go", pos = eg.exit_pos}
@@ -283,6 +283,8 @@ func _squad_task(c: Character) -> Dictionary:
 		return {k = "go", pos = eg.chief.global_position if eg.spotted.get(eg.chief, 0.0) > game.clock else eg.job.path[-1], tol = 4.0}
 	if eg.kind == "bomb":
 		return {k = "go", pos = game.bomb.pos, tol = 6.0} if game.bomb.has("pos") else {k = "go", pos = eg.exit_pos}
+	if eg.nt:
+		return {k = "go", pos = eg.nt.boss_pos(), tol = 3.0}
 	if eg.chief_known and eg.chief.alive:
 		return {k = "go", pos = eg.chief.global_position, tol = 3.0}
 	if _search.is_empty():
@@ -411,7 +413,9 @@ func _foe_task(c: Character) -> Dictionary:
 ## 追兵：往最后知道的地方找；过久没消息就往小队大致的方向搜
 func _hunt_spot(c: Character) -> Vector3:
 	var at := seen_pos
-	if at == Vector3.INF or game.clock - seen_t > 12.0:
+	if eg.nt and at != Vector3.INF and game.clock - seen_t > 3.0:        # 一镇一夜：只在最后看见的地方一带搜，甩得掉
+		at += Vector3(randf_range(-15, 15), 0, randf_range(-15, 15))
+	elif at == Vector3.INF or game.clock - seen_t > 12.0:
 		var l := game.team_chars(1)
 		if l.is_empty():
 			return c.global_position
