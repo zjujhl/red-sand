@@ -28,6 +28,7 @@ const NAMES := ["老沙", "青松", "石头", "阿飞", "铁锤", "小北", "长
 const TEAM_NAMES := ["赤砂武装", "蓝盾特勤"]
 const TEAM_COLORS := [Color(0.93, 0.62, 0.28), Color(0.42, 0.68, 0.98)]
 
+var film := false                # 正在放录像，没有哪个角色是“自己”
 var map: GameMap
 var map_id := ""
 var fx: Effects

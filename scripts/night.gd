@@ -9,6 +9,7 @@ const LIGHTS := 3                # 同时最多几支别人的手电真的发光
 const REACH := 45.0
 
 var pc: PlayerControl
+var cam: Camera3D
 var game: Game
 var _mine: SpotLight3D
 var _others: Array[SpotLight3D] = []
@@ -19,17 +20,21 @@ var _dark := -1.0
 var _black := false
 var _blink := 0.0
 
-func start(g: Game, p: PlayerControl) -> void:
+## p 为空就是放回放：没有自己的手，所有手电都算别人的，从 c 这台相机看
+func start(g: Game, p: PlayerControl, c: Camera3D = null) -> void:
 	game = g
 	pc = p
-	_day = [pc.vm.light.light_color, pc.vm.light.get_meta("e"), pc.vm.fill.light_color]
+	cam = c if c else p.cam
+	if pc:
+		_day = [pc.vm.light.light_color, pc.vm.light.get_meta("e"), pc.vm.fill.light_color]
 	if g.map.places.is_empty():
 		fall(g.map)
 		_hands(1.0)
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	_mine = _torch(g.map)
-	pc.cam.add_child(_mine)
-	_mine.position = Vector3(0.18, -0.14, 0.0)
+	if pc:
+		_mine = _torch(g.map)
+		pc.cam.add_child(_mine)
+		_mine.position = Vector3(0.18, -0.14, 0.0)
 	for i in LIGHTS:
 		var l := _torch(g.map)
 		l.visible = false
@@ -66,6 +71,8 @@ static func _torch(m: GameMap) -> SpotLight3D:
 
 ## 第一人称的手和枪单独打光，跟着天色变
 func _hands(k: float) -> void:
+	if pc == null:
+		return
 	pc.vm.light.light_color = _mix([_day[0]] + SUN, k)
 	pc.vm.light.set_meta("e", _mix([_day[1], 1.7, 1.0, 0.9], k))
 	pc.vm.fill.light_color = _day[2].lerp(Color(0.5, 0.64, 1.0), k)
@@ -84,17 +91,18 @@ func _follow(dt: float) -> void:
 
 
 func _process(dt: float) -> void:
-	if game == null or not is_instance_valid(pc):
+	if game == null or not is_instance_valid(cam):
 		return
 	if game.map.places:
 		_follow(dt)
-	_mine.visible = pc.c.alive and pc.c.lamp and pc.cam.current
-	_mine.shadow_enabled = Settings.quality >= 2        # 光源就在眼睛旁边，影子几乎看不见，画质低就省掉
+	if _mine:
+		_mine.visible = pc.c.alive and pc.c.lamp and pc.cam.current
+		_mine.shadow_enabled = Settings.quality >= 2    # 光源就在眼睛旁边，影子几乎看不见，画质低就省掉
 	var most := clampi(Settings.quality + (0 if Web.on else 1), 1, LIGHTS)
-	var eye := pc.cam.global_position
+	var eye := cam.global_position
 	var l: Array[Character] = []
 	for c in game.chars:
-		var on := c.lamp and c.alive and c.visible and c != pc.c
+		var on := c.lamp and c.alive and c.visible and (pc == null or c != pc.c)
 		if on:
 			l.append(c)
 		var s: Sprite3D = _glow.get(c)

@@ -35,6 +35,7 @@ var host: NetHost          # 房主正在进行的对局
 var client: NetGame        # 加入者正在进行的对局
 var skip := 0              # 正在执行该玩家的命令：他已自行预测的声音与特效不再发给他
 var driving := 0           # 正在执行谁的命令
+var clip := PackedByteArray()     # 房主发来的精彩一击，见 Recorder
 var tick := 0              # 房主时间，单位为物理帧，跨对局递增
 var joined_ip := ""
 var retry_to := ""         # 比赛中意外掉线时，可以重连的地址
@@ -855,6 +856,9 @@ func _from_host(m: Array) -> void:
 			if m[1] is Dictionary:
 				_patience(1, false)
 				match_init.emit(m[1])
+		"clip":
+			if m.size() == 2 and m[1] is PackedByteArray:
+				clip = m[1]
 		"back":
 			client = null
 			_patience(1, false)

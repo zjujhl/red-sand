@@ -946,6 +946,39 @@ func set_night() -> void:
 			await frames(6)
 			await snap("%s%d%s" % [main.map_id, i, "a" if on else "b"])
 
+## 精彩回放：先用 replay.gd 的 save= 存几段，再在这里放：clips=路径,路径
+func set_replay() -> void:
+	main.menu.hide_menu()
+	var n := 0
+	for a in OS.get_cmdline_user_args():
+		if not a.begins_with("clips="):
+			continue
+		for f in a.trim_prefix("clips=").split(","):
+			var c := Recorder.unpack(FileAccess.get_file_as_bytes(f))
+			await main._load_map(c.map)
+			var v := ReplayView.new()
+			v.theme = UiKit.theme()
+			main.ui.add_child(v)
+			v.setup(main.map, main, c)
+			v.set_process(false)
+			for t: int in [c.at - 70, c.at - 20, c.at + 8, c.at + 50]:
+				v.rp.set_physics_process(true)
+				v.rp.set_process(true)
+				while v.rp.view < t:
+					v.t = 1.0
+					v.rp.rate = 1.0
+					await get_tree().physics_frame
+				v.rp.rate = 0.0
+				v._aim()
+				v._bright()
+				v.rp.rate = 0.0
+				v.queue_redraw()
+				await frames(3)
+				await snap("replay_%d_%+d" % [n, t - c.at])
+			v.finish()
+			await frames(2)
+			n += 1
+
 ## 五处要地近看：黄昏、深夜、停电、做完之后。look=sand|snow
 func set_places() -> void:
 	var id: String = Towns.big(OS.get_environment("LOOK") if OS.has_environment("LOOK") else "sand", 3)

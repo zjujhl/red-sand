@@ -33,6 +33,10 @@ res://tests/exped.tscn -- flow=day
 --fixed-fps 64 res://tests/exped.tscn -- part=night
 --fixed-fps 64 res://tests/exped.tscn -- part=tact
 --fixed-fps 64 res://tests/exped.tscn -- part=big
+--fixed-fps 64 res://tests/replay.tscn -- map=town n=10 secs=130
+--fixed-fps 64 res://tests/replay.tscn -- map=frost n=10 secs=130 seed=7
+--fixed-fps 64 res://tests/replay.tscn -- exp map=port kind=hold n=10 secs=120
+--fixed-fps 64 res://tests/replay.tscn -- town n=10 secs=100
 --fixed-fps 64 res://tests/exped.tscn -- part=start map=town
 --fixed-fps 64 res://tests/exped.tscn -- part=start map=port
 --fixed-fps 64 res://tests/exped.tscn -- part=start map=frost

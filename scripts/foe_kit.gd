@@ -107,7 +107,7 @@ func _cape(to: Node3D, col: Color) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var n := 22
-	var rows := [[0.115, 0.10, 0.275], [0.245, 0.135, 0.20], [0.285, 0.165, 0.02], [0.275, 0.185, -0.24]]      # 半宽、半深、高
+	var rows := [[0.092, 0.098, 0.36], [0.115, 0.10, 0.275], [0.245, 0.135, 0.20], [0.285, 0.165, 0.02], [0.275, 0.185, -0.24]]      # 半宽、半深、高；最上一圈是领子，低头、倒下时脖子那里不露缝
 	var at := func(r: int, i: int) -> Vector3:
 		var a := lerpf(0.42, TAU - 0.42, float(i) / n) - PI * 0.5       # 前面敞开一条
 		var q: Array = rows[r]

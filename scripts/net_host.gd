@@ -14,6 +14,7 @@ var _direct := {}               # peer -> 只给他的事件
 var _poses := {}                # cid -> Array of [tick, epoch, pos, yaw, pitch, crouch]
 var seats := {}                # 身份 -> [角色编号, 当时的钱]：掉线的人回来时接回自己的位置
 var winner := -1               # 已结束时的胜方
+var rec: Recorder               # 录像，不录则为空
 var _sc := {}                   # cid -> 上次发送的计分数据
 
 func _ready() -> void:
@@ -23,6 +24,8 @@ func _ready() -> void:
 # ---------- 事件 ----------
 
 func ev(e: Array, to := 0) -> void:
+	if rec and to == 0:
+		rec.event(e)
 	if live.is_empty():
 		return
 	if to != 0:
@@ -51,6 +54,11 @@ func _scores() -> void:
 
 func _on_over(who: int) -> void:
 	winner = who
+	if rec:
+		var b := rec.packed()
+		for peer: int in live:
+			if not b.is_empty():
+				Net._post(["clip", b], peer)
 	_scores()
 	for c in game.chars:
 		if c.peer > 1:
@@ -165,8 +173,12 @@ func _physics_process(_dt: float) -> void:
 		live[peer] = true
 	_pending.clear()
 	if live.is_empty():
+		if rec and rec.wants():
+			rec.tick(_encode_chars())
 		return
 	var body := _encode_chars()
+	if rec and rec.wants():
+		rec.tick(body)
 	for peer: int in live:
 		_send_snapshot(peer, body)
 
@@ -237,10 +249,10 @@ func _send_snapshot(peer: int, body: PackedByteArray) -> void:
 ## 新进场者需要的全部现状
 func full_state(peer: int) -> Dictionary:
 	var me := game.by_peer(peer)
-	return {tick = Net.tick, me = me.cid, dm = game.dm, map = game.map_id, swapped = game.swapped, round_no = game.round_no, state = game.state, winner = winner, score = game.score, first_to = game.first_to, target = game.target,
+	return {tick = Net.tick, me = me.cid if me else 0, dm = game.dm, map = game.map_id, swapped = game.swapped, round_no = game.round_no, state = game.state, winner = winner, score = game.score, first_to = game.first_to, target = game.target,
 		chars = game.chars.map(char_info), scores = game.chars.map(score_info), items = game.items.map(game.item_info), bomb = game.bomb_info(),
 		smokes = game.smokes.map(func(x: Dictionary) -> Array: return [x.pos - Vector3.UP * 1.3, x.end - game.clock]),
 		fires = game.fires.map(func(x: Dictionary) -> Array: return [x.uid, x.id, x.pts, x.end - game.clock, x.by.cid if is_instance_valid(x.by) else 0, game.clock - x.born]),
 		open = range(game.map.breaches.size()).filter(func(i: int) -> bool: return game.map.breaches[i].open),
 		exp = game.xs.pack() if game.xs else [], scans = game.xs.scan_left() if game.xs else {},
-		history = game.history.map(game.hist_info), loadout = me.loadout}
+		history = game.history.map(game.hist_info), loadout = me.loadout if me else ["", ""]}

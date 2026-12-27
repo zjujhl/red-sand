@@ -940,6 +940,7 @@ func _show_settings() -> void:
 func _show_video() -> void:
 	var v := _panel("设置")
 	_settings_tabs(v, 1)
+	_row(v, "打完放精彩回放", _choice(["关", "开"], int(Settings.replay), func(i: int) -> void: Settings.replay = i == 1))
 	_row(v, "画质", _choice(["低", "中", "高"], Settings.quality, func(i: int) -> void:
 		Settings.quality = i
 		Settings.apply()))

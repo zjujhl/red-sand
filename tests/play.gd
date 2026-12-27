@@ -188,7 +188,10 @@ func _ready() -> void:
 	g.state = Game.State.LIVE
 	g._end_round(0, "elim")
 	g.time_left = 0.05
-	await wait(0.3)
+	await wait(0.6)
+	ok(g.state == Game.State.OVER and is_instance_valid(main._view) and not main.menu.visible, "赛点获胜，先放精彩一击")
+	await tap("jump")
+	await wait(0.8)
 	ok(g.state == Game.State.OVER and main.menu.visible and main.menu.mode == "over", "赛点获胜进入结算")
 	await snap("play_over")
 	main.menu.quit_to_menu.emit()

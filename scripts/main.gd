@@ -9,6 +9,7 @@ var buy: BuyMenu
 var menu: Menu
 var _hints: Hints
 var exp_hud: ExpHud
+var _view: ReplayView             # 正在放回放
 var menu_cam := Camera3D.new()
 var ui := CanvasLayer.new()
 var _t := 0.0
@@ -260,6 +261,8 @@ func _end_game() -> void:
 	buy = null
 	pc = null
 	game = null
+	if is_instance_valid(_view):          # 正放着回放：收掉。要在 game 清空之后，等着它的那一头才知道对局没了
+		_view.finish()
 	if Web.on:
 		Web.js.setPlaying(false)
 
@@ -371,6 +374,13 @@ func _enter() -> void:
 			game.add_child(n)
 			n.start(game, pc)
 	ui.move_child(menu, -1)
+	if not game.net and not game.practice and not game.intro and Settings.replay:      # 单机也录：没有人要发，只留着自己看
+		var h := NetHost.new()
+		h.game = game
+		h.rec = Recorder.new(h)
+		game.add_child(h)
+		Net.host = h
+	Net.clip = PackedByteArray()
 	game.match_over.connect(_on_over)
 	if game.intro:
 		_hints = Hints.new()
@@ -423,6 +433,7 @@ func _net_begin() -> void:
 	var h := NetHost.new()
 	h.game = game
 	game.add_child(h)
+	h.rec = Recorder.new(h)
 	Net.host = h
 	if lb.exped:
 		(game as ExpGame).start_party(Net.run, lb.players.map(func(p: Dictionary) -> Dictionary: return {peer = p.peer, name = p.name, token = Net.token(p.peer), slot = p.slot, gun = p.get("gun", ""), spec = p.get("spec", "")}))
@@ -557,6 +568,10 @@ func _on_over(winner_group: int, late := false) -> void:
 		var news := []
 		if run.over and not late:
 			news = Career.record_exp(run, int(Net.mine().get("kills", 0)) if game.net else run.captain.kills)
+		if not late and not await _best_shot():
+			return
+		if game.net:                          # 看回放的时候，别人可能已经投了票
+			run = Net.run if Net.is_host() else Expedition.from(Net.lobby.exp)
 		menu.exp.show_result(run, game.net, news)
 		return
 	var mine := game.group(pc.c)
@@ -570,12 +585,61 @@ func _on_over(winner_group: int, late := false) -> void:
 		lines = [["试玩完成。点“返回主菜单 → 开始对局”，可以选地图、难度和回合数。", true]]
 	elif not late:
 		lines = Career.record(game, game.ranking()[0] == pc.c if game.dm else winner_group == mine, int(Net.lobby.get("diff", 1)) if game.net else game.difficulty)
+	if not late and not game.intro and not await _best_shot():
+		return
 	if game.dm:
 		var n := game.ranking().find(pc.c) + 1
 		menu.show_over("第 %d 名" % n, n <= 3, "击杀 %d    死亡 %d" % [pc.c.kills, pc.c.deaths], game, lines)
 		return
 	var win := winner_group == mine
 	menu.show_over("胜利" if win else "失败", win, "%d : %d" % [game.score[mine], game.score[1 - mine]], game, lines)
+
+## 放这一局最精彩的一击，放完或者跳过才返回；期间对局没了（房主重开、断线）返回 false
+func _best_shot() -> bool:
+	var g := game
+	if g.net and not Net.is_host():               # 房主先发片段再宣布结束，网络抖时可能晚一点
+		var till := Time.get_ticks_msec() + 700
+		while Settings.replay and Net.clip.is_empty() and Time.get_ticks_msec() < till:
+			await get_tree().process_frame
+			if game != g:
+				return false
+	var clip := {}
+	if Settings.replay:
+		if g.net and not Net.is_host():
+			clip = Recorder.unpack(Net.clip)
+		elif Net.host and Net.host.rec:
+			Net.host.rec.cut()
+			clip = Net.host.rec.best.get("clip", {})
+	Net.clip = PackedByteArray()
+	if clip.is_empty() or clip.map != map_id:
+		return true
+	for n: Variant in [hud, exp_hud, pc.cam, g]:
+		if is_instance_valid(n):
+			n.visible = false
+	pc.process_mode = Node.PROCESS_MODE_DISABLED
+	for n in g.get_children():                    # 天色归回放管
+		if n is Night:
+			n.process_mode = Node.PROCESS_MODE_DISABLED
+	if Web.on:
+		Web.js.setPlaying(false)
+	var v := ReplayView.new()
+	v.theme = UiKit.theme()
+	ui.add_child(v)
+	_view = v
+	v.setup(map, self, clip)
+	await v.over
+	_view = null
+	if game != g:
+		return false
+	for n: Variant in [hud, exp_hud, pc.cam, g]:
+		if is_instance_valid(n):
+			n.visible = true
+	pc.process_mode = Node.PROCESS_MODE_PAUSABLE
+	for n in g.get_children():
+		if n is Night:
+			n.process_mode = Node.PROCESS_MODE_INHERIT
+	pc.cam.make_current()
+	return true
 
 func _resume() -> void:
 	menu.hide_menu()
@@ -683,6 +747,30 @@ func _smoke() -> void:
 	else:
 		await get_tree().create_timer(4.0).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/smoke_game.png")
+	if _args.has("night"):                   # 打倒一个，收场，回放要放得出来
+		for i in 40:                         # 等 smoke.js 把上一张拍完
+			if not Web.on or JavaScriptBridge.eval("window.SHOTS_DONE||0") == 1:
+				break
+			await get_tree().process_frame
+		get_viewport().disable_3d = true
+		for c in game.team_chars(0):
+			if c.alive:
+				game._kill(c, game.player, "r4", true, false, Vector3.FORWARD)
+				break
+		await get_tree().create_timer(1.5).timeout
+		game._finish(true, "")
+		for i in 900:
+			if is_instance_valid(_view):
+				break
+			await get_tree().process_frame
+		get_viewport().disable_3d = false
+		for i in 3:
+			await get_tree().process_frame
+		print("SMOKE REPLAY %s" % is_instance_valid(_view))
+		for i in 40:
+			if not Web.on or JavaScriptBridge.eval("window.SHOTS_DONE||0") == 2:
+				break
+			await get_tree().process_frame
 	print("SMOKE OK state=%d chars=%d %s" % [game.state, game.chars.size(), map_id])
 	get_tree().quit()
 

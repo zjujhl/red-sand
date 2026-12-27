@@ -134,7 +134,7 @@ func set_special(s: String) -> void:
 		model.wear(s)
 
 func is_local() -> bool:
-	return game.player == self
+	return game.player == self and not game.film
 
 func set_alive_collision(on: bool) -> void:
 	col.disabled = not on

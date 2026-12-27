@@ -106,15 +106,7 @@ func on_snapshot(b: PackedByteArray) -> void:
 		for i in Character.STATE_SIZE:
 			a[i] = s.get_float()
 		h.own = a
-	var list := []
-	for i in s.get_u8():
-		var f := s.get_u8()
-		var ep := s.get_u8()
-		var hp := s.get_u8()
-		var ar := s.get_u8()
-		var pos := Vector3(s.get_float(), s.get_float(), s.get_float())
-		var vel := Vector3(s.get_float(), s.get_float(), s.get_float())
-		list.append([f, ep, hp, ar, pos, vel, s.get_16() / 10000.0, s.get_16() / 10000.0, s.get_16() / 10000.0, s.get_u8(), s.get_u8(), s.get_u8(), s.get_u8()])
+	var list := read_chars(s)
 	var at := _snaps.size()
 	while at > 0 and _snaps[at - 1][0] >= tk:
 		at -= 1
@@ -126,6 +118,18 @@ func on_snapshot(b: PackedByteArray) -> void:
 	if _new.is_empty() or tk > _new.tick:
 		h.list = list
 		_new = h
+
+static func read_chars(s: StreamPeerBuffer) -> Array:
+	var list := []
+	for i in s.get_u8():
+		var f := s.get_u8()
+		var ep := s.get_u8()
+		var hp := s.get_u8()
+		var ar := s.get_u8()
+		var pos := Vector3(s.get_float(), s.get_float(), s.get_float())
+		var vel := Vector3(s.get_float(), s.get_float(), s.get_float())
+		list.append([f, ep, hp, ar, pos, vel, s.get_16() / 10000.0, s.get_16() / 10000.0, s.get_16() / 10000.0, s.get_u8(), s.get_u8(), s.get_u8(), s.get_u8()])
+	return list
 
 # ---------- 每帧 ----------
 

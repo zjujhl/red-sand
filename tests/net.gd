@@ -37,6 +37,30 @@ func tap(a: String, t := 0.08) -> void:
 	key(a, false)
 	await wait(0.05)
 
+## 结算之前的精彩回放：等它出来，跳过或者看完。没有值得放的就没有
+func film(skip := true, secs := 1.5) -> bool:
+	if not await until(func() -> bool: return is_instance_valid(main._view), secs):
+		print("没有回放")
+		return false
+	var v: ReplayView = main._view
+	var good: bool = v.rp.chars.size() == main.game.chars.size() and not main.menu.visible and get_viewport().get_camera_3d() == v.cam
+	var n := 0
+	var bad := 0
+	while is_instance_valid(main._view):
+		if n == 40 and skip:
+			await tap("jump")
+		elif v.rp and n < 1500:
+			bad += int(not v.plan.free_at(v.cam.global_position))
+			await get_tree().process_frame
+		else:
+			break
+		n += 1
+	await until(func() -> bool: return not is_instance_valid(main._view), 2)
+	if not good or bad or not main.menu.visible:
+		print("回放：开头对 %s，镜头进墙 %d / %d 帧，收尾 %s，结算页 %s" % [good, bad, n, not is_instance_valid(main._view), main.menu.visible])
+		return false
+	return not is_instance_valid(main._view)
+
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.split("=")
@@ -759,6 +783,7 @@ func _client_dm() -> void:
 	if not is_instance_valid(g):
 		ok(false, "对局异常结束")
 		return
+	print("回放 ", await film())
 	await wait(0.5)
 	var want: float = shots[0] / maxf(shots[0] + shots[1], 1)
 	print("延迟 %d ms；预测 %d 步，纠正 %d 次，最大 %.3f 米；插值余量 %.1f 帧；纠正原因 %s；在途命令 %d" % [me.ping, g.steps, g.fixes, g.fix_max, g._local + g._off - g.view, g.fix_why, g._hist.size()])
@@ -930,7 +955,8 @@ func _exp_host() -> void:
 	g._finish(true, "撤离成功")
 	g.time_left = 0.3
 	ok(await until(func() -> bool: return run.over and run.won, 5), "远征成功")
-	await wait(1.5)
+	ok(await film(), "先放回放，房主跳过")
+	await wait(10.0)                      # 朋友还在看，等他们看完
 	Net.say("sum")
 	await wait(1.5)
 	Net.start_match()
@@ -945,6 +971,7 @@ func _exp_host() -> void:
 
 func _now(run: Expedition, kind: String, m: String, intel := "") -> void:
 	run.now = {kind = kind, map = m, intel = intel, gifts = ["perk"]}
+	run.places[run.stage] = [m, m]        # 去过的不会再抽到
 	run.cards = []                        # 指定了任务，开打时不再按投票挑路
 	Net.share_run()
 	Net.push_lobby()
@@ -1225,6 +1252,7 @@ func _exp_first() -> void:
 	g._finish(true, "头目已击毙")
 	g.time_left = 0.3
 	ok(await until(func() -> bool: return g.state == Game.State.OVER, 5), "第一关结束")
+	await film()
 	await wait(0.5)
 	var offers: Array = Net.mine().offer
 	ok(main.menu.mode == "over" and main.menu.exp._go.disabled and offers.size() == 3, "三选一")
@@ -1329,7 +1357,9 @@ func _exp_client() -> void:
 		key("use")
 		ok(await until(func() -> bool: return g.xs.downed.is_empty(), 10), "救好了")
 		key("use", false)
-	ok(await until(func() -> bool: return heard("vote"), 60), "第一关结束")
+	ok(await until(func() -> bool: return main.game.state == Game.State.OVER, 60), "第一关结束")
+	await film()
+	ok(await until(func() -> bool: return heard("vote"), 20), "房主叫投票")
 	ok(await until(func() -> bool: return main.menu.mode == "over" and main.menu.exp._cards.size() == 3, 5) and banners.has("任务完成"), "投票页面 %s" % str(banners))
 	var offers: Array = Net.mine().offer
 	_press(Expedition.PERKS[offers[int(A.id) - 1]].name)
@@ -1377,6 +1407,8 @@ func _exp_client2(g: NetGame) -> void:
 		key("use", false)
 	ok(await until(func() -> bool: return g.xs.phase == 1 and g.xs.rings.size() == 1 and g.bomb.state == "defused", 40), "去撤离点")
 	ok(await until(func() -> bool: return g.xs.leaving and g.xs.exit_t < 7.0, 15), "倒数出发 %.1f" % g.xs.exit_t)
+	ok(await until(func() -> bool: return main.game != null and main.game.xs != null and main.game.xs.kind == "hq" and main.game.state == Game.State.OVER, 60), "打完了")
+	ok(await film(A.id == "1", 3.0), "朋友也看到同一段，%s" % ("跳过" if A.id == "1" else "看完"))
 	ok(await until(func() -> bool: return heard("sum"), 30) and main.menu.mode == "over" and Expedition.from(Net.lobby.exp).won, "总结页面")
 	ok(await until(func() -> bool: return main.menu.mode == "room", 60), "回到房间")
 	ok(await until(func() -> bool: return not Net.lobby.exped, 5), "切回对战")
@@ -1411,7 +1443,9 @@ func _exp_client4(g: NetGame) -> void:
 		ok(await until(func() -> bool: return g.xs.captive < 0, 8), "松开了")
 		key("use", false)
 	ok(await until(func() -> bool: return g.xs.phase == 1 and not cap.bound and cap in g.team_chars(1) and g.xs.squad.size() == 5, 60), "他跟我们走，小队 %d 人" % g.xs.squad.size())
-	ok(await until(func() -> bool: return heard("road"), 60) and main.menu.mode == "over", "选路线")
+	await until(func() -> bool: return heard("road"), 60)
+	await film()
+	ok(await until(func() -> bool: return main.menu.mode == "over", 3), "选路线")
 	_press(Expedition.PERKS[Net.mine().offer[0]].name)
 	main.menu.exp._roads[1].pressed.emit()
 	var old := g.get_instance_id()

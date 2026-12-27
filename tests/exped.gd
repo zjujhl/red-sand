@@ -262,10 +262,30 @@ func flow() -> void:
 			ok(g.take_over(g.player, mate(0)), "倒下后接管")
 			main.pc.on_spawn()
 			await ticks(6)
+		if st in [1, 2]:                       # 有人打倒过敌人：结算之前先放回放
+			await ticks(30)
+			var foe: Character = g.team_chars(0).filter(func(c: Character) -> bool: return c.alive)[0]
+			foe.global_position = mate(0).global_position + Vector3(0.3, 0, 0.3)
+			await ticks(8)
+			g._kill(foe, g.player, "ak" if st == 1 else "k47", true, false, Vector3.FORWARD)
+			await ticks(30)
 		g._finish(true, "测试")
 		g.time_left = 0.0
+		if st in [1, 2]:
+			ok(await until(func() -> bool: return main._view != null, 5) and not main.menu.visible and not main.hud.visible, "先放回放")
+			var v: ReplayView = main._view
+			ok(v.rp.chars.size() == g.chars.size() and v.clip.tags.has("爆头") and get_viewport().get_camera_3d() == v.cam, "回放里人都在 %s" % str(v.clip.tags))
+			if st == 1:
+				await get_tree().create_timer(0.4).timeout
+				var e := InputEventAction.new()
+				e.action = "jump"
+				e.pressed = true
+				Input.parse_input_event(e)
+			ok(await until(func() -> bool: return main._view == null, 3 if st == 1 else 25), "按键跳过" if st == 1 else "放完自己结束")
 		await until(func() -> bool: return main.menu.visible)
 		await get_tree().process_frame
+		if st in [1, 2]:
+			ok(main.hud.visible and get_viewport().get_camera_3d() == main.pc.cam and main.find_children("*", "Replay", true, false).is_empty(), "收拾干净")
 		if st < 4:
 			ok(main.menu.exp._go.disabled == (run.due or st < 3), "没挑之前不能出发")
 			var offer: Array = main.menu.exp._cards.keys()

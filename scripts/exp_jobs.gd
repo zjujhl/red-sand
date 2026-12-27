@@ -101,8 +101,9 @@ func _hideout() -> Vector3:
 	var out := []                            # 至多三处，彼此隔开；第二处放宽些，免得每次都在一个地方
 	for reach: float in [15.0, 26.0]:        # 近处只有一处够隐蔽，就再往外找
 		var best := []
+		var goal := g.map.site_center(1 - g.zone)
 		for p: Vector3 in home + g.dm_points.filter(func(q: Vector3) -> bool: return g._way(q, home[0]) < reach):
-			var s := randf() * 1.5 + (0.0 if g.dark(p) else 30.0)
+			var s := randf() * 1.5 + (0.0 if g.dark(p) else 30.0) + (0.0 if g._way(p, goal) > 24.0 else 60.0)      # 一出门就到终点，谁也拦不住
 			for q in g.dm_points:
 				s += int(q.distance_to(p) > 14.0 and g._clear(q + Vector3.UP * 1.6, p + Vector3.UP * 1.4))
 			best.append([s, p])
