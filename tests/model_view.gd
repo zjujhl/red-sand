@@ -35,6 +35,18 @@ func _ready() -> void:
 			m.position += Vector3((i % 3 - 1) * 2.0, 0, (i / 3) * 2.0)
 		cam.fov = 45; cam.position = Vector3(0, 3.2, -4.6); cam.look_at(Vector3(0, 0, 0.8))
 		await _shot(a[0], "dead"); get_tree().quit(); return
+	if a[1] == "deadfoes":                  # 特殊敌人倒下以后，身上的东西还在身上
+		var ids := ["radio", "hunter", "shield", "tu", "ying"]
+		for i in 10:
+			var m := CharacterModel.new(); add_child(m); m.build(0, i % 5)
+			m.set_weapon("k47"); m.wear(ids[i % 5])
+			var c := Doll.new(); c.model = m; c.special = ids[i % 5]; c.cur = "k47"; c.on_ground = true; c.alive = true
+			for q in 40: m.animate(c, 0.0156)
+			m.position = Vector3((2 - i % 5) * 1.9, 0, (i / 5) * 2.4)
+			m.die(Vector3(sin(i * 2.1), 0, cos(i * 2.1)), 0.35, i % 4)
+			for q in 100: m.animate_dead(q / 64.0)
+		cam.fov = 42; cam.position = Vector3(0, 4.2, -7.0); cam.look_at(Vector3(0, 0, 1.0))
+		await _shot(a[0], "deadfoes"); get_tree().quit(); return
 	if a[1] == "hurt":                      # 中弹反应：每行头 胸 腹 腿 挡弹，前 5 个时刻
 		var sheet := Image.create(1800, 2000, false, Image.FORMAT_RGB8)
 		cam.fov = 26; cam.position = Vector3(2.4, 1.6, -3.4); cam.look_at(Vector3(0, 0.95, 0))

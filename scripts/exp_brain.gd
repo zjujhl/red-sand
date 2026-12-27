@@ -38,6 +38,10 @@ func hushed_up(c: Character) -> bool:
 		return game.clock - eg.loud_t > 4.0
 	return eg.alarm < 0.0 and game.clock - eg.loud_t > 6.0 and eg.brain[0].alert.is_empty()
 
+## 小队自己拿主意：没有真人带队，或者队长叫了自由行动。这时任务也自己去做
+func on_own() -> bool:
+	return eg.people().is_empty() or order.get("kind", "free") == "free"
+
 var _late := {}              # 落在后面、正在赶路的队员
 
 ## 落在后面的队员该赶去哪：打着也得边打边走，看见敌人不动手时也不能站在原地。不用赶路则为 INF
@@ -208,16 +212,20 @@ func _tick_squad() -> void:
 	defuser = rescuer
 	if game.bomb.get("state", "") == "planted" and defuser == null and not bots.is_empty():
 		var l := eg.people()
-		var near: bool = _nearest(l if not l.is_empty() else bots, game.bomb.pos).global_position.distance_to(game.bomb.pos) < 14.0
+		var near: bool = _nearest(bots if on_own() else l, game.bomb.pos).global_position.distance_to(game.bomb.pos) < 14.0
 		var busy := l.any(func(h: Character) -> bool: return h.defuse_t > 0.0)
 		if near and not busy and (_quiet_t > 3.0 or was != null and was.alive and was.defuse_t > 0.0 or game.bomb.t < 25.0):
 			defuser = was if was and was.alive and was.defuse_t > 0.0 else _nearest(bots, game.bomb.pos)
 			_later(defuser, "defuse", "我来拆，掩护我", 0.2, 12.0)
-	# 没有真人带队时，自己去开箱、解绳子
-	if defuser == null and eg.people().is_empty() and not bots.is_empty() and not eg.job.uses.is_empty() and _quiet_t > 1.0 and not (eg.kind == "loot" and eg.job.got >= 2):
+	# 自己拿主意时，自己去开箱、解绳子、装炸药、拉电闸
+	if defuser == null and on_own() and not bots.is_empty() and not eg.job.uses.is_empty() and _quiet_t > 1.0 and not (eg.kind == "loot" and eg.job.got >= 2):
 		var u := _next_use(bots[0])
 		if bots[0].global_position.distance_to(u.pos) < 14.0:
-			defuser = _nearest(bots, u.pos)
+			defuser = u.by if u.by in bots else _nearest(bots, u.pos)
+			if eg.people().any(func(h: Character) -> bool: return h.cmd.use and h.global_position.distance_to(u.pos) < ExpGame.SAVE_R):       # 真人已经在动手了
+				defuser = null
+			else:
+				_later(defuser, "use", {"安放炸药": "我来装炸药，掩护我", "拉掉电闸": "我来拉闸，掩护我", "打开补给箱": "我来开箱"}.get(u.text, "我来松绑，掩护我"), 0.2, 12.0)
 	if eg.kind in ["raid", "hq"] and not eg.chief_known and _search.is_empty():
 		var first := randi() % 2
 		for z: int in [first, 1 - first]:
@@ -255,7 +263,7 @@ func _squad_task(c: Character) -> Dictionary:
 			return {k = "use", pos = _next_use(c).pos}
 		return {k = "use", pos = game.bomb.get("pos", c.global_position)}
 	var lead := _lead(c)
-	if eg.phase == 1 and not (eg.kind == "loot" and lead == null and eg.job.got < 2 and not eg.job.uses.is_empty()):       # 撤离
+	if eg.phase == 1 and not (eg.kind == "loot" and on_own() and eg.job.got < 2 and not eg.job.uses.is_empty()):       # 撤离
 		if lead == null or order.get("kind", "") == "free" or lead.global_position.distance_to(eg.exit_pos) < 16.0:
 			return {k = "hold", spot = {pos = eg.exit_spot(c), look = eg.bomb_at + Vector3.UP * 1.5}}
 	var kind: String = order.get("kind", "free")
@@ -268,11 +276,11 @@ func _squad_task(c: Character) -> Dictionary:
 		if not _spots.has(c):
 			_spots[c] = _post(c)
 		return {k = "hold", spot = _spots[c]}
-	# 没人带队：最靠前的人往目标走，其他人跟着他
+	# 自己拿主意：最靠前的人往目标走，其他人跟着他
 	var bots := _bots()
 	if bots[0] != c:
 		return {k = "follow", who = bots[0]}
-	if eg.kind in ["loot", "rescue", "town"] and not eg.job.uses.is_empty() and eg.phase == 0:
+	if eg.kind in ["loot", "rescue", "town"] and not eg.job.uses.is_empty() and (eg.phase == 0 or eg.kind == "loot" and lead):
 		return {k = "go", pos = _next_use(c).pos, tol = 3.0}
 	if eg.phase == 1:
 		return {k = "go", pos = eg.exit_pos}

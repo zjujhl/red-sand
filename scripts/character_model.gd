@@ -276,4 +276,7 @@ func die(dir: Vector3, yaw: float, grp := 1, id := "", vel := Vector3.ZERO) -> v
 
 func animate_dead(t: float) -> void:
 	if _fall:
+		var moving := not _fall.done
 		_fall.step(t)
+		if kit and moving:
+			kit.cling(rig)

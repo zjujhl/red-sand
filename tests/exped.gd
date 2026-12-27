@@ -67,7 +67,7 @@ func _ready() -> void:
 			await flow()
 	else:                                # 几段互不依赖，part=rules|party|more|led|foes|own|day|night|start|tact 可以分开同时跑
 		await load_map("town")
-		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily], ["night", night], ["start", start_ok], ["tact", tactics], ["big", big]]:
+		for p: Array in [["rules", rules], ["party", party], ["more", more], ["led", led], ["foes", special], ["own", own], ["day", daily], ["night", night], ["start", start_ok], ["tact", tactics], ["big", big], ["free", on_own], ["worn", worn]]:
 			if a.get("part", p[0]) == p[0] and not (a.has("quick") and p[0] == "party"):
 				await p[1].call()
 		print("exped: 失败 ", fails)
@@ -1712,6 +1712,112 @@ func big() -> void:
 	nt._base += 61.0
 	await until(func() -> bool: return g.state == Game.State.OVER, 6)
 	ok(g.state == Game.State.OVER and not run.won and "天亮" in run.log[-1].why, "天亮了还没撤：%s" % (run.log[-1].why if not run.log.is_empty() else ""))
+
+## 特殊敌人倒下以后，头盔、背包、重甲跟着身体，不留在半空。part=worn
+func worn() -> void:
+	for id: String in ["radio", "hunter", "shield", "tu", "ying"]:
+		await fresh(perks([]), true)
+		g.time_left = 0.0
+		await ticks(3)
+		for c in g.team_chars(1):
+			if c.controller is Bot:
+				c.controller.process_mode = Node.PROCESS_MODE_DISABLED
+				c.cmd = Cmd.new()
+		for c in g.team_chars(0):
+			g._bench(c)
+		var bad := ""
+		for i in 5:
+			var c := g._foe(g.floor_at(g.dm_points.pick_random()), {k = "guard", spot = map.hold_spots(0)[0]}, 1)
+			c.controller.process_mode = Node.PROCESS_MODE_DISABLED
+			c.controller.set_physics_process(false)
+			c.cmd = Cmd.new()
+			c.set_special(id)
+			await ticks(20)
+			g._kill(c, g.player, ["r4", "r4", "r4", "s12", "he"][i], i == 1, false, Vector3(randf() - 0.5, 0, randf() - 0.5).normalized())
+			for t in 100:
+				await get_tree().physics_frame
+				var m := c.model
+				for q: Array in [[m.kit.chest, "spine_03"], [m.kit.head, "head"]]:
+					var d: float = q[0].position.distance_to(m.rig.pose[m.rig.ix[q[1]]].origin)
+					if d > 0.12:
+						bad = "%s 离 %s %.2f 米（倒下后 %d 帧）" % [id, q[1], d, t]
+			if c.model.kit.hand.is_visible_in_tree() and id == "shield":
+				bad = "盾还立着"
+		ok(bad == "", "%s 倒下后身上的东西跟着人 %s" % [Expedition.FOES[id].name if Expedition.FOES.has(id) else Expedition.BOSSES[id].name, bad])
+
+func _stuck(nt: ExpTown) -> void:
+	print("  %s 警报 %.1f 阶段 %d 剩 %s 倒下 %d 清静 %.1f 手上 %s" % [run_id(), g.alarm, g.phase, str(g.job.uses.map(func(u: Dictionary) -> String: return "%s %s 按 %.1f" % [u.site, u.pos, u.k])), g.downed.size(), g.brain[1]._quiet_t, g.brain[1].defuser.display_name if g.brain[1].defuser else "无"])
+	for c in g.team_chars(1):
+		print("  %s 血%d 在 %s 任务 %s 目标 %s" % [c.display_name, c.hp, c.global_position, str(g.brain[1].task(c)).left(110), c.controller.target.display_name if c.controller is Bot and c.controller.target else "无"])
+
+func run_id() -> String:
+	return g.map_id
+
+## 队长活着、叫了自由行动：任务也自己去做；叫“跟我来”就不擅自动手。part=free only=town
+func on_own() -> void:
+	for kind: String in ["loot", "rescue", "bomb"] if a.get("only", "") != "town" else []:
+		var run := perks([], kind)
+		await fresh(run, true)
+		g.time_left = 0.0
+		await ticks(3)
+		for c in g.team_chars(0):
+			g._bench(c)
+		var n: int = g.job.uses.size()
+		var at := g.player.global_position
+		g.order(g.player, 0)
+		await ticks(64 * 25)
+		var kept: bool = g.job.uses.size() == n and g.bomb.get("state", "planted") == "planted"
+		g.order(g.player, 4)
+		for i in 64 * 100:
+			await get_tree().physics_frame
+			g.player.global_position = at
+			for c in g.team_chars(0):
+				if c.alive:
+					g._bench(c)
+			if (g.job.uses.size() <= n - (2 if kind == "loot" else 1)) if kind != "bomb" else g.bomb.get("state", "") != "planted":
+				break
+		ok(kept and g.player.alive and (g.job.uses.size() <= n - (2 if kind == "loot" else 1) if kind != "bomb" else g.bomb.get("state", "") != "planted"), "%s：跟着我时不动手 %s，自由行动后自己去做，剩 %d / %d，%.0f 秒" % [kind, kept, g.job.uses.size(), n, g.secs])
+	if a.get("only", "town") != "town":
+		return
+	var run := Expedition.night("town")
+	await load_map(run.map_id())
+	await fresh(run, true)
+	var nt := g.nt
+	nt.twists = []
+	nt.sites.nowhere = {k = "nowhere", i = 0, at = Vector3(999, 0, 999), left = 0, out = [], done = false, used = []}      # 先把指挥官支开
+	nt.boss_at = "nowhere"
+	g.time_left = 0.0
+	await ticks(3)
+	var home := g.player.global_position
+	g.order(g.player, 4)
+	var log := []
+	var real := a.has("real")                 # real=1：敌人照常，看他们真打起来还做不做
+	for i in 64 * 180:
+		await get_tree().physics_frame
+		g.player.global_position = home
+		g.player.hp = 100
+		if nt.n_done() > log.size():
+			log.append("%s@%.0f" % [run.now.town.at, g.secs])
+		if nt.n_done() == 4 or g.state == Game.State.OVER:
+			break
+		if real:
+			continue
+		nt._roam = 999.0
+		g._queue = 0
+		for s: Dictionary in nt.sites.values():
+			s.left = 0
+		for c in g.team_chars(0):
+			if c.alive:
+				g._bench(c)
+	if real:
+		if nt.n_done() < 4:
+			_stuck(nt)
+		print("REAL %s 做完 %d 处 %s 队员剩 %d，%.0f 秒 %s" % [run.map_id(), nt.n_done(), str(log), g.team_chars(1).size() - 1, g.secs, g.why])
+		return
+	if nt.n_done() < 4:
+		_stuck(nt)
+	ok(g.brain[1].order.kind == "free", "救出俘虏后，“自由行动”没有被悄悄改掉")
+	ok(nt.n_done() == 4 and g.player.alive, "一镇一夜：队长站着不动，队员自己做完 %d 处 %s" % [nt.n_done(), str(log)])
 
 ## 开局：出发的地方不会被远处的守军看见，头目和伏击的藏身处也不总在一处。part=start map=frost
 func start_ok() -> void:

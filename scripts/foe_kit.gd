@@ -145,14 +145,18 @@ func _hood(to: Node3D, col: Color) -> void:
 	m.material_override.roughness = 1.0
 	to.add_child(m)
 
-## 每帧跟着骨骼。c 的 shield_up() 决定盾举着还是放到一边
-func follow(rig: HumanRig, c: Character, dt: float) -> void:
+## 贴在胸口和头上。倒下的过程里也要每帧叫，不然会留在半空
+func cling(rig: HumanRig) -> void:
 	var b := rig.pose[rig.ix["spine_03"]]
 	var turn: Basis = b.basis * rig.rest[rig.ix["spine_03"]].basis.inverse()
 	chest.transform = Transform3D(turn, b.origin + turn * Vector3(0, 0.02, 0))
 	var h := rig.pose[rig.ix["head"]]
 	var ht: Basis = h.basis * rig.rest[rig.ix["head"]].basis.inverse()
 	head.transform = Transform3D(ht, h.origin + ht * Vector3(0, 0.03, -0.01))
+
+## 活着时每帧跟着骨骼。c 的 shield_up() 决定盾举着还是放到一边
+func follow(rig: HumanRig, c: Character, dt: float) -> void:
+	cling(rig)
 	if id == "shield":
 		_down = move_toward(_down, 0.0 if c.shield_up() else 1.0, dt * 5.0)
 		var mid := lerpf((Character.SHIELD_Y.x + Character.SHIELD_Y.y) * 0.5, 0.80, c.crouch)

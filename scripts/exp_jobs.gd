@@ -265,7 +265,8 @@ func join_us(by: Character) -> Character:
 	g._tell_name(c)
 	g.say_radio(c, ["谢了，快带我走", "我还能打，走", "总算来了"].pick_random())
 	Voice.mate(c, "thanks")
-	g.brain[1].order = {kind = "follow", who = by} if by and by.is_player else {}
+	if by and by.is_player and g.brain[1].order.get("kind", "") != "free":       # 自由行动的接着自由行动
+		g.brain[1].order = {kind = "follow", who = by}
 	return c
 
 ## 被救的人现在是哪个角色

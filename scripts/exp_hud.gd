@@ -406,7 +406,7 @@ func _keys() -> void:
 	var l := []
 	if pc.c.alive:
 		if g.team_chars(1).any(func(c: Character) -> bool: return not c.is_player):
-			l = [["cmd1", "跟我来"], ["cmd2", "去准星那里守着"], ["cmd4", "原地守住"], ["cmd5", "自由行动，见敌就打"]]
+			l = [["cmd1", "跟我来"], ["cmd2", "去准星那里守着"], ["cmd4", "原地守住"], ["cmd5", "自由行动，自己去做任务"]]
 		l.append(["use", "救人、拆弹、拿东西"])
 	if l.is_empty():
 		return
@@ -444,7 +444,7 @@ func _brief() -> void:
 		for i in range(0, l.size(), 3):        # 一行放不下五条
 			lines.append([("加码 %d 级：" % x.ladder if i == 0 else "") + "，".join(l.slice(i, i + 3)), UiKit.ACC])
 	if x.kind != "hold":
-		lines.append(["没被发现时队员不会先开枪，等你开第一枪；叫他们自由行动就不等了。", UiKit.DIM])
+		lines.append(["没被发现时队员不会先开枪，等你开第一枪；叫他们自由行动就不等了，装炸药、救人也会自己去。", UiKit.DIM])
 	if not x.tools.is_empty():
 		lines.append(["道具：" + "   ".join(x.tools.map(func(t: Array) -> String: return "[%s] %s" % [Settings.key("tool_" + t[0]), Expedition.PERKS[t[0]].name])), UiKit.ACC])
 	draw_rect(Rect2(o, Vector2(w, 158 + lines.size() * 28)), Color(0.05, 0.05, 0.05, 0.82))
