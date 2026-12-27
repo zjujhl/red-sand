@@ -41,10 +41,13 @@ func _ready() -> void:
 	menu.rematch_requested.connect(func() -> void:
 		if game and game.intro:
 			start_intro()
+		elif game and game.war:
+			start_war()
 		else:
 			_begin(start_dm if game and game.dm else start_match))
 	menu.intro_requested.connect(start_intro)
 	menu.exp_requested.connect(start_exp)
+	menu.war_requested.connect(start_war)
 	menu.exp_map = func() -> String: return map_id
 	menu.hints_off.connect(func() -> void: _hints.visible = false)
 	menu.page_changed.connect(func(b: bool) -> void:
@@ -207,6 +210,8 @@ func _load_with_cover(id: String) -> bool:
 	var title := "正在载入 " + Towns.title(id) + " …"
 	if Towns.is_town(id):
 		title = Towns.title(id) + "\n" + Towns.note(id) + "\n正在搭建镇子 …"
+	if Towns.is_war(id):
+		title = Towns.title(id) + "战役\n田野和战壕后面是街区，尽头是敌人的指挥部\n正在布置战场 …"
 	_cover(title)
 	if not Web.has_map(id):
 		var gen := _net_gen
@@ -334,6 +339,35 @@ func _start_exp(run: Expedition) -> void:
 	_enter()
 	_ahead(run)
 
+## 大战役。再来一局时换一张战场
+func start_war() -> void:
+	_again = start_war
+	if Web.on:
+		Web.js.lock()
+	var l: Array = Towns.wars().filter(func(i: String) -> bool: return i != map_id)
+	var id: String = map_id if Towns.is_war(map_id) and not (game and game.war) or l.is_empty() else l.pick_random()
+	_end_game()
+	menu.hide_menu()
+	get_tree().paused = false
+	if id != map_id:
+		if not await _load_with_cover(id):
+			if Web.on:
+				Web.js.unlock()
+			return
+		_loading.visible = false
+	var g := WarGame.new()
+	game = g
+	g.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(g)
+	g.setup(map)
+	g.map_id = map_id
+	g.start_war(Settings.difficulty, war_size(), true, Settings.war_role)
+	_enter()
+	_again = Callable()
+
+static func war_size() -> int:
+	return Settings.war_size if Settings.war_size > 0 else (25 if Web.on else 50)
+
 ## 网页版：趁打这一关先下载后面可能用到的素材
 func _ahead(run: Expedition) -> void:
 	if run.mode == "" and run.stage < Expedition.LENGTH - 1:
@@ -359,6 +393,13 @@ func _enter() -> void:
 	buy.process_mode = Node.PROCESS_MODE_PAUSABLE
 	ui.add_child(buy)
 	buy.setup(game, pc)
+	if game.war:
+		exp_hud = WarHud.new()
+		exp_hud.theme = UiKit.theme()
+		exp_hud.process_mode = Node.PROCESS_MODE_PAUSABLE
+		ui.add_child(exp_hud)
+		exp_hud.setup(game, pc)
+		game.notice.emit("你是一班班长，七个人跟着你。%s 下命令，按住 %s 看战场" % ["%s - %s" % [Settings.key("cmd1"), Settings.key("cmd5")], Settings.key("score")])
 	if game.exped:
 		exp_hud = ExpHud.new()
 		exp_hud.theme = UiKit.theme()
@@ -374,7 +415,7 @@ func _enter() -> void:
 			game.add_child(n)
 			n.start(game, pc)
 	ui.move_child(menu, -1)
-	if not game.net and not game.practice and not game.intro and Settings.replay:      # 单机也录：没有人要发，只留着自己看
+	if not game.net and not game.practice and not game.intro and not game.war and Settings.replay:      # 单机也录：没有人要发，只留着自己看
 		var h := NetHost.new()
 		h.game = game
 		h.rec = Recorder.new(h)
@@ -574,6 +615,14 @@ func _on_over(winner_group: int, late := false) -> void:
 			run = Net.run if Net.is_host() else Expedition.from(Net.lobby.exp)
 		menu.exp.show_result(run, game.net, news)
 		return
+	if game.war:
+		var was := game
+		var lines := Career.record_war(game)
+		await get_tree().create_timer(2.5).timeout
+		if game != was:
+			return
+		menu.show_war(game, lines)
+		return
 	var mine := game.group(pc.c)
 	if _hints and is_instance_valid(_hints):
 		_hints.queue_free()
@@ -647,13 +696,13 @@ func _resume() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _pause() -> void:
-	if _args.has("night"):                  # 自检时浏览器锁不住鼠标，照样往下演
+	if _args.has("night") or _args.has("war"):                  # 自检时浏览器锁不住鼠标，照样往下演
 		return
 	buy.close()
 	_close_chat(false)
 	get_tree().paused = not game.net        # 联机时比赛照常进行
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	menu.show_pause(game.net, _hints != null and is_instance_valid(_hints) and _hints.visible, game.exped)
+	menu.show_pause(game.net, _hints != null and is_instance_valid(_hints) and _hints.visible, game.exped, game.war)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and game and game.state != Game.State.OVER and not menu.visible and not _args.has("smoke"):
@@ -709,7 +758,7 @@ func _smoke() -> void:
 	if _args.has("net"):
 		_net_smoke(_args.net)
 		return
-	get_viewport().disable_3d = _args.has("night")       # 没有显卡时一帧要好几秒：布置好了再画
+	get_viewport().disable_3d = _args.has("night") or _args.has("war")       # 没有显卡时一帧要好几秒：布置好了再画
 	await get_tree().create_timer(1.5).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/smoke_menu.png")
 	Settings.map_id = map_id                # 网页版可能只下载了这一张
@@ -734,6 +783,20 @@ func _smoke() -> void:
 		game.player.spawn(eye + Vector3.UP * 0.1, atan2(eye.x - at.x, eye.z - at.z))
 		pc.look = Vector2(atan2(eye.x - at.x, eye.z - at.z), -0.05)
 		await get_tree().create_timer(2.0).timeout
+		get_viewport().disable_3d = false
+		for i in 3:
+			await get_tree().process_frame
+	elif _args.has("war"):                   # 大战役：先让两边打一阵，看每秒最慢的一拍要多少毫秒
+		await start_war()
+		game.player.spawn_protect = 999.0
+		var w := game as WarGame
+		var sum := 0.0
+		var n := 0
+		while n < 1200 or n < 5000 and w.men[0] + w.men[1] == w.full[0] + w.full[1]:
+			n += 1
+			await get_tree().physics_frame
+			sum += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
+		print("SMOKE WAR %d 人，倒下 %d，每秒最慢的一拍 %.1f 毫秒" % [w.chars.size(), w.full[0] + w.full[1] - w.men[0] - w.men[1], sum / n])
 		get_viewport().disable_3d = false
 		for i in 3:
 			await get_tree().process_frame

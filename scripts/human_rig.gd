@@ -200,8 +200,8 @@ static func load_model(id: String, tune := Callable()) -> Array:
 	r.setup(s)
 	return [root, r, m]
 
-## 由 _col/_orm/_nrm 三张贴图生成材质
-static func pbr(p: String) -> StandardMaterial3D:
+## 由 _col/_orm/_nrm 三张贴图生成材质；nrm 为借用别人的法线贴图
+static func pbr(p: String, nrm := "") -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = load(p + "_col.jpg")
 	var orm: Texture2D = load(p + "_orm.jpg")
@@ -215,7 +215,7 @@ static func pbr(p: String) -> StandardMaterial3D:
 	m.ao_texture = orm
 	m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 	m.normal_enabled = true
-	m.normal_texture = load(p + "_nrm.jpg")
+	m.normal_texture = load((p if nrm == "" else nrm) + "_nrm.jpg")
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	if p.contains("characters") and not p.contains("arms"):
 		# 暗处也要看得清敌人：轻微轮廓光 + 极弱自发光

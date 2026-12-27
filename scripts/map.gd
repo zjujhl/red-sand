@@ -202,6 +202,8 @@ var _rng := RandomNumberGenerator.new()
 
 ## id 见 LIST，或者是新镇子的编号（Towns）；未知 id 退回默认地图。
 static func create(id: String) -> GameMap:
+	if Towns.is_war(id):
+		return (load("res://scripts/maps/war.gd") as GDScript).new(id)
 	if Towns.is_town(id):
 		return (load(Towns.LOOKS[Towns.look_of(id)].script) as GDScript).new(id)
 	if _SCRIPTS.has(id):
@@ -421,7 +423,7 @@ func build(quality: int) -> void:
 	_rng.seed = build_seed
 	_carve()
 	_batch = MeshKit.Batch.new()
-	_batch.lean = not places.is_empty()
+	_batch.lean = plan is BigPlan or plan is WarPlan
 	_setup_materials()
 	_stone_body = _body("stone")
 	_build_ground()
@@ -877,7 +879,7 @@ func _build_walls() -> void:
 	_block.resize(gw * gh)
 	_block.fill(-1)
 	var air := _body("stone", 16)
-	var rects := _greedy(func(x: int, z: int) -> int: return -1 if is_floor(x, z) else 0, 6)
+	var rects := _greedy(func(x: int, z: int) -> int: return -1 if is_floor(x, z) or _no_house(x, z) else 0, 6)
 	rects.append_array(_greedy(func(x: int, z: int) -> int: return 1 if is_roofed(x, z) else -1, 6))
 	for i in rects.size():
 		var r: Array = rects[i]
@@ -914,10 +916,15 @@ func _build_walls() -> void:
 		_dress_tunnel(r)
 
 
+## 不是路，但也不盖楼的格子
+func _no_house(_x: int, _z: int) -> bool:
+	return false
+
+
 ## 遮挡盒 [[低角, 高角]…]。与画面分块无关：用未限长的大矩形，减少遮挡体三角面
 func _occluder_boxes() -> Array:
 	var out := []
-	for r: Array in _greedy(func(x: int, z: int) -> int: return -1 if is_floor(x, z) else 0):
+	for r: Array in _greedy(func(x: int, z: int) -> int: return -1 if is_floor(x, z) or _no_house(x, z) else 0):
 		out.append([Vector3(r[0] * CELL + 0.12, 0.0, r[1] * CELL + 0.12), Vector3((r[0] + r[2]) * CELL - 0.12, 5.2, (r[1] + r[3]) * CELL - 0.12)])
 	for r: Array in _greedy(func(x: int, z: int) -> int: return 1 if is_roofed(x, z) else -1):
 		out.append([Vector3(r[0] * CELL, ROOF_Y + 0.1, r[1] * CELL), Vector3((r[0] + r[2]) * CELL, 4.9, (r[1] + r[3]) * CELL)])
@@ -1203,6 +1210,9 @@ func _build_buttresses() -> void:
 		_part("plaster", o, bs, Vector3(0, hh + 0.04, 0.16), Vector3(1.04, 0.14, 0.56), st, 0.03, Basis(Vector3.RIGHT, 0.45))
 
 
+var height_pave := 1.0            # 平台、坡道顶上铺不铺石板
+
+
 func _build_heights() -> void:
 	for r: Array in platforms:
 		var y: float = r[4]
@@ -1211,7 +1221,7 @@ func _build_heights() -> void:
 		_col_box(_stone_body, ctr, size)
 		_batch.box("plaster", ctr, size, plinth_col)
 		var top := MeshKit.convex([PackedVector3Array([Vector3.ZERO, Vector3(size.x, 0, 0), Vector3(size.x, 0, size.z), Vector3(0, 0, size.z)])], Vector3.DOWN)
-		_batch.add("ground", top, Transform3D(Basis.IDENTITY, Vector3(r[0] * CELL, y + 0.004, r[1] * CELL)), Color(ground_col, 1.0))
+		_batch.add("ground", top, Transform3D(Basis.IDENTITY, Vector3(r[0] * CELL, y + 0.004, r[1] * CELL)), Color(ground_col, height_pave))
 		# 压顶石
 		for side in 4:
 			var d: Vector2i = SIDE_DIR[side]
@@ -1222,6 +1232,10 @@ func _build_heights() -> void:
 				if is_floor(int(probe.x / CELL), int(probe.z / CELL)) and floor_height(probe) < y - 0.6 * y:
 					var s := Vector3(CELL, 0.16, 0.22) if d.x == 0 else Vector3(0.22, 0.16, CELL)
 					_batch.box("plaster", c + Vector3(0, y - 0.07, 0), s, cap_col, 0.02)
+	_build_ramps()
+
+
+func _build_ramps() -> void:
 	for r: Array in ramps:
 		var sx: float = r[2] * CELL
 		var sz: float = r[3] * CELL
@@ -1257,7 +1271,7 @@ func _build_heights() -> void:
 				faces.append(PackedVector3Array([pts[i], pts[j], tops[j]]))
 		var xf := Transform3D(Basis.IDENTITY, o)
 		_shape(_stone_body, cv, xf, top_mesh)
-		_batch.add("ground", top_mesh, Transform3D(Basis.IDENTITY, o + Vector3(0, 0.004, 0)), Color(ground_col, 1.0))
+		_batch.add("ground", top_mesh, Transform3D(Basis.IDENTITY, o + Vector3(0, 0.004, 0)), Color(ground_col, height_pave))
 		_batch.add("plaster", MeshKit.convex(faces, ctr), xf, plinth_col)
 
 
@@ -1948,7 +1962,9 @@ func _build_outside() -> void:
 	ns.seed = outside_seed % 1000 - 205
 	ns.frequency = 0.012
 	ns.fractal_octaves = 4
-	var crown := Vector2(16, 214)            # 要塞所在山头
+	var grow := Vector2(maxf(S.x - W * CELL, 0.0), maxf(S.y - H * CELL, 0.0))      # 图比小镇大出多少：东边、南边的东西跟着往外挪
+	var out := func(x: float, z: float) -> Vector2: return Vector2(x + (grow.x if x > 80.0 else 0.0), z + (grow.y if z > 88.0 else 0.0))
+	var crown: Vector2 = out.call(16.0, 214.0)            # 要塞所在山头
 	var ground := func(x: float, z: float) -> float:
 		var d := _out_dist(x, z)
 		var h := smoothstep(14.0, 120.0, d) * (7.0 + 9.0 * ns.get_noise_2d(x, z))
@@ -1973,14 +1989,14 @@ func _build_outside() -> void:
 		_sky(id, Vector3(x, low - sink, z), yaw, t, sc)
 		taken.append(Vector3(x, r, z))
 	# 地标
-	put.call("town_minaret", 98.0, 20.0, -PI / 2, 4.0)
+	put.call("town_minaret", 98.0 + grow.x, 20.0, -PI / 2, 4.0)
 	put.call("town_minaret", -16.0, 60.0, PI / 2, 4.0, 3.5)
-	put.call("town_mosque", 112.0, 62.0, -PI / 2, 17.0, -1.0)
+	put.call("town_mosque", 112.0 + grow.x, 62.0, -PI / 2, 17.0, -1.0)
 	put.call("town_kasbah", crown.x, crown.y, PI, 34.0, 1.0)
 	put.call("town_mast", -46.0, -22.0, 0.3, 4.0)
 	put.call("town_dome", 14.0, -19.0, 0.0, 8.0, -1.5)
-	put.call("town_dome", 66.0, 109.0, PI, 8.0, 0.0)
-	put.call("town_g", 47.0, 101.0, PI, 7.0, 0.0)
+	put.call("town_dome", 66.0, 109.0 + grow.y, PI, 8.0, 0.0)
+	put.call("town_g", 47.0, 101.0 + grow.y, PI, 7.0, 0.0)
 	put.call("town_g", -10.5, 24.0, PI / 2, 7.0, 0.0)
 	# 第一、二圈：沿四边排开，正面朝场地；高度、进深、间隙都有变化
 	var hi := ["town_a", "town_b", "town_c", "town_d", "town_e", "town_f"]
@@ -2002,7 +2018,7 @@ func _build_outside() -> void:
 				var at := u + w * 0.5
 				u += w + (rng.randf_range(0.3, 1.2) if rng.randf() < 0.62 else rng.randf_range(2.5, 6.5))
 				var p: Vector2 = [Vector2(S.x * 0.5 + at, -gap), Vector2(S.x + gap, S.y * 0.5 + at), Vector2(S.x * 0.5 - at, S.y + gap), Vector2(-gap, S.y * 0.5 - at)][side]
-				if taken.any(func(q: Vector3) -> bool: return Vector2(q.x, q.z).distance_to(p) < q.y + w * 0.42):
+				if ring == 0 and _open_side(p) or taken.any(func(q: Vector3) -> bool: return Vector2(q.x, q.z).distance_to(p) < q.y + w * 0.42):
 					continue
 				var yaw: float = [0.0, -PI / 2, PI, PI / 2][side] + rng.randf_range(-0.035, 0.035)
 				put.call(id, p.x, p.y, yaw, w * 0.55, rng.randf_range(0.0, 3.4) if ring == 0 else rng.randf_range(-2.5, 1.5))
@@ -2020,7 +2036,8 @@ func _build_outside() -> void:
 		var face := atan2(S.x * 0.5 - p.x, S.y * 0.5 - p.y)
 		put.call(lo[rng.randi() % 4], p.x, p.y, snappedf(face, PI / 2) + rng.randf_range(-0.3, 0.3), 5.6, rng.randf_range(0.5, 3.2), Vector3.ONE * rng.randf_range(0.9, 1.12))
 	for p: Array in [[-7, 41], [88, 34], [30, 96], [87, 80], [60, -8], [-8, 82], [104, 38], [92, 96], [-20, 8], [20, 118], [58, 124], [44, -30]]:
-		put.call("town_palm%d" % (rng.randi() % 2), p[0], p[1], rng.randf() * TAU, 0.5, 0.0, Vector3.ONE * rng.randf_range(1.1, 1.5))
+		var at: Vector2 = out.call(p[0], p[1])
+		put.call("town_palm%d" % (rng.randi() % 2), at.x, at.y, rng.randf() * TAU, 0.5, 0.0, Vector3.ONE * rng.randf_range(1.1, 1.5))
 	_flush_sky(_far_mat)
 	_batch.lod = MeshKit.Batch.FAR
 	# 屋顶杂物：女儿墙小屋、水箱、天线
@@ -2047,6 +2064,11 @@ func _build_outside() -> void:
 	for p: Array in edge_palms:
 		_palm(Vector3(p[0] * CELL, 0, p[1] * CELL), p[2] + 1.5, false)
 	_batch.lod = MeshKit.Batch.SOLID
+
+
+## 图边上的这一处外面是野地，不挨着盖楼
+func _open_side(_p: Vector2) -> bool:
+	return false
 
 
 ## 屋顶生活杂物，纯装饰、无碰撞；独立随机数，不影响其他布置。

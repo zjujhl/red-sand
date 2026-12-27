@@ -48,6 +48,13 @@ res://tests/exped.tscn -- flow=day
 --fixed-fps 64 res://tests/town.tscn -- part=plan
 --fixed-fps 64 res://tests/town.tscn -- part=build
 --fixed-fps 64 res://tests/town.tscn -- part=wall
+--fixed-fps 64 res://tests/war.tscn -- part=rules map=w1-7-sand
+--fixed-fps 64 res://tests/war.tscn -- part=rules map=w1-12-sand
+--fixed-fps 64 res://tests/war.tscn -- part=rules map=w1-20-sand
+--fixed-fps 64 res://tests/war.tscn -- part=rules map=w1-33-sand
+--fixed-fps 64 res://tests/war.tscn -- part=play
+--fixed-fps 64 res://tests/war.tscn -- part=long secs=110
+--fixed-fps 64 res://tests/war.tscn -- part=lead
 res://tests/ui.tscn
 --fixed-fps 64 res://tests/hud.tscn
 res://tests/guard.tscn

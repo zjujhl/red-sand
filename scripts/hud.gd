@@ -89,9 +89,14 @@ func _on_chat(who: String, team: int, text: String) -> void:
 func _on_kill(i: Dictionary) -> void:
 	var a: Character = i.attacker
 	var v: Character = i.victim
+	if game.war and not (_ours(a) or _ours(v)):      # 人太多，只报自己班的
+		return
 	feed.append({an = a.display_name if a else "", at = a.team if a else -1, vn = v.display_name, vt = v.team, w = i.weapon, head = i.head, wall = i.wall, asn = i.assist.display_name if i.assist else "", me = a == pc.c or v == pc.c, mine = a == pc.c, t = 6.0})
 	if feed.size() > 6:
 		feed.pop_front()
+
+func _ours(c: Character) -> bool:
+	return c != null and c.team == pc.c.team and c.squad == pc.c.squad
 
 func _process(dt: float) -> void:
 	if game == null:
@@ -182,7 +187,7 @@ func _draw() -> void:
 	var s := size
 	if game.state == Game.State.OVER:          # 结算：只留画面与计分板
 		draw_rect(Rect2(Vector2.ZERO, s), Color(0.02, 0.02, 0.02, 0.45))
-		if show_score and not game.exped:
+		if show_score and not game.exped and not game.war:
 			if game.dm:
 				_dm_board(s)
 			else:
@@ -208,7 +213,7 @@ func _draw() -> void:
 		_practice(s)
 	elif game.dm:
 		_dm_bar(s)
-	elif not game.exped:                     # 远征的目标栏由 ExpHud 画
+	elif not game.exped and not game.war:    # 远征的目标栏由 ExpHud 画
 		_topbar(s)
 	_feed(s)
 	_messages(c, s)
@@ -216,7 +221,7 @@ func _draw() -> void:
 		_text(Vector2(246, 32), "%d FPS" % Engine.get_frames_per_second(), 14, UiKit.DIM)
 	if game.net:
 		_net_state(s)
-	if show_score and not game.exped:
+	if show_score and not game.exped and not game.war:
 		if game.dm:
 			_dm_board(s)
 		else:
@@ -438,7 +443,7 @@ func _status(c: Character, s: Vector2) -> void:
 		_text(Vector2(28, y - 15), bk + "换枪", 17, UiKit.DIM)
 		if c.spawn_protect > 0.0:
 			_text(Vector2(s.x * 0.5, minf(s.y * 0.70, _note_y(c, s) - 14.0)), "重生保护  %.1f" % c.spawn_protect, 21, UiKit.GOOD, 1)
-	elif not game.exped:
+	elif not game.exped and not game.war:
 		_text(Vector2(28, y - 14), "$ %d" % roundi(_money_shown), 25, UiKit.GOOD if ib else Color(UiKit.GOOD, 0.72))
 		if ib:
 			_text(Vector2(136, y - 15), bk + "购买" if game.practice else bk + "购买  %d" % ceili(game.buy_left), 17, UiKit.DIM)
@@ -525,6 +530,8 @@ func _progress(c: Character, s: Vector2) -> void:
 
 func _chat(s: Vector2) -> void:
 	var y := s.y * 0.60
+	if game.war:                     # 让开左边一班的人
+		y = maxf(y, 292.0 + 7 * 36.0 + 34.0)
 	if game.xs:                      # 队员和道具多的时候往下让
 		y = maxf(y, 340.0 + game.xs.squad.size() * 44 + game.xs.tools.size() * 29)
 	var room := maxi(1, int((s.y - (130.0 if game.net else 88.0) - y) / 28.0) + 1)       # 别压到血量和聊天框，放不下就只留最近几句
@@ -563,6 +570,8 @@ func _spectate(c: Character, s: Vector2) -> void:
 			_text(Vector2(s.x * 0.5, s.y - 54), "%.1f 秒后重生" % maxf(0.0, Game.DM_RESPAWN - c.death_t), 19, UiKit.TEXT, 1)
 		return
 	var sp := pc.spec
+	if game.war and (sp == null or not sp.alive):
+		return
 	if sp and pc._dead_t >= 2.2 and is_instance_valid(sp) and sp.alive:
 		var r := Rect2(s.x * 0.5 - 190, s.y - 104, 380, 72)
 		_panel(r)
@@ -586,7 +595,7 @@ func _radar(c: Character) -> void:
 		focus = pc.spec
 	draw_circle(m, r + 3, Color(0, 0, 0, 0.55))
 	draw_circle(m, r, Color(0.09, 0.09, 0.09, 0.80))
-	var ppm := 2.35      # 像素每米
+	var ppm := 1.55 if game.war else 2.35      # 像素每米
 	var yaw := pc.look.x if c.alive else focus.yaw
 	var pos := focus.global_position
 	# 圆形裁剪的雷达底图：多边形 + UV
@@ -603,7 +612,9 @@ func _radar(c: Character) -> void:
 	var to_r := func(p: Vector3) -> Vector2:
 		var d := (Vector2(p.x - pos.x, p.z - pos.z) * ppm).rotated(yaw)
 		return m + d.limit_length(r - 6)
-	if not game.exped:
+	if game.war:
+		_war_marks(game, m, r, pos, yaw, ppm)
+	elif not game.exped:
 		for i in 2:
 			var sp: Vector2 = to_r.call(game.map.site_center(i))
 			_text(sp + Vector2(0, 8), ["A", "B"][i], 22, Color(1.0, 0.78, 0.4), 1)
@@ -629,6 +640,8 @@ func _radar(c: Character) -> void:
 		var p: Vector2 = to_r.call(o.global_position)
 		if ally:
 			_arrow(p, yaw - o.yaw, Game.TEAM_COLORS[o.team], 6.0)
+			if game.war and o.squad == focus.squad:
+				draw_arc(p, 8.0, 0, TAU, 14, Color(1, 1, 1, 0.8), 1.5)
 			if o.has_bomb:
 				draw_arc(p, 9.0, 0, TAU, 16, Color(1.0, 0.45, 0.15), 2.0)
 		else:
@@ -636,6 +649,31 @@ func _radar(c: Character) -> void:
 	_arrow(m, 0.0, Color.WHITE, 8.0)
 	draw_arc(m, r + 1.5, 0, TAU, 64, Color(1, 1, 1, 0.16), 1.5, true)
 	_text(Vector2(m.x, m.y + r + 26), Expedition.place(game.map.area_name(pos)) if game.exped else game.map.area_name(pos), 18, UiKit.TEXT, 1)
+
+## 大战役的雷达：战线、各处的旗
+func _war_marks(g: WarGame, m: Vector2, r: float, pos: Vector3, yaw: float, ppm: float) -> void:
+	var at := Vector2(pos.x, pos.z)
+	for i in range(0, g.front.size(), 2):
+		var a := ((g.front[i] - at) * ppm).rotated(yaw)
+		var b := ((g.front[i + 1] - at) * ppm).rotated(yaw)
+		var k0 := Geometry2D.segment_intersects_circle(a, b, Vector2.ZERO, r - 4.0)
+		var k1 := Geometry2D.segment_intersects_circle(b, a, Vector2.ZERO, r - 4.0)
+		if a.length() > r - 4.0 and b.length() > r - 4.0 and (k0 < 0.0 or k1 < 0.0):
+			continue
+		var p := a if a.length() <= r - 4.0 else a.lerp(b, k0)
+		var q := b if b.length() <= r - 4.0 else b.lerp(a, k1)
+		draw_line(m + p, m + q, Color(0, 0, 0, 0.6), 6.0)
+		draw_line(m + p, m + q, Color(1.0, 0.86, 0.3), 3.0)
+	for s in g.sectors:
+		var d := ((Vector2(s.pos.x, s.pos.z) - at) * ppm).rotated(yaw)
+		var near := d.length() < r - 9.0
+		if not near and s.id != g.brain[pc.c.team].goal:
+			continue
+		var p := m + d.limit_length(r - 9.0)
+		draw_circle(p, 6.5, Color(0, 0, 0, 0.75))
+		draw_circle(p, 5.0, Game.TEAM_COLORS[s.own])
+		if s.id == g.brain[pc.c.team].goal:
+			draw_arc(p, 9.0, 0, TAU, 20, UiKit.ACC, 2.0, true)
 
 func _arrow(p: Vector2, a: float, col: Color, k: float) -> void:
 	var pts := PackedVector2Array([Vector2(0, -k * 1.15), Vector2(k * 0.8, k * 0.8), Vector2(0, k * 0.35), Vector2(-k * 0.8, k * 0.8)])

@@ -59,6 +59,7 @@ var exped := false             # 小队远征，见 ExpGame
 var xs: ExpState               # 远征的现状，联机时每台机器都有
 var foes: ExpFoes              # 远征的特殊敌人，只有房主有
 var tact: ExpTactics           # 远征的敌人怎么找掩体、压制、绕侧，只有房主有
+var war := false               # 大战役，见 WarGame
 var net := false               # 联机对局：不能暂停，玩家用自己的名字
 var fill := true               # 空位由机器人补上
 var _uid := 0
@@ -973,12 +974,13 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 	var final := from + dir * 140.0
 	var hit_chars := []
 	var blocked := false
+	var line := _in_line(sh, from, dir)
 	for seg in 4:
 		var far := start + dir * (140.0 - traveled)
 		var h := _world_ray(start, far)
 		var end: Vector3 = far if h.is_empty() else h.position
 		var hits := []
-		for c in chars:
+		for c in line:
 			if not mirror and c.alive and c != sh and c.team != sh.team and not c in hit_chars:
 				var r := c.ray_hit(start, end, _seen(c, sh))
 				if not r.is_empty():
@@ -1050,16 +1052,25 @@ func fire_bullet(sh: Character, from: Vector3, dir: Vector3, id: String, extra :
 	if not supp and not hushed(sh):
 		sh.flash_t = clock
 	# 子弹掠过：机器人警觉，玩家听到呼啸
-	for c in chars:
+	for c in line:
 		if c.alive and c.team != sh.team and not c in hit_chars:
 			var near := Geometry3D.get_closest_point_to_segment(c.eye(), from, final)
 			if near.distance_to(c.eye()) < 1.6 and near.distance_to(from) > 2.0:
+				_near_miss(c, id)
 				if c.is_local():
 					Sfx.play("whiz", near, 12.0, -2.0, 0.1)
 				elif c.is_player and Net.host:
 					Net.host.ev(["snd", "whiz", near, 12.0, -2.0, 0.1], c.peer)
 				elif c.controller:
 					c.controller.on_threat(sh.global_position, sh)
+
+## 这颗子弹有可能打到、擦过的人
+func _in_line(_sh: Character, _from: Vector3, _dir: Vector3) -> Array[Character]:
+	return chars
+
+## 子弹从身边擦过
+func _near_miss(_c: Character, _id: String) -> void:
+	pass
 
 ## 开枪者看到的目标姿势：联机玩家按其画面时刻回溯，其余取当前
 func _seen(c: Character, by: Character) -> Array:

@@ -13,6 +13,7 @@ const GUNS := {
 	"g9": {muzzle = Vector3(0, 0.027, -0.166), grip = Vector3(0, -0.052, 0.024), fore = Vector3(0, -0.054, 0.010), mag_at = Vector3(0, -0.085, 0.0), len = 0.22, pistol = true, rack = 0.036},
 	"u45": {muzzle = Vector3(0, 0.030, -0.315), grip = Vector3(0, -0.055, 0.032), fore = Vector3(0, -0.058, 0.018), mag_at = Vector3(0, -0.095, 0.03), len = 0.37, pistol = true, rack = 0.036, silencer = Vector3(0, 0.030, -0.152)},
 	"hawk": {muzzle = Vector3(0, 0.033, -0.208), grip = Vector3(0, -0.060, 0.020), fore = Vector3(0, -0.062, 0.006), mag_at = Vector3(0, -0.10, 0.005), len = 0.27, pistol = true, rack = 0.040},
+	"m80": {muzzle = Vector3(0, 0.069, -0.840), grip = Vector3(0, -0.026, 0.016), fore = Vector3(0, 0.046, -0.320), mag_at = Vector3(0, -0.075, -0.180), len = 1.13, like = "k47"},
 	"knife": {muzzle = Vector3(0, 0.005, -0.235), grip = Vector3(0, 0.004, 0.0), fore = Vector3.ZERO, len = 0.30, pistol = true, fist = true},
 	"he": {muzzle = Vector3.ZERO, grip = Vector3(0, -0.015, 0), fore = Vector3.ZERO, len = 0.14, pistol = true, nade = true, fist = true},
 	"flash": {muzzle = Vector3.ZERO, grip = Vector3(0, -0.010, 0), fore = Vector3.ZERO, len = 0.14, pistol = true, nade = true, fist = true},
@@ -37,7 +38,7 @@ var slide: MeshInstance3D
 static func material(k: String, fp: bool) -> StandardMaterial3D:
 	var key := k + str(fp)
 	if not _cache.has(key):
-		var m := HumanRig.pbr(DIR + k)
+		var m := HumanRig.pbr(DIR + k, DIR + String(GUNS.get(k, {}).get("like", k)))        # 有的枪借用另一把的法线贴图
 		if fp:
 			make_fp(m)
 		_cache[key] = m

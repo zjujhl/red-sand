@@ -159,6 +159,12 @@ func _unhandled_input(ev: InputEvent) -> void:
 				lamp = not lamp
 				Sfx.ui("ui_click", -6.0)
 	if not c.alive:
+		if game.war:
+			for i in 4:
+				if ev.is_action_pressed("slot%d" % (i + 1)):
+					game.role = WarGame.CLASSES.keys()[i]
+					Settings.war_role = game.role
+					Sfx.ui("ui_click", -10.0)
 		if ev.is_action_pressed("use") and spec and _dead_t > 0.8 and game.take_over(c, spec):
 			on_spawn()
 			look = Vector2(c.yaw, c.pitch)
@@ -237,6 +243,9 @@ func think(dt: float) -> void:
 
 func _next_spec(dir: int) -> void:
 	var list := game.team_chars(c.team)
+	if game.war:                     # 大战役只看自己班的，班里没人了再看别人
+		var own := list.filter(func(o: Character) -> bool: return o.squad == c.squad)
+		list = own if not own.is_empty() else list
 	if list.is_empty():
 		spec = null
 		return

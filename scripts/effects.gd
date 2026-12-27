@@ -55,7 +55,7 @@ func _ready() -> void:
 		_marks.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = _marks
-	mi.custom_aabb = AABB(Vector3(-50, -60, -50), Vector3(200, 120, 200))
+	mi.custom_aabb = AABB(Vector3(-50, -60, -50), Vector3(260, 120, 400))
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 	# 曳光
@@ -113,7 +113,7 @@ func _make_mm(n: int, mat: Material) -> MultiMesh:
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.custom_aabb = AABB(Vector3(-50, -20, -50), Vector3(200, 80, 200))
+	mi.custom_aabb = AABB(Vector3(-50, -20, -50), Vector3(260, 80, 400))
 	add_child(mi)
 	return mm
 

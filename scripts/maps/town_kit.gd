@@ -39,7 +39,7 @@ static func lofts(m: GameMap, face: Callable) -> void:
 ## 沿着每条街找能拉线的地方：两头都有墙。put(一头, 另一头, 街的走向, 街宽)
 static func overhead(m: GameMap, g: RandomNumberGenerator, put: Callable) -> void:
 	for c: Array in m.carve:
-		if c[4] or mini(c[2], c[3]) < 2 or maxi(c[2], c[3]) < 3:
+		if c[4] or mini(c[2], c[3]) < 2 or maxi(c[2], c[3]) < 3 or mini(c[2], c[3]) > 12:
 			continue
 		var x: bool = c[2] <= c[3]                  # 横跨窄的一边
 		var wide: float = mini(c[2], c[3]) * GameMap.CELL

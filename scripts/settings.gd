@@ -42,13 +42,16 @@ var exp_spec := "assault"
 var replay := true           # 打完放一段精彩回放
 var exp_mode := "town"       # 小队远征打哪一种：town 一镇一夜，空的是五关远征
 var last_ip := ""
+var war_role := "rifle"      # 大战役：玩家的兵种
+var war_size := 0            # 每边多少人，0 为自动
 var intro_done := false    # 打过新手试玩，或者早就在玩了
 
 const CROSS_COLORS: Array[Color] = [Color(0.35, 1.0, 0.45), Color(0.3, 0.95, 1.0), Color(1.0, 0.95, 0.35), Color(1.0, 0.45, 0.9), Color.WHITE]
 const SCALES: Array[int] = [50, 60, 75, 85, 100]
+const WAR_SIZES: Array[int] = [20, 30, 40, 50]
 const LENGTHS: Array[int] = [5, 7, 9, 13]
 const CAPS: Array[int] = [60, 120, 144, 240, 0]
-const _KEYS := ["sensitivity", "zoom_sens", "volume", "voice", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "key_tips", "captions", "replay", "headphones", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "net_exp", "exp_gun", "exp_spec", "exp_mode", "last_ip", "intro_done"]
+const _KEYS := ["sensitivity", "zoom_sens", "volume", "voice", "fov", "quality", "render_scale", "fps_cap", "fullscreen", "vsync", "crosshair_color", "crosshair_dynamic", "show_fps", "hit_marker", "hit_sound", "key_tips", "captions", "replay", "headphones", "first_to", "difficulty", "team", "bots_per_team", "map_id", "practice_mode", "practice_count", "practice_armor", "dm_minutes", "player_name", "net_token", "net_dm", "net_bots", "net_exp", "exp_gun", "exp_spec", "exp_mode", "war_role", "war_size", "last_ip", "intro_done"]
 
 func _ready() -> void:
 	binds = default_binds()
@@ -91,6 +94,10 @@ func _check() -> void:
 	if not GameMap.LIST.any(func(m: Dictionary) -> bool: return m.id == map_id):
 		map_id = "town"
 	player_name = player_name.substr(0, 12)
+	if not WarGame.CLASSES.has(war_role):
+		war_role = "rifle"
+	if war_size not in [0] + WAR_SIZES:
+		war_size = 0
 
 ## 网页没有“退出游戏”，随时会被直接关掉：每秒看一眼，变了就存
 func _autosave() -> void:

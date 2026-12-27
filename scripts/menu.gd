@@ -7,6 +7,7 @@ signal practice_requested
 signal dm_requested
 signal intro_requested
 signal exp_requested(run: Expedition)
+signal war_requested()
 signal hints_off
 signal rematch_requested
 signal page_changed(board: bool)
@@ -128,9 +129,14 @@ func show_main() -> void:
 	for b: Button in [UiKit.button("小队远征", func() -> void: exp.show_start(true), 20), UiKit.button("每日远征", exp.show_daily, 20)]:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		expd.add_child(b)
-	_left.add_child(UiKit.button("死亡竞赛", _show_dm, 20))
+	_left.add_child(UiKit.button("大战役  ·  50 对 50" if not Web.on else "大战役", _show_war, 20))
+	var small := HBoxContainer.new()
+	small.add_theme_constant_override("separation", 8)
+	for b: Button in [UiKit.button("死亡竞赛", _show_dm, 20), UiKit.button("训练场", _show_practice, 20)]:
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		small.add_child(b)
+	_left.add_child(small)
 	_left.add_child(UiKit.button("联机对战" if Web.on else "局域网联机", show_lan, 20))
-	_left.add_child(UiKit.button("训练场", _show_practice, 20))
 	_left.add_child(UiKit.button("生涯与挑战", _show_career, 20))
 	var pair := HBoxContainer.new()        # 并排放，矮屏幕也放得下
 	pair.add_theme_constant_override("separation", 8)
@@ -157,9 +163,9 @@ func show_main() -> void:
 		cb.add_theme_stylebox_override(k, StyleBoxEmpty.new())
 	foot.add_child(cb)
 
-func show_pause(net := false, hints := false, exped := false) -> void:
+func show_pause(net := false, hints := false, exped := false, war := false) -> void:
 	mode = "pause"
-	_help_tab = int(exped)
+	_help_tab = 5 if war else int(exped)
 	visible = true
 	_dim.visible = true
 	_clear(_left)
@@ -253,6 +259,42 @@ func show_over(title: String, win: bool, draw_text: String, game: Game, lines :=
 	else:
 		_left.add_child(UiKit.label("等待房主开始下一局…", 19, UiKit.DIM))
 	_left.add_child(UiKit.button(_leave_text() if game.net else "返回主菜单", func() -> void: quit_to_menu.emit()))
+
+## 大战役打完
+func show_war(g: WarGame, lines: Array) -> void:
+	mode = "over"
+	visible = true
+	_dim.visible = true
+	_clear(_left)
+	_drop_view()
+	var me := g.player
+	var win := g.win == me.team
+	_left.add_child(UiKit.label("胜利" if win else "失败", 64, UiKit.GOOD if win else UiKit.BAD))
+	_left.add_child(UiKit.label({"hq": "%s拿下了" % g.sectors[0].name, "men": "敌军打光了" if win else "我军兵力打光了", "time": "天黑前没能拿下%s" % g.sectors[0].name}[g.why], 24))
+	for x: Array in lines:
+		_left.add_child(_para(x[0], 17, UiKit.GOOD if x[1] else UiKit.DIM))
+	_left.add_child(_spacer(24))
+	_left.add_child(UiKit.button("再来一局", func() -> void: rematch_requested.emit(), 24))
+	_left.add_child(UiKit.button("返回主菜单", func() -> void: quit_to_menu.emit()))
+	var v := _panel("战报")
+	var k: Callable = func(a: String, b: String) -> void: _row(v, a, UiKit.label(b, 20))
+	k.call("用时", "%d 分 %02d 秒" % [int(g.clock) / 60, int(g.clock) % 60])
+	k.call("剩下兵力", "我军 %d / %d      敌军 %d / %d" % [g.men[me.team], g.full[me.team], g.men[1 - me.team], g.full[1 - me.team]])
+	k.call("拿下阵地", "%d 次，被夺回 %d 次" % [g.taken[me.team], g.taken[1 - me.team]])
+	k.call("你", "击倒 %d    阵亡 %d    助攻 %d    命中率 %.0f%%" % [me.kills, me.deaths, me.assists, me.rec.accuracy()])
+	var l := g.team_chars(me.team, false)
+	l.sort_custom(func(a: Character, b: Character) -> bool: return a.kills > b.kills)
+	k.call("名次", "全军击倒第 %d 名，共 %d 人" % [l.find(me) + 1, l.size()])
+	v.add_child(_spacer(4))
+	v.add_child(UiKit.label("各班", 20, UiKit.ACC))
+	for q: WarBrain.Squad in g.brain[me.team].squads:
+		var n := 0
+		var top: Character = q.men[0]
+		for c in q.men:
+			n += c.kills
+			if c.kills > top.kills:
+				top = c
+		_row(v, "%s  %s" % [q.name, WarGame.ROLE_NAMES[q.kind]], UiKit.label("击倒 %d    最多的是%s，%d 个" % [n, top.display_name, top.kills] if n else "还没有击倒", 18, UiKit.DIM))
 
 func hide_menu() -> void:
 	Net.stop_find()
@@ -813,6 +855,24 @@ func _show_dm() -> void:
 	v.add_child(UiKit.label("阵亡 2 秒后重生，武器免费且随时可换，时间到时击杀最多的人获胜。", 17, UiKit.DIM))
 	_start_button(v, "开始", func() -> void: dm_requested.emit())
 
+func _show_war() -> void:
+	var v := _panel("大战役")
+	v.add_child(_para("两边各几十人，围着一道战线打。你是一班班长，带七个人；别的班有人指挥，会自己打。\n先穿过田野和战壕，再一块一块拿下街区，最后攻进敌人的指挥部。", 18, UiKit.TEXT))
+	var l := WarGame.CLASSES.keys()
+	var note := UiKit.label(WarGame.CLASSES[Settings.war_role].note, 16, UiKit.DIM)
+	_row(v, "你的兵种", _choice(l.map(func(k: String) -> String: return WarGame.CLASSES[k].name), l.find(Settings.war_role), func(i: int) -> void:
+		Settings.war_role = l[i]
+		note.text = WarGame.CLASSES[l[i]].note))
+	v.add_child(note)
+	_row(v, "难度", _choice(["简单", "普通", "困难"], Settings.difficulty, func(i: int) -> void: Settings.difficulty = i))
+	var n := Settings.WAR_SIZES
+	var cur := 25 if Web.on else 50
+	_row(v, "每边人数", _choice(["自动"] + n.map(func(x: int) -> String: return str(x)), n.find(Settings.war_size) + 1, func(i: int) -> void: Settings.war_size = n[i - 1] if i > 0 else 0))
+	v.add_child(UiKit.label("自动是 %d 人。人越多越吃处理器，画面卡就调少一点。" % cur, 16, UiKit.DIM))
+	for t: String in ["阵地一排三块，拿下两块才能往下一排打；站进场子里，人比对面多就能占。", "阵亡后随下一批援兵从后方上来，也可以马上接管一班的队友。", "兵力打光就输。拿下指挥部，或者打光敌人的兵力就赢。"]:
+		v.add_child(UiKit.label("·  " + t, 17, UiKit.DIM))
+	_start_button(v, "开始进攻", func() -> void: war_requested.emit())
+
 func _show_setup() -> void:
 	var v := _panel("开始对局")
 	_map_row(v)
@@ -1038,7 +1098,7 @@ func _show_career(tab := 0, msg := "", bad := false) -> void:
 var _help_tab := 0                # 操作说明先翻到哪一页：通用、小队远征、一镇一夜、敌人的打法、特殊敌人
 func _show_help() -> void:
 	var v := _panel("操作说明")
-	v.add_child(_choice(["通用", "小队远征", "一镇一夜", "敌人的打法", "特殊敌人"], _help_tab, func(i: int) -> void:
+	v.add_child(_choice(["通用", "小队远征", "一镇一夜", "敌人的打法", "特殊敌人", "大战役"], _help_tab, func(i: int) -> void:
 		_help_tab = i
 		_show_help.call_deferred()))
 	var g := GridContainer.new()
@@ -1060,6 +1120,9 @@ func _show_help() -> void:
 		return
 	if _help_tab == 1:
 		_exp_page(v, g)
+		return
+	if _help_tab == 5:
+		_war_page(v, g)
 		return
 	for p: Array in [[move, "移动"], [k.call("jump"), "跳跃"], [k.call("walk"), "静步"], [k.call("crouch"), "蹲下"], [k.call("fire"), "开火 / 投掷 / 安放"], [k.call("fire2"), "开镜 / 重击 / 轻抛"], [k.call("reload"), "换弹"], [k.call("use"), "拆包 / 捡枪"], [k.call("buy"), "购买菜单"], [k.call("drop"), "丢弃"], [k.call("slot1") + " - " + k.call("slot5"), "切换武器"], [two.call("prev", "next"), "切换武器"], [k.call("lastweapon"), "上一把武器"], [k.call("score"), "计分板"], [k.call("cmd1"), "队友跟我来"], [two.call("cmd2", "cmd3"), "队友去 A / B 点（远征里不同）"], [two.call("cmd4", "cmd5"), "原地防守 / 自由行动"], [k.call("chat"), "联机聊天"], ["阵亡后 " + k.call("use"), "接管正在观看的队友"], ["Esc", "暂停"]]:
 		g.add_child(UiKit.label(p[0], 18, UiKit.ACC))
@@ -1089,6 +1152,25 @@ func _town_page(v: VBoxContainer) -> void:
 		"半路会出意外：停电、搜索队、指挥官转移、撤离点被堵。",
 		"击毙指挥官之后赶去撤离。天亮之前没走掉就输了。",
 		"中途退出没关系，下次从最近做完的地方接着打。"]:
+		var l := UiKit.label("·  " + t, 17, UiKit.DIM)
+		l.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		l.custom_minimum_size.x = 660
+		v.add_child(l)
+
+func _war_page(v: VBoxContainer, g: GridContainer) -> void:
+	var k := Settings.key
+	for p: Array in [[k.call("cmd1"), "一班跟我来"], [k.call("cmd2"), "去准星指的地方守着"], [k.call("cmd3"), "朝准星指的地方压制"], [k.call("cmd4"), "原地守住"], [k.call("cmd5"), "自由行动：一班和别的班一起听指挥"], ["按住 " + k.call("score"), "战场地图、各班情况、战况"], ["阵亡后 " + k.call("use"), "马上接管正在看的一班队友"], ["阵亡后 %s - %s" % [k.call("slot1"), k.call("slot4")], "换兵种，下次上来就用新的"]]:
+		g.add_child(UiKit.label(p[0], 18, UiKit.ACC))
+		g.add_child(UiKit.label(p[1], 18))
+	v.add_child(_spacer(4))
+	for t: String in ["地图上的黄线是战线，只能打紧挨着它的阵地。每一排三块，拿下两块才能往下一排打。",
+		"站进阵地中间的场子，人比对面多就开始占；人越多占得越快，最快 10 秒。",
+		"阵亡一个，兵力少一个。援兵每 %d 秒一批，从战线后面走上来。" % int(WarGame.WAVE),
+		"被机枪扫到会抬不起头、打不准，敌人也一样：先让一班压制，自己从侧面绕过去。",
+		"战壕里蹲下就打不到，站起来能朝外开枪。冲过田野要一段一段跑，靠掩体歇脚。",
+		"站在自己的旗帜旁边会包扎伤口、补弹药和手雷。",
+		"敌人会反扑刚丢的阵地，拿下以后先站稳。",
+		"%d 分钟内没拿下指挥部就算输。" % int(WarGame.LIMIT / 60)]:
 		var l := UiKit.label("·  " + t, 17, UiKit.DIM)
 		l.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 		l.custom_minimum_size.x = 660

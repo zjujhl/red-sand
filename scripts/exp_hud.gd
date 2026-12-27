@@ -297,6 +297,8 @@ func _who(cid: int) -> String:
 	var c := x.who(cid)
 	return c.display_name if c else ""
 
+var side_gap := 270.0             # 目标的字离左右边至少多远
+
 func _mark(at: Vector3, s: String, col: Color, edge := true) -> void:
 	var cam := pc.cam
 	var d := cam.global_position.distance_to(at)
@@ -306,7 +308,7 @@ func _mark(at: Vector3, s: String, col: Color, edge := true) -> void:
 	if absf(z) < 0.05:                      # 正好在镜头平面上，投影没有意义
 		at += cam.global_basis.z * 0.1
 	var p := cam.unproject_position(at)
-	var r := Rect2(Vector2(270, 130), size - Vector2(540, 395))      # 下面留给提示文字
+	var r := Rect2(Vector2(side_gap, 130), size - Vector2(side_gap * 2.0, 395))      # 下面留给提示文字
 	var out := cam.is_position_behind(at) or not r.has_point(p)
 	if out:
 		if not edge:

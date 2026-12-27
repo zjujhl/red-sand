@@ -63,6 +63,8 @@ var job := {}                # 投掷任务
 var _nade_cd := 0.0
 var _plant_spot := Vector3.INF
 var _guard := {}
+var sense_gap := 0.1         # 隔多久看一次周围
+var shaky := 1.0             # 被压制时瞄不准
 var late := Vector3.INF      # 远征：落在后面了，要赶去的地方
 var _cmd: Cmd
 
@@ -153,8 +155,8 @@ func think(dt: float) -> void:
 		return
 	_sense -= dt
 	if _sense <= 0.0:
-		_sense = 0.1
-		_perceive(0.1)
+		_sense = sense_gap
+		_perceive(sense_gap)
 	_nade_cd -= dt
 	if c.blind_t > 0.5:
 		_blinded(dt)
@@ -282,7 +284,7 @@ func _fight(dt: float) -> void:
 		var amp: float = lerpf(AIM_ERR[lvl], AIM_MIN[lvl], clampf(_on_target / 0.9, 0.0, 1.0))
 		amp *= clampf(1.2 - d / 70.0, 0.45, 1.3)
 		var mv := Vector2(e.velocity.x, e.velocity.z).length()
-		amp *= 1.0 + mv * 0.09
+		amp *= (1.0 + mv * 0.09) * shaky
 		_err_goal = Vector2(rng.randfn(0, 0.6), rng.randfn(0, 0.45)) * amp
 	_err = _err.lerp(_err_goal, 1.0 - exp(-dt * 9.0))
 	_on_target += dt
@@ -433,13 +435,21 @@ func _move_dir(dir: Vector3) -> void:
 	var l := Basis(Vector3.UP, -_cmd.yaw) * dir.normalized()
 	_cmd.move = Vector2(l.x, -l.z)
 
+## 找一条去 p 的路
+func _find(p: Vector3) -> void:
+	goal = p
+	_path_t = rng.randf_range(2.5, 4.0)
+	path = NavigationServer3D.map_get_path(c.get_world_3d().navigation_map, c.global_position, p, true)
+	pi = 1 if path.size() > 1 else 0
+
+## 走路时要让开的人
+func _beside() -> Array[Character]:
+	return game.chars
+
 func _go(p: Vector3, dt: float, tol := 0.7) -> bool:
 	_path_t -= dt
 	if goal == Vector3.INF or goal.distance_to(p) > 0.8 or _path_t <= 0.0 or path.is_empty():
-		goal = p
-		_path_t = rng.randf_range(2.5, 4.0)
-		path = NavigationServer3D.map_get_path(c.get_world_3d().navigation_map, c.global_position, p, true)
-		pi = 1 if path.size() > 1 else 0
+		_find(p)
 	var here := c.global_position
 	var flat := Vector2(here.x - p.x, here.z - p.z).length()
 	if flat < tol:
@@ -454,7 +464,7 @@ func _go(p: Vector3, dt: float, tol := 0.7) -> bool:
 	if pi >= path.size() - 1 and dir.length() < 0.25:
 		return true
 	# 与队友保持间距
-	for o in game.chars:
+	for o in _beside():
 		if o != c and o.alive and o.team == c.team:
 			var s := here - o.global_position
 			s.y = 0

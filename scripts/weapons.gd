@@ -37,6 +37,8 @@ const DATA := {
 	"c9": {name = "C9 冲锋枪", slot = Slot.PRIMARY, price = 1900, team = -1, dmg = 30, rpm = 720, auto = true, mag = 32, reserve = 96, reload = 2.6,
 		speed = 230, speed_zoom = 165, pen = 0.68, range = 0.93, spread = [0.46, 0.36, 1.5, 6.0, 0.17, 0.33], spread_zoom = [0.20, 0.15, 2.4, 8.0, 0.15, 0.33],
 		zoom = [44.0], reward = 600, draw = 0.8, wall = 0.35, snd = "shot_c9", kick = [0.42, 0.22]},
+	"m80": {name = "M80 机枪", slot = Slot.PRIMARY, price = 5200, team = -1, dmg = 34, rpm = 680, auto = true, mag = 100, reserve = 200, reload = 5.2,
+		speed = 195, pen = 0.75, range = 0.98, spread = [0.62, 0.24, 5.2, 11.0, 0.10, 0.34], reward = 300, draw = 1.3, wall = 0.8, snd = "shot_m80", kick = [0.44, 0.34]},
 }
 
 ## 武器编号（联机时用一个字节表示）
@@ -66,7 +68,7 @@ static func pattern(id: String) -> PackedVector2Array:
 	var side: float = k[1]
 	var out := PackedVector2Array()
 	var p := Vector2.ZERO
-	var phase: float = {"k47": 0.4, "r4": 2.4, "v10": 1.2, "c9": 3.3}.get(id, 0.0)
+	var phase: float = {"k47": 0.4, "r4": 2.4, "v10": 1.2, "c9": 3.3, "m80": 5.1}.get(id, 0.0)
 	for i in 40:
 		out.append(p)
 		if i < 9:

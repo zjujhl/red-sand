@@ -42,6 +42,7 @@ var info := {}
 
 var nx := 4                         # 骨架是 4×4 个场子；大镇子更多，见 plan_big.gd
 var nz := 4
+var _wide := 0                      # 街道再加宽几格，见 plan_war.gd
 var _main := []                     # 要紧的场子：总要挖出来，不盖顶
 var _g := RandomNumberGenerator.new()
 var _cell := PackedByteArray()      # 0 实心 1 露天 2 有顶
@@ -380,7 +381,7 @@ func _use(a: int) -> String:
 func _road(a: int, b: int, id: int) -> void:
 	var p: Array = _room[a]
 	var q: Array = _room[b]
-	var w := 2 + int(_hit([25, 45, 45, 45][style]))
+	var w := 2 + int(_hit([25, 45, 45, 45][style])) + _wide
 	if style == 1 and b == a + nx and (a % nx == _mid % nx):
 		w = 4
 	var roof := w < 4 and _hit(32 if style == 0 else 18)
@@ -1061,6 +1062,10 @@ func _theme_at(x: int, z: int) -> String:
 	return out
 
 
+func _dims(k: String) -> Array:
+	return SIZE[k]
+
+
 ## 每个露天格子离最近的墙多远
 func _measure() -> void:
 	var W := gw * 2
@@ -1083,7 +1088,7 @@ func _measure() -> void:
 ## 以 (x, z) 为中心放一件，放得下才放。四周要么贴着东西，要么留出两米能走
 func _put(k: String, x: int, z: int, face: int) -> bool:
 	var W := gw * 2
-	var s: Array = SIZE[k]
+	var s: Array = _dims(k)
 	var w: int = s[face % 2]
 	var h: int = s[1 - face % 2]
 	x -= w / 2
@@ -1118,7 +1123,7 @@ func _put(k: String, x: int, z: int, face: int) -> bool:
 ## 背靠着墙放
 func _by_wall(k: String, c: Rect2i) -> bool:
 	var W := gw * 2
-	var s: Array = SIZE[k]
+	var s: Array = _dims(k)
 	var face := _r(4)                    # 正面朝哪：0 南 1 东 2 北 3 西
 	var w: int = s[face % 2]
 	var h: int = s[1 - face % 2]

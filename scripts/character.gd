@@ -100,6 +100,15 @@ var _shot_head := false
 var death_t := 0.0
 var hit_grp := 1                  # 致命一击打在哪：0 头 1 胸 2 腹 3 腿
 
+# 大战役
+var squad := -1                   # 第几班
+var role := ""                    # 兵种
+var supp := 0.0                   # 被火力压制的程度 0..1
+var stride := 1                   # 隔几拍算一次；离得远的人算得稀一些
+var pose_gap := 1                 # 隔几拍摆一次姿势
+var foes: Array[Character] = []   # 附近的敌人，由近到远，隔一会儿更新
+var mates: Array[Character] = []  # 身边的自己人
+
 var shape := CapsuleShape3D.new()
 var col := CollisionShape3D.new()
 var model: CharacterModel
@@ -327,6 +336,9 @@ func max_speed() -> float:
 	return s * U * haste
 
 func _physics_process(dt: float) -> void:
+	tick(dt)
+
+func tick(dt: float) -> void:
 	if puppet:
 		game.puppet_tick(self, dt)
 		return
@@ -353,7 +365,14 @@ var _anim_n := 0
 
 ## 人物动作只影响观感（命中判定另算）。网页版里看不见或很远的人隔几步才摆一次姿势，省下脚本时间
 func _animate(dt: float) -> void:
-	if Web.on:
+	if game.war:
+		_anim_dt += dt
+		if (game._tick + cid) % pose_gap:
+			model.rotation.y = yaw
+			return
+		dt = _anim_dt
+		_anim_dt = 0.0
+	elif Web.on:
 		_anim_dt += dt
 		_anim_n += 1
 		var cam := get_viewport().get_camera_3d()
@@ -433,7 +452,12 @@ func _move(dt: float, frozen: bool) -> void:
 	velocity.z = hv.z
 	velocity.y -= GRAVITY * dt
 	var vy := velocity.y
-	move_and_slide()
+	if stride > 1:                  # 一次走完几拍的路
+		velocity *= stride
+		move_and_slide()
+		velocity /= stride
+	else:
+		move_and_slide()
 	grounded = is_on_floor()
 	if grounded and not on_ground and vy < -3.0:
 		Sfx.at("land", global_position, 18.0, -4.0)
@@ -447,7 +471,7 @@ func _move(dt: float, frozen: bool) -> void:
 		if _step > (2.05 if spd > 4.0 else 1.5):
 			_step = 0.0
 			_step_i += 1
-			if spd > 135.0 * U:
+			if spd > 135.0 * U and (stride == 1 or not game.war):
 				# 脚下是沙土、石板、木板还是铁皮，听得出来
 				var fl := game._world_ray(global_position + Vector3(0, 0.3, 0), global_position - Vector3(0, 0.3, 0))
 				var mt := str(fl.collider.get_meta("mat", "sand")) if not fl.is_empty() else "sand"
@@ -577,7 +601,7 @@ func spread() -> float:
 	v += float(s[2]) * mf
 	if not on_ground:
 		v += float(s[3])
-	return v + spread_acc
+	return v + spread_acc + supp * 0.9
 
 func _shoot(w: Dictionary) -> void:
 	var it := inst()

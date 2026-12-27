@@ -30,18 +30,32 @@ static func is_big(id: String) -> bool:
 	return id.begins_with("n") and is_town(id)
 
 
+## 大战役的战场
+static func war(look := "sand", n := randi()) -> String:
+	return "w%d-%d-%s" % [WarPlan.WAR_VER, Seeds.WAR[posmod(n, Seeds.WAR.size())], look]
+
+
+## 全部战场
+static func wars(look := "sand") -> Array:
+	return Seeds.WAR.map(func(s: int) -> String: return "w%d-%d-%s" % [WarPlan.WAR_VER, s, look])
+
+
+static func is_war(id: String) -> bool:
+	return id.begins_with("w") and is_town(id)
+
+
 static func is_town(id: String) -> bool:
 	var l := id.split("-")
-	return l.size() == 3 and l[0] in ["g%d" % TownPlan.VER, "n%d" % BigPlan.BIG_VER] and LOOKS.has(l[2]) and l[1].is_valid_int() and l[1] == str(int(l[1])) and int(l[1]) in _list(id)
+	return l.size() == 3 and l[0] in ["g%d" % TownPlan.VER, "n%d" % BigPlan.BIG_VER, "w%d" % WarPlan.WAR_VER] and LOOKS.has(l[2]) and l[1].is_valid_int() and l[1] == str(int(l[1])) and int(l[1]) in _list(id)
 
 
 static func _list(id: String) -> Array[int]:
-	return Seeds.BIG if id.begins_with("n") else Seeds.LIST
+	return Seeds.BIG if id.begins_with("n") else (Seeds.WAR if id.begins_with("w") else Seeds.LIST)
 
 
 ## 排好布局
 static func plan(id: String) -> TownPlan:
-	var p: TownPlan = BigPlan.new() if id.begins_with("n") else TownPlan.new()
+	var p: TownPlan = BigPlan.new() if id.begins_with("n") else (WarPlan.new() if id.begins_with("w") else TownPlan.new())
 	p.build(seed_of(id))
 	return p
 
@@ -49,7 +63,7 @@ static func plan(id: String) -> TownPlan:
 ## 两张名单的布局和挑种子的机器排得一不一样，空串为一样。联机、每日远征都靠它
 static func check() -> String:
 	var out := ""
-	for l: Array in [["g", Seeds.LIST, Seeds.STAMP], ["n", Seeds.BIG, Seeds.BIG_STAMP]]:
+	for l: Array in [["g", Seeds.LIST, Seeds.STAMP], ["n", Seeds.BIG, Seeds.BIG_STAMP], ["w", Seeds.WAR, Seeds.WAR_STAMP]]:
 		var h := 0
 		for s: int in l[1]:
 			h = (h * 31 + plan("%s-%d" % [l[0], s]).stamp()) & 0x7fffffff
@@ -85,13 +99,15 @@ static func title(id: String) -> String:
 		return id
 	var n: Array = NAMES[look_of(id)]
 	var i := _list(id).find(seed_of(id))
-	return n[0][i % n[0].length()] + n[1][(i / n[0].length() + i * 3) % n[1].length()] + ("城" if is_big(id) else "镇")
+	return n[0][i % n[0].length()] + n[1][(i / n[0].length() + i * 3) % n[1].length()] + ("城" if is_big(id) or is_war(id) else "镇")
 
 
 ## 什么时辰；同一座镇子总是一样。大镇子从黄昏打到深夜
 static func time_of(id: String) -> String:
 	if is_big(id):
 		return "dusk"
+	if is_war(id):
+		return "noon"
 	return TIMES.keys()[(seed_of(id) / 4 + LOOKS.keys().find(look_of(id))) % TIMES.size()]
 
 
@@ -159,6 +175,7 @@ static func fit(m: GameMap, p: TownPlan) -> void:
 	m.weak_pts = [[], [], []]
 	if p is BigPlan:
 		m.place_pts = p.place_pts
+	if p is BigPlan or p is WarPlan:
 		m.lamp_shade = 12.0
 		m.model_chunk = Vector2(13.5, 14.5)
 		m.reach = [[44.0, 50.0, 56.0], [16.0, 22.0, 30.0], [48.0, 54.0, 60.0], [36.0, 40.0, 46.0], [30.0, 36.0, 44.0]]      # 镇子大，远处的小物件不画
@@ -205,6 +222,10 @@ static func _areas(p: TownPlan, id: String) -> Array:
 		if y[6] in ["a", "b"]:
 			n = "%s 点·%s" % [y[6].to_upper(), n]
 		out.append([n, y[0], y[1], y[2], y[3]])
+	if p is WarPlan:                            # 田野按战壕、营地叫
+		for i in range(7, 11):
+			var q: Array = p.sectors[i]
+			out.append([["西战壕", "中战壕", "东战壕", "营地"][i - 7], q[0], q[1] + (4 if i < 10 else 0), q[2], q[3] - (4 if i < 10 else 0)])
 	var way := {}
 	if p.tower:                                 # 离地标最近的街跟着它叫
 		var mark: String = Landmarks.NAMES[mark_of(id)]
@@ -219,7 +240,7 @@ static func _areas(p: TownPlan, id: String) -> Array:
 			way[on[4]] = mark + ("街" if on[5] > 2 else "巷")
 	for r: Array in p.roads:
 		if not way.has(r[4]):
-			way[r[4]] = one.call(STREETS[look] if r[5] > 2 else ALLEYS[look])
+			way[r[4]] = one.call(STREETS[look] if r[5] > 2 + p._wide else ALLEYS[look])
 		out.append([way[r[4]], r[0], r[1], r[2], r[3]])
 	for b: Array in p.breaches:
 		out.append(["破墙口", b[0], b[1], 1, 1])

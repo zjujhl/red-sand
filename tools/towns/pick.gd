@@ -22,7 +22,7 @@ func _ready() -> void:
 
 
 func _plan() -> TownPlan:
-	return BigPlan.new() if a.has("big") else TownPlan.new()
+	return BigPlan.new() if a.has("big") else (WarPlan.new() if a.has("war") else TownPlan.new())
 
 
 func scan() -> void:

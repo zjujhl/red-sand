@@ -147,6 +147,23 @@ def carbine():
     rng = keep
 
 
+def machine_gun():
+    """M80：比步枪更沉更厚，枪机声重，弹链哗啦一下；远处听是一串闷响"""
+    global rng
+    keep, rng = rng, np.random.default_rng(808)
+    x = gun(82, 4600, .062, .17, 1.15, 1.0, .5, .72, .28, 8200, 3.0)
+    x[:int(.09 * SR)] += sum(tone(.09, f, .012, .0006) * a for f, a in ((2350, .05), (3120, .04), (4480, .025)))
+    save("shot_m80", x, .9)
+    x = filt(load("shot_m80"), 50, 1250, 1)
+    out = np.zeros(int(SR * 1.5))
+    for at, g, f in ((0, 1, 1250), (.09, .32, 1000), (.165, .24, 860), (.29, .18, 680), (.44, .1, 560)):
+        y = filt(x, None, f, 1)
+        i = int(at * SR); m = min(len(y), len(out) - i)
+        out[i:i + m] += y[:m] * g
+    save("shot_m80_far", reverb(out, 1.5, .38, .5, 80, 950, .03)[:len(out)], .78, .3)
+    rng = keep
+
+
 def handling():
     d = .22
     t = T(d)
@@ -546,8 +563,8 @@ def noise_like(r, d):
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    only = [f for f in (guns, marks, ambience, distant, wall_break, surfaces, snow, fire, carbine, shield) if f.__name__ in sys.argv[1:]]
-    for fn in only or (guns, carbine, handling, movement, impacts, nades, events, ambience, marks, distant, wall_break, surfaces, snow, fire, shield):
+    only = [f for f in (guns, marks, ambience, distant, wall_break, surfaces, snow, fire, carbine, shield, machine_gun) if f.__name__ in sys.argv[1:]]
+    for fn in only or (guns, carbine, handling, movement, impacts, nades, events, ambience, marks, distant, wall_break, surfaces, snow, fire, shield, machine_gun):
         fn()
     files = sorted(f for f in os.listdir(OUT) if f.endswith(".wav"))
     print(len(files), "files", sum(os.path.getsize(os.path.join(OUT, f)) for f in files) // 1024, "KB")

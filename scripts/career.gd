@@ -164,6 +164,36 @@ static func tier(c: Array) -> int:
 	var v: float = c[3].call()
 	return c[2].filter(func(t: int) -> bool: return v >= t).size()
 
+## 大战役：击倒、伤害和时间计进总数，不算场次和连胜
+static func record_war(g: WarGame) -> Array:
+	if data.is_empty():
+		load_file()
+	var me := g.player
+	if me == null or locked:
+		return []
+	var t: Dictionary = data.total
+	var before := _done()
+	for k: String in ["shots", "hits", "dmg"]:
+		t[k] += me.rec.get(k)
+	t.kills += me.kills
+	t.deaths += me.deaths
+	t.assists += me.assists
+	t.heads += me.rec.head_kills
+	t.secs += int(g.clock)
+	for id: String in me.rec.guns:
+		var x: Dictionary = data.guns.get_or_add(id, {k = 0, s = 0, h = 0})
+		x.k += me.rec.guns[id].kills
+		x.s += me.rec.guns[id].shots
+		x.h += me.rec.guns[id].hits
+	var out := []
+	var after := _done()
+	for i in after.size():
+		if after[i] > before[i]:
+			out.push_front(["完成挑战：%s · %s" % [CHALLENGES[i][0], TIERS[after[i] - 1]], true])
+	if not save():
+		out.append(["没能保存生涯数据", false])
+	return out.slice(0, 5)
+
 ## 比赛结束时调用，返回结算页要显示的几行 [文字, 是否喜报]
 static func record(g: Game, win: bool, diff: int) -> Array:
 	if data.is_empty():
