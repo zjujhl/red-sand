@@ -23,7 +23,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright-core');
 	const t0 = Date.now();
 	await p.goto(url + (url.includes('?') ? '&' : '?') + 'args=--smoke=user://' + (process.env.ARGS || ''));
 	const title = await p.title();
-	while (!ok && !bad.length && Date.now() - t0 < 480000) await new Promise((r) => setTimeout(r, 200));
+	while (!ok && !bad.length && Date.now() - t0 < 800000) await new Promise((r) => setTimeout(r, 200));
 	const img = await pic;
 	if (ok && (!img || img.length < 120000)) bad.push('画面几乎没有内容（截图 ' + (img ? img.length : 0) + ' 字节），可能是黑屏');
 	const text = await p.content().catch(() => version);

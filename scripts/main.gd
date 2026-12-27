@@ -645,6 +645,7 @@ func _smoke() -> void:
 	if _args.has("net"):
 		_net_smoke(_args.net)
 		return
+	get_viewport().disable_3d = _args.has("night")       # 没有显卡时一帧要好几秒：布置好了再画
 	await get_tree().create_timer(1.5).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/smoke_menu.png")
 	Settings.map_id = map_id                # 网页版可能只下载了这一张
@@ -654,6 +655,7 @@ func _smoke() -> void:
 		game.time_left = 0.0
 		await get_tree().create_timer(1.0).timeout
 		game.nt._base = 300.0
+		game.player.spawn_protect = 999.0      # 别还没拍就倒下
 		for n: Night in find_children("*", "Night", true, false):
 			n._dark = -1.0                     # 不等它慢慢黑
 		for k: String in ["radio", "power", "armory"]:
@@ -667,12 +669,19 @@ func _smoke() -> void:
 				break
 		game.player.spawn(eye + Vector3.UP * 0.1, atan2(eye.x - at.x, eye.z - at.z))
 		pc.look = Vector2(atan2(eye.x - at.x, eye.z - at.z), -0.05)
+		await get_tree().create_timer(2.0).timeout
+		get_viewport().disable_3d = false
+		for i in 3:
+			await get_tree().process_frame
 	else:
 		start_match()
 	print("SMOKE GAME")
-	await get_tree().create_timer(4.0).timeout
 	if _args.has("night"):
+		for i in 4:
+			await get_tree().process_frame
 		print("SMOKE NIGHT dark=%s black=%s" % [map.get_meta("dark", 0.0), map.has_meta("black")])
+	else:
+		await get_tree().create_timer(4.0).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/smoke_game.png")
 	print("SMOKE OK state=%d chars=%d %s" % [game.state, game.chars.size(), map_id])
 	get_tree().quit()

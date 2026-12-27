@@ -328,6 +328,8 @@ func _mark(at: Vector3, s: String, col: Color, edge := true) -> void:
 		if (r.grow(1.0).has_point(q) or i == 0) and not _put.any(func(h: Vector2) -> bool: return absf(h.x - q.x) < 78.0 and absf(h.y - q.y) < 45.0):
 			spot = q
 			break
+	if not pc.c.alive and Rect2(size.x * 0.5 - 280.0, size.y * 0.40 - 52.0, 560.0, 136.0).has_point(spot):       # 别压着“你倒下了”
+		return
 	_put.append(spot)
 	if not out and spot != p:                # 字挪开了，原处还留一个点
 		draw_circle(p, 3.0, Color(col, 0.8))
@@ -385,6 +387,9 @@ func _use() -> void:
 ## 听见敌人喊话：写出喊的是什么、在哪一边
 func _captions() -> void:
 	var y := size.y * (0.885 if pc.c.alive else 0.80)
+	for h: Node in get_parent().get_children():
+		if h is Hud and not h.is_queued_for_deletion() and not pc.c.alive and not h.rep.is_empty():
+			y = h._note_y(pc.c, size) - 16.0 - 29.0 * (_heard.size() - 1)      # 阵亡面板占着下面，挪到它和那行提示的上头
 	for q: Dictionary in _heard:
 		var to: Vector3 = q.pos - pc.cam.global_position
 		var a := wrapf(atan2(-to.x, -to.z) - pc.cam.global_rotation.y, -PI, PI)

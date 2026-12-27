@@ -202,9 +202,15 @@ func exped() -> void:
 		main.pc.look.y = 0.0
 		for i in 4:
 			g.say_radio(g.roster[2][0], "第 %d 句话" % i)
-		g._kill(g.player, null, "he", false, false, Vector3.FORWARD)
+		var foes := g.chars.filter(func(c: Character) -> bool: return c.team == 0)
+		var foe: Character = foes[0]
+		g._kill(g.player, foe, "k47", true, false, Vector3.FORWARD)
+		main.hud.rep.rows = [[foe.cid, 0, 0, 90, 3], [foes[1].cid, 40, 1, 12, 2]]      # 阵亡面板摆满
+		g.notice.emit("老鹰离开指挥部，去看被你们毁掉的地方了")
 		await ticks(4)
 		await look(k + "_6down")
+		var down: Array = texts.filter(func(t: Array) -> bool: return "你倒下了" in t[1])
+		ok(texts.filter(func(t: Array) -> bool: return mark(t) and t[1].length() > 1).all(func(t: Array) -> bool: return not t[0].intersects(down[0][0])), "地点的标记不压着“你倒下了”")
 		ok(shown("等队员来救") and not shown("你已阵亡"), "倒下还能救，不说阵亡")
 		await ticks(170)
 		await look(k + "_7spec")
